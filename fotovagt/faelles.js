@@ -966,6 +966,7 @@ export function risiko(h) {
   const grunde = [], råd = [];
   let point = 0;
   const brand = /brand|røg|ild|btbf|bygn\.?brand/.test(t) && !/brandalarm|\baba\d*\b|eftersyn/.test(t);
+  const natur = /naturbrand|markbrand|skovbrand|hedebrand|krat|græsbrand|halm i mark/.test(t);
   const motorvej = /motorvej|\be\d{2}\b|\bmtv\b/.test(t);
   const farlig = /farlige stoffer|kemikal|ammoniak|gasudslip|\bgas\b|udslip|klor|syre|asbest|eksplosion|brint|el\/brint|elbil|lithium|batteri/.test(t);
   const vand = /drukn|person i vand|(?<!luft)havn|kæntr|gennem isen|redning til søs|strand|kajkant/.test(t);
@@ -1030,7 +1031,7 @@ export function risiko(h) {
     point += 1; grunde.push('industri/lager');
     udvikling.push('Industri/lager: risiko for farlige stoffer og en stor røgfane. Borgere kan få besked om at holde vinduer og døre lukket.');
   }
-  if (/naturbrand|markbrand|skovbrand|hedebrand|krat|græsbrand|halm i mark/.test(t)) {
+  if (natur) {
     udvikling.push(`Naturbrand: spreder sig med vinden${vindTil ? ` – fronten bevæger sig mod ${vindTil}` : ''}${vindMs >= 8 ? ' og hurtigt i den hårde vind' : ''}. Kan kræve flere stationer, vandtankvogne og evt. landbrugets hjælp. Efterslukning kan vare et døgn.`);
     if (vindMs >= 8) point += 1;
   }
