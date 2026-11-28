@@ -568,6 +568,11 @@ function åbnRet(id = null) {
   f.offentlig.checked = h ? h.offentlig !== false : true;
   f.offentlig_titel.value = h?.offentlig_titel || '';
   $('#ret-offentlig-sted').textContent = h ? (offentligSted(h) || 'ingen by kendt endnu') : 'by og postnummer findes ud fra adressen';
+  // Vejopslag: forslag med rigtige veje/adresser og det rigtige postdistrikt; valget sætter nålen
+  adresseFelt(f.adresse, a => {
+    sætNål(a.lat, a.lon); retKort?.setView([a.lat, a.lon], a.nr ? 17 : 15);
+    $('#ret-offentlig-sted').textContent = offentligSted({ adresse: a.tekst }) || '–';
+  }, { vej: true });
   dlg.showModal();
   if (!retKort) {
     retKort = lavKort($('#ret-kort'));
@@ -603,9 +608,16 @@ async function findAdresse() {
   const f = $('#form-ret'), a = f.adresse.value.trim();
   if (!a) return toast('Skriv en adresse først.', 'fejl');
   const knap = $('#btn-find'); knap.disabled = true; knap.textContent = '…';
-  const pos = await store.geokod(a).catch(() => null);
+  // Først vejopslaget (giver vej, by og rigtigt postdistrikt), ellers det almindelige opslag
+  const [fundet] = await adresseForslag(a, { vej: true }).catch(() => []);
+  const pos = fundet || await store.geokod(a).catch(() => null);
   knap.disabled = false; knap.textContent = 'Find';
   if (!pos) return toast('Adressen blev ikke fundet. Klik på kortet i stedet.', 'fejl');
+  if (fundet) {
+    f.adresse.value = fundet.tekst;
+    $('#ret-offentlig-sted').textContent = offentligSted({ adresse: fundet.tekst }) || '–';
+    toast(`Fundet: ${fundet.tekst}`);
+  }
   sætNål(pos.lat, pos.lon); retKort.setView([pos.lat, pos.lon], 16);
 }
 function læsBesked() {

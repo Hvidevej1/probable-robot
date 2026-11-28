@@ -855,22 +855,40 @@ export function minimumsbemanding(h) {
 }
 const pct = x => `${Math.round((x || 0) * 100)} %`;
 const varighedTekst = m => m == null ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} t ${m % 60 ? `${m % 60} min` : ''}`.trim();
-// Adresseopslag med forslag: kun rigtige adresser (vej + husnummer + postnummer) fra OpenStreetMaps adressedata
+// Adresseopslag med forslag: rigtige adresser (vej + husnummer + postnummer) fra OpenStreetMaps adressedata
 // via Photon, med Nominatim som reserve. Bruges til "Kører ud fra", så udgangspunktet ikke kan være fiktivt.
+// Med { vej: true } (hændelsens sted) må det også være en vej uden husnummer, fx "Lånumvej, Lånum, 7850 Stoholm Jyll".
+// Postdistriktet slås op i PostNords postnummerliste (postnumre.json): OpenStreetMap giver ofte kommunen
+// ("7850 Viborg") eller landsbyen i stedet for postdistriktet.
 const DK_BBOX = '7.9,54.5,15.3,57.8';
-export async function adresseForslag(q, { signal } = {}) {
+let POSTNUMRE = null;
+export function postnumre() {
+  if (!POSTNUMRE) POSTNUMRE = fetch(new URL('./postnumre.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  return POSTNUMRE;
+}
+export async function adresseForslag(q, { signal, vej: udenNr = false } = {}) {
   q = String(q || '').trim();
   if (q.length < 3) return [];
-  const ren = x => x.filter(a => a.vej && a.nr && /^\d{4}$/.test(a.postnr || ''))
+  const pn = await postnumre();
+  const lav = a => {
+    const by = /kommune/i.test(a.by || '') ? '' : (a.by || ''), postby = pn[a.postnr] || by;
+    const iPostbyen = s => s && postby.toLowerCase().startsWith(s.toLowerCase());
+    // landsbyen med, når stedet ikke ligger i selve postbyen ("Lånum" i 7850 Stoholm Jyll) – aldrig kommunen
+    const lokal = iPostbyen(by) ? '' : [a.lokal, by].find(x => x && !/kommune/i.test(x) && !iPostbyen(x) && x !== a.vej) || '';
+    return { ...a, by: postby, lokal, tekst: `${a.vej}${a.nr ? ' ' + a.nr : ''}, ${lokal ? lokal + ', ' : ''}${a.postnr} ${postby}`.trim() };
+  };
+  const ren = x => x.filter(a => a.vej && (a.nr || udenNr) && /^\d{4}$/.test(a.postnr || '')).map(lav)
     .filter((a, i, l) => l.findIndex(b => b.tekst === a.tekst) === i).slice(0, 6);
   try {
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&bbox=${DK_BBOX}&layer=house`, { signal });
+    const lag = udenNr ? 'layer=house&layer=street' : 'layer=house';
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&bbox=${DK_BBOX}&${lag}`, { signal });
     if (r.ok) {
       const j = await r.json();
       const l = ren((j.features || []).filter(f => f.properties?.countrycode === 'DK').map(f => {
         const p = f.properties, [lon, lat] = f.geometry.coordinates;
-        return { vej: p.street, nr: p.housenumber, postnr: p.postcode, by: p.city || p.town || p.village || p.district || '', lat, lon };
-      }).map(a => ({ ...a, tekst: `${a.vej} ${a.nr}, ${a.postnr} ${a.by}`.trim() })));
+        return { vej: p.street || (p.type === 'street' ? p.name : ''), nr: p.housenumber || '', postnr: p.postcode,
+          by: p.city || p.town || '', lokal: p.locality || p.village || p.district || '', lat, lon };
+      }));
       if (l.length) return l;
     }
   } catch (e) { if (e.name === 'AbortError') throw e; }
@@ -879,12 +897,16 @@ export async function adresseForslag(q, { signal } = {}) {
     if (!r.ok) return [];
     return ren((await r.json()).map(x => {
       const a = x.address || {};
-      return { vej: a.road, nr: a.house_number, postnr: a.postcode, by: a.city || a.town || a.village || a.suburb || '', lat: +x.lat, lon: +x.lon };
-    }).map(a => ({ ...a, tekst: `${a.vej} ${a.nr}, ${a.postnr} ${a.by}`.trim() })));
+      return { vej: a.road, nr: a.house_number || '', postnr: a.postcode, by: a.town || a.city || '',
+        lokal: a.village || a.hamlet || a.suburb || '', lat: +x.lat, lon: +x.lon };
+    }));
   } catch (e) { if (e.name === 'AbortError') throw e; return []; }
 }
 // Forslagsliste under et tekstfelt. vælg(a) kaldes med den valgte adresse.
-export function adresseFelt(input, vælg) {
+export function adresseFelt(input, vælg, valg = {}) {
+  input._vælg = vælg; input._valg = valg;   // dialogen kan åbnes igen: nyeste handling gælder
+  if (input.dataset.forslag) return;          // lytterne sættes kun på én gang
+  input.dataset.forslag = '1'; input.autocomplete = 'off';
   let liste = input.parentElement.querySelector('.adr-forslag');
   if (!liste) {
     liste = document.createElement('ul'); liste.className = 'adr-forslag'; liste.setAttribute('role', 'listbox'); liste.hidden = true;
@@ -895,16 +917,16 @@ export function adresseFelt(input, vælg) {
   const luk = () => { liste.hidden = true; input.setAttribute('aria-expanded', 'false'); valgt = -1; };
   const vis = () => {
     liste.innerHTML = fundne.length ? fundne.map((a, i) => `<li role="option" data-i="${i}"${i === valgt ? ' aria-selected="true"' : ''}>${esc(a.tekst)}</li>`).join('')
-      : '<li class="tom-forslag">Ingen rigtige adresser fundet – skriv vej, husnummer og by</li>';
+      : `<li class="tom-forslag">${input._valg.vej ? 'Ingen vej fundet – skriv vej og by' : 'Ingen rigtige adresser fundet – skriv vej, husnummer og by'}</li>`;
     liste.hidden = false; input.setAttribute('aria-expanded', 'true');
   };
-  const tag = i => { const a = fundne[i]; if (!a) return; input.value = a.tekst; luk(); vælg(a); };
+  const tag = i => { const a = fundne[i]; if (!a) return; input.value = a.tekst; luk(); input._vælg(a); };
   input.addEventListener('input', () => {
     clearTimeout(timer); ctl?.abort();
     if (input.value.trim().length < 3) return luk();
     timer = setTimeout(async () => {
       ctl = new AbortController();
-      try { fundne = await adresseForslag(input.value, { signal: ctl.signal }); valgt = -1; vis(); } catch { /* afbrudt */ }
+      try { fundne = await adresseForslag(input.value, { signal: ctl.signal, vej: !!input._valg.vej }); valgt = -1; vis(); } catch { /* afbrudt */ }
     }, 300);
   });
   input.addEventListener('keydown', e => {
