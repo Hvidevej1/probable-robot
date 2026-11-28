@@ -1,8 +1,1 @@
-# Google AdSense – kræves på https://vagt.hrc-fotos.dk/ads.txt
-#
-# 1. Find publisher-id i AdSense → Konto → Kontooplysninger (ser ud som pub-1234567890123456).
-# 2. Fjern # foran linjen nedenunder, og erstat pub-… med dit id (UDEN "ca-" foran).
-# 3. Sæt det samme id i config.js som klient: "ca-pub-…" (MED "ca-" foran).
-# 4. Deploy, og tjek at https://vagt.hrc-fotos.dk/ads.txt viser linjen.
-#
-# google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0
+google.com, pub-6366016352617005, DIRECT, f08c47fec0942fa0

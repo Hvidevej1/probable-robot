@@ -18,5 +18,5 @@ window.FOTOVAGT_CONFIG = {
   // klient:  Publisher-id fra AdSense → Konto → Kontooplysninger, med "ca-" foran (ca-pub-…).
   // pladser: data-ad-slot-numre fra de to annonceenheder (Display, responsiv): top under overskriften, liste mellem hændelser.
   // Husk: ads.txt i denne mappe (pub-… UDEN "ca-"), og GDPR-samtykke under Privatliv og beskeder i AdSense.
-  adsense: { klient: '', pladser: { top: '', liste: '' } },
+  adsense: { klient: 'ca-pub-6366016352617005', pladser: { top: '', liste: '' } },
 };
