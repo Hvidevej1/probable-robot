@@ -161,6 +161,47 @@ Hver hændelse har en tidslinje med den første melding, live opdateringer fra P
 
 Rapporten viser kun kategori (eller kontorets egen overskrift), by/område og postnummer, aldrig vej og husnummer, plus en placering afrundet til ca. 1 km og de offentlige kommentarer. Kontoret kan skjule en hændelse fra rapporten under **Ret**. Annullerede hændelser vises ikke.
 
+## AdSense (annoncer på døgnrapporten)
+Annoncerne er bygget ind i `doegn.html` / `doegn.js`. De er slået fra, indtil publisher-id og pladsnumre står i `config.js`. De vises **kun** på den direkte side (`/doegn.html`) – ikke i iframe på hrc-fotos.dk (brug WordPress-annoncer der).
+
+### Trin i Google AdSense
+1. Opret eller log ind på [google.com/adsense](https://www.google.com/adsense/) med den Google-konto, der skal eje indtjeningen.
+2. Tilføj webstedet **`vagt.hrc-fotos.dk`** (Sites → Tilføj websted). Afvent godkendelse; det kan tage dage.
+3. Under **Privatliv og beskeder** (GDPR): opret en samtykkebesked for EØS/DK, så Funding Choices kan vise cookiebanneret. Uden det må annoncer ikke vise personligt tilpassede annoncer i EU.
+4. Opret **to Display-annonceenheder** (Annoncer → Efter annonceenhed → Display, responsiv):
+   - én til toppen (under overskriften)
+   - én til listen (indsættes mellem hændelser for hver 8.)
+5. Notér **Publisher-id** (`pub-…` under Konto → Kontooplysninger) og de to **annonceplads-id** (tallet i `data-ad-slot`).
+
+### Trin i denne kode
+1. **`ads.txt`** i mappen `fotovagt/` (serveres som https://vagt.hrc-fotos.dk/ads.txt):
+   ```
+   google.com, pub-XXXXXXXXXXXXXXXX, DIRECT, f08c47fec0942fa0
+   ```
+   Brug publisher-id **uden** `ca-` foran. Filen har allerede en udkommenteret skabelon.
+2. **`config.js`**:
+   ```js
+   adsense: {
+     klient: 'ca-pub-XXXXXXXXXXXXXXXX',  // MED ca-
+     pladser: { top: '1234567890', liste: '0987654321' },
+   },
+   ```
+3. Deploy til produktion. Tjek:
+   - https://vagt.hrc-fotos.dk/ads.txt viser linjen
+   - https://vagt.hrc-fotos.dk/doegn.html (uden `?indlejret`) viser "Annonce"-bokse (tomme, indtil Google fylder dem)
+   - https://vagt.hrc-fotos.dk/doegn.html?indlejret viser **ingen** annoncer
+
+### WordPress (hrc-fotos.dk)
+Når døgnrapporten ligger i en iframe på hrc-fotos.dk, må denne apps AdSense ikke køre (det er allerede blokeret). Læg i stedet AdSense-enheder ind i WordPress-temaet/plugins, og læg en tilsvarende `ads.txt` på **hrc-fotos.dk**-roden (Simply/WordPress), ikke kun på vagt-subdomænet.
+
+### Fejlfinding
+| Symptom | Tjek |
+|---|---|
+| Ingen annoncer | `klient` tom eller uden `ca-pub-`; pladsnumre mangler; siden åbnet med `?indlejret` eller i iframe |
+| AdSense siger manglende ads.txt | Deploy `fotovagt/ads.txt`; åbn URL’en i en inkognito-fane |
+| Kun tomme bokse | Site endnu ikke godkendt, eller ad blocker; vent og tjek AdSense → Websteder |
+| Samtykke mangler | Privatliv og beskeder i AdSense for EØS |
+
 ## Skift adgangskode
 Fotografer: **Min profil → Skift adgangskode**. Kontoret: knappen **🔑 Kode** øverst.
 
@@ -343,7 +384,7 @@ Bygget efter `fotovagt-forslag/IMPLEMENTERING.md` (trin 2–6). Appens arbejdsga
 - **Lægehelikopter** (`supabase/helikopter.sql`): positioner for kaldesignal DOC0x i Danmark fra adsb.lol hvert 3. minut (tabellen `helikoptere`, realtime). Vises på kortet i Marken og på Kontoret. En gratis nøgle fra adsb.lol kan gemmes i `intern.adsb_noegle`.
 - **Kører ud fra**: forslagsliste med rigtige adresser (vej, husnummer, postnummer) fra OpenStreetMaps adressedata. En adresse, der ikke findes, gemmes ikke.
 - **Døgnrapport på hrc-fotos.dk** (`supabase/functions/doegn-wp`): hver morgen laves en side for i går under hrc-fotos.dk/doegnrapport/. Kræver hemmelighederne `WP_BRUGER` og `WP_APP_KODE` (WordPress-programadgangskode) i Supabase → Edge Functions → Secrets.
-- **AdSense**: sæt `adsense.klient` (ca-pub-…) og pladsnumre i `config.js`. Annoncer vises kun, når døgnrapporten åbnes direkte, ikke i rammen på hrc-fotos.dk.
+- **AdSense**: klar til aktivering – se afsnittet **AdSense** ovenfor (`config.js` + `ads.txt`). Annoncer vises kun, når døgnrapporten åbnes direkte, ikke i rammen på hrc-fotos.dk.
 
 ## Version 15.11–15.20 (risiko, sammenlægning, nyheder)
 - **Risikovurdering** (`risiko()` i `faelles.js`): vejr og vind på alle hændelseskort og en sikkerhedsboks i detaljerne for kontor og fotograf: risikoniveau, hvordan hændelsen kan udvikle sig (brand, landbrug, naturbrand, bilbrand, flysikkerhedslanding/standby, højderedning, frigørelse, vand, farlige stoffer) og råd (fx stå vindop for røgen, motorvej, lufthavn).
