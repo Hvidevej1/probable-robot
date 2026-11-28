@@ -849,3 +849,23 @@ dialog.ark.bred .ark-indhold { max-width: 760px; }
 .nyh-kobl select { max-width: 100%; font-size: .86rem; min-height: 36px; }
 .panel-top #btn-nyheder { margin-left: auto; margin-right: 8px; }
 .varsel-bjaelke { background: var(--pause-bg); color: var(--pause-tekst); border-bottom: 1px solid var(--pause); padding: 7px 14px; font-size: .88rem; }
+
+/* Marken på brede skærme (bil, iPad på langs, computer): hele toppen i én slank række –
+   logo · navn/status · statusknapper · SOS – så hændelser og kort får pladsen */
+@media (min-width: 900px) {
+  body.marken .top { flex-direction: row; align-items: center; flex-wrap: nowrap; gap: 12px; padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; }
+  body.marken .top-række { display: contents; }
+  body.marken .top .brand { order: 0; flex: none; }
+  body.marken .top .demo-chip, body.marken .top .skift { order: 1; flex: none; }
+  body.marken .top .mig-knap { order: 2; flex: 0 1 auto; max-width: 280px; min-height: 36px; }
+  body.marken .top .status-knapper { order: 3; flex: 1 1 auto; max-width: 520px; margin: 0 auto; padding: 3px; }
+  body.marken .top .status-knapper button { min-height: 34px; font-size: .86rem; }
+  body.marken .top .sos-knap { order: 4; margin-left: 0; min-height: 40px; padding: 6px 20px; font-size: 1rem; }
+  body.marken .hrc-top { height: 30px; }
+  body.marken .brand-skil { height: 20px; }
+}
+/* Lav skærm på langs (fx bilskærm eller telefon på tværs): endnu mindre top og faner */
+@media (min-width: 900px) and (max-height: 820px) {
+  body.marken .top .brand > span:last-child { display: none; }
+  body.marken .varsel-bjaelke { padding: 4px 12px; font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}

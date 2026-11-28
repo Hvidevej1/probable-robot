@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.43 | Marken på brede skærme (bil, iPad på langs, computer): toppen er samlet i én slank række – logo, navn/status, statusknapper og SOS – så hændelser og kort får mere plads. Telefon er uændret. |
 | 15.42 | Stationer, Fotovagt ikke har lært endnu, findes nu i brandstationerne fra OpenStreetMap på navn (fx "Station: Fælledvej" i København). ISL-eftersynet fra Station Fælledvej er placeret rigtigt. |
 | 15.41 | Rettet: hændelseslisten og nyheds-dashboardet faldt sammen, når DMI-udsigten var klar på en hændelse der ikke var brand (fx trafik). Ordet "natur" manglede i risikovurderingen. |
 | 15.40 | DMI's prognosemodel (HARMONIE) giver udsigten de næste 6 timer ved hver hændelse (vindstød, frost, nedbør). Risikovurderingen bruger den under "Kan udvikle sig" (fx vind der tager til ved brand, frost og nedbør der giver isslag). DR Vejret er med i nyheds-dashboardet, og farligt vejr (storm, isslag, farevarsel) tæller som 112-nyheder. TV 2 Vejr er ikke brugt: prognoserne er købt af Foreca, og TV 2 og DR frabeder sig automatisk indhentning. |
