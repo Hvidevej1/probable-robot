@@ -35,7 +35,15 @@
 
   // ---- Google AdSense (kun når klient-id står i config.js, og ikke indlejret i rammen på hrc-fotos.dk) ----
   const ad = cfg.adsense || {};
-  const annoncer = /^ca-pub-\d{10,20}$/.test(ad.klient || '') && !indlejret;
+  const klientOk = /^ca-pub-\d{10,20}$/.test(ad.klient || '');
+  const annoncer = klientOk && !indlejret;
+  // Meta til site-godkendelse i AdSense (virker også uden annoncepladser; kun på den direkte side).
+  if (annoncer) {
+    const meta = document.createElement('meta');
+    meta.name = 'google-adsense-account';
+    meta.content = ad.klient;
+    document.head.append(meta);
+  }
   const annonce = (slot, cls) => annoncer && /^\d{6,12}$/.test(slot || '')
     ? `<div class="annonce ${cls}" aria-label="Annonce"><span class="annonce-mærke">Annonce</span><ins class="adsbygoogle" style="display:block" data-ad-client="${ad.klient}" data-ad-slot="${slot}" data-ad-format="auto" data-full-width-responsive="true"></ins></div>` : '';
   const vækAnnoncer = () => { if (!annoncer) return; document.querySelectorAll('ins.adsbygoogle:not([data-adsbygoogle-status])').forEach(() => { try { (window.adsbygoogle = window.adsbygoogle || []).push({}); } catch { /* blokeret */ } }); };

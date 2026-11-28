@@ -11,9 +11,12 @@ window.FOTOVAGT_CONFIG = {
   // Hvor kortet starter (midt i Danmark) og zoom
   kortCenter: [56.1, 10.6],
   kortZoom: 7,
-  // Google AdSense på døgnrapporten (doegn.html, kun når den åbnes direkte – ikke i rammen på hrc-fotos.dk,
-  // hvor annoncerne i stedet sættes op i WordPress). Tomt = ingen annoncer.
-  // klient: dit publisher-id fra AdSense ("ca-pub-1234567890123456"). pladser: annonceenhedernes "data-ad-slot"-numre.
-  // Husk også at slå Googles samtykkebesked (Privatliv og beskeder → GDPR) til i AdSense, og at lægge ads.txt i roden.
-  adsense: { klient: '', pladser: { top: '', liste: '' } },
+  // Google AdSense på døgnrapporten (doegn.html). Tomt = ingen annoncer.
+  // Annoncer vises KUN når siden åbnes direkte (vagt.hrc-fotos.dk/doegn.html) – ikke i iframe på hrc-fotos.dk
+  // (der sættes annoncer op i WordPress i stedet). Se "AdSense" i README.md for trin-for-trin.
+  //
+  // klient:  Publisher-id fra AdSense → Konto → Kontooplysninger, med "ca-" foran (ca-pub-…).
+  // pladser: data-ad-slot-numre fra de to annonceenheder (Display, responsiv): top under overskriften, liste mellem hændelser.
+  // Husk: ads.txt i denne mappe (pub-… UDEN "ca-"), og GDPR-samtykke under Privatliv og beskeder i AdSense.
+  adsense: { klient: 'ca-pub-6366016352617005', pladser: { top: '', liste: '' } },
 };
