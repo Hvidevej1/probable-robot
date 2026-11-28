@@ -123,3 +123,25 @@ begin
 end $$;
 revoke execute on function glem_sted(text) from public, anon;
 grant execute on function glem_sted(text) to authenticated;
+
+-- 15.41: stationer, der ikke er lært endnu, slås op i brandstationerne fra OpenStreetMap på navn
+-- ("Station: Fælledvej" = "Fælledvej Brandstation"/"Fælledvejens Brandstation" i København).
+CREATE OR REPLACE FUNCTION public.slaa_sted_op(tekst text, station text DEFAULT NULL::text)
+ RETURNS TABLE(lat double precision, lon double precision, kilde text, type text)
+ LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public'
+AS $function$
+  (select s.lat, s.lon, s.kilde, s.type from stedviden s
+    where s.lat is not null and s.type = 'adresse' and s.noegle = 'adresse:' || sted_norm(tekst)
+    limit 1)
+  union all
+  (select s.lat, s.lon, s.kilde, s.type from stedviden s
+    where s.lat is not null and s.type = 'station' and station is not null and s.noegle = 'station:' || sted_norm(station)
+    limit 1)
+  union all
+  (select st.lat, st.lon, 'osm'::text, 'station'::text from stationer st
+    where station is not null and st.t = 'brand' and length(trim(station)) >= 3
+      and lower(trim(regexp_replace(st.n, '\m(brandstation(en)?|station(en)?|brandvæsen|beredskab|redningsstation)\M', '', 'gi')))
+          in (lower(trim(station)), lower(trim(station)) || 'ens', lower(trim(station)) || 's')
+    order by st.op is null, st.n limit 1)
+  limit 1
+$function$;
