@@ -2,109 +2,16 @@
 <html lang="da">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hyldest – AI-opsætning</title>
-  <meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#1b1816" media="(prefers-color-scheme: dark)">
-  <meta name="robots" content="noindex, nofollow">
-  <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="apple-touch-icon.png">
-  <link rel="stylesheet" href="style.css">
-  <script src="config.js"></script>
-  <script src="vendor/supabase-js-2.119.0.js"></script>
-  <script type="module">
-    import { Store } from './store.js';
-    const ok = await Store.start().catch(() => null);
-    if (!ok || ok.rolle !== 'admin') {
-      document.getElementById('ingen').hidden = false;
-    } else {
-      document.getElementById('guide').hidden = false;
-    }
-  </script>
+  <meta http-equiv="refresh" content="0; url=./ai-opsaetning.html">
+  <link rel="canonical" href="./ai-opsaetning.html">
+  <script>location.replace('./ai-opsaetning.html');</script>
 </head>
 <body>
-  <section id="ingen" class="login" hidden>
-    <div class="login-kort">
-      <img class="login-logo" src="icon.svg" alt="" width="72" height="72">
-      <h1>AI-opsætning</h1>
-      <p class="undertekst">Kun for admin.</p>
-      <a class="knap primaer" href="./admin.html">Til admin</a>
-    </div>
-  </section>
-
-  <div id="guide" hidden>
-    <header class="top">
-      <div class="brand"><img src="icon.svg" alt="" width="32" height="32"><span>Hyldest</span><span class="chip">ADMIN</span></div>
-      <div class="top-hoejre">
-        <a class="knap lille" href="./admin.html">← Admin</a>
-      </div>
-    </header>
-
-    <main style="padding: 16px 16px 40px; max-width: 720px; margin: 0 auto;">
-      <h1 class="hilsen">AI-opsætning</h1>
-      <p class="hint">Claude-nøglen betaler AI-forslag i bogopslag. Sæt grænse begge steder til $3, og læg aldrig nøglen i chatten.</p>
-
-      <div class="ops-trin">
-        <article class="ops-kort">
-          <h2>1. Anthropic – opret nøgle og grænse</h2>
-          <div class="ops-sti">
-            <span class="nu">platform.claude.com</span>
-            <span>→</span>
-            <span>API keys</span>
-            <span>→</span>
-            <span>Spend limits</span>
-          </div>
-          <ol>
-            <li>Gå til <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">API keys</a> og opret en nøgle (starter med <code>sk-ant-</code>). Kopiér den med det samme.</li>
-            <li>Gå til <a href="https://platform.claude.com/settings/spend-limits" target="_blank" rel="noopener">Spend limits</a>.</li>
-            <li>Sæt <b>Monthly spend limit</b> til <b>$3</b>.</li>
-          </ol>
-        </article>
-
-        <article class="ops-kort">
-          <h2>2. Supabase – indsæt nøglen</h2>
-          <div class="ops-sti">
-            <span class="nu">Hyldest</span>
-            <span>→</span>
-            <span class="nu">Edge Functions</span>
-            <span>→</span>
-            <span class="nu">Secrets</span>
-          </div>
-          <ol>
-            <li>Åbn projektet <b>Hyldest</b> i Supabase.</li>
-            <li>Venstremenu → <b>Edge Functions</b> → fanen <b>Secrets</b>.</li>
-            <li>Name: <code>ANTHROPIC_API_KEY</code></li>
-            <li>Value: din nøgle (<code>sk-ant-…</code>)</li>
-            <li>Gem. Genvej: <a href="https://supabase.com/dashboard/project/ebpdaxkrquuffagmjgqt/functions/secrets" target="_blank" rel="noopener">Secrets for Hyldest</a>.</li>
-          </ol>
-        </article>
-
-        <article class="ops-kort">
-          <h2>3. Hyldest Admin – appens egen stop</h2>
-          <div class="ops-sti">
-            <span class="nu">admin.html</span>
-            <span>→</span>
-            <span>AI-forbrug</span>
-            <span>→</span>
-            <span>Månedsgrænse</span>
-          </div>
-          <ol>
-            <li>Åbn <a href="./admin.html">Admin-dashboard</a>.</li>
-            <li>Under <b>AI-forbrug</b> sætter du månedsgrænsen (standard $3).</li>
-            <li>Når grænsen er nået, ser brugeren “Kontakt en admin”, og du får en besked her.</li>
-          </ol>
-        </article>
-
-        <article class="ops-kort">
-          <h2>4. Test</h2>
-          <ol>
-            <li>Log ind på Hyldest → Tilføj bog → skriv en løs beskrivelse (mindst 3 ord), eller tryk <b>Spørg AI</b>.</li>
-            <li>Tjek Admin → AI-forbrug: opslag, tokens og pris skal dukke op.</li>
-            <li>Den endelige regning står altid i Anthropic Console.</li>
-          </ol>
-        </article>
-      </div>
-    </main>
-  </div>
+  <p style="font-family: system-ui, sans-serif; padding: 24px;">
+    Vejledningen er flyttet til
+    <a href="./ai-opsaetning.html">ai-opsaetning.html</a>.
+  </p>
 </body>
 </html>

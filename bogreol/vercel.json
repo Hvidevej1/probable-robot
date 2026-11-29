@@ -1,4 +1,8 @@
 {
+  "redirects": [
+    { "source": "/ai-opsætning.html", "destination": "/ai-opsaetning.html", "permanent": false },
+    { "source": "/ai-ops%C3%A6tning.html", "destination": "/ai-opsaetning.html", "permanent": false }
+  ],
   "headers": [
     {
       "source": "/(.*)",

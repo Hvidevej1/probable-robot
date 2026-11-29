@@ -108,7 +108,7 @@ function aiKort() {
   const ialt = aiForbrug.reduce((a, x) => a + Number(x.pris_usd || 0), 0);
   return `<section class="ai-panel">
     <div class="sektion-titel"><h2>AI-forbrug</h2>
-      <a class="link" href="./ai-opsætning.html">Opsætningsvejledning</a></div>
+      <a class="link" href="./ai-opsaetning.html">Opsætningsvejledning</a></div>
     <button class="ai-forbrug-kort" data-rapport-gaa="aiforbrug" type="button">
       <span>✨ <b>Denne måned:</b> ${dm.length} opslag · ${usd(pris)} / ${usd(graense)}</span>
       <small>I alt ${aiForbrug.length} opslag · ${usd(ialt)} · se rapport ›</small>
