@@ -176,3 +176,26 @@ grant execute on function katalog_soeg(text, int) to authenticated;
 
 -- Kobl eksisterende bøger til kataloget (triggeren kører ved opdatering)
 update boeger set vaerk_id = null where vaerk_id is null;
+
+-- Forbrug af AI-forslag (Claude API). Kun tal – ikke hvad brugeren skrev. Kun admin kan læse; kun serveren skriver.
+create table if not exists ai_forbrug (
+  id bigint generated always as identity primary key,
+  tid timestamptz not null default now(),
+  bruger uuid references profiles on delete set null,
+  model text,
+  input_tokens int not null default 0,
+  output_tokens int not null default 0,
+  cache_laes int not null default 0,
+  cache_skriv int not null default 0,
+  pris_usd numeric(12, 6) not null default 0,
+  resultat text not null check (resultat in ('ok', 'ingen', 'afvist', 'fejl')),
+  forslag int not null default 0,
+  ms int
+);
+create index if not exists ai_forbrug_tid on ai_forbrug (tid desc);
+create index if not exists ai_forbrug_bruger on ai_forbrug (bruger);
+alter table ai_forbrug enable row level security;
+drop policy if exists "admin laeser" on ai_forbrug;
+create policy "admin laeser" on ai_forbrug for select to authenticated using ((select er_admin()));
+revoke all on ai_forbrug from anon;
+revoke insert, update, delete on ai_forbrug from authenticated;

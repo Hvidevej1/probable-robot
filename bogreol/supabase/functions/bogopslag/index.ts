@@ -5,7 +5,8 @@
 //                      så samme bog aldrig slås op i butikken igen (butikker blokerer gentagne automatiske opslag).
 //  { forslag }       → hurtige forslag, mens man skriver: kataloget + Google Books.
 //  { ai, kandidater }→ AI-tolkning af løse beskrivelser og stavefejl (ANTHROPIC_API_KEY). Kun forslag, der kan
-//                      genfindes i kataloget eller hos Google, sendes tilbage.
+//                      genfindes i kataloget eller hos Google, sendes tilbage. Forbruget (tokens og pris – ikke
+//                      teksten) logges i ai_forbrug, så admin kan følge udgiften.
 // Der sendes kun søgeord/ISBN videre – aldrig brugerdata.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import Anthropic from "npm:@anthropic-ai/sdk";
@@ -136,6 +137,27 @@ async function katalogSoeg(q: string, antal = 6): Promise<Forslag[]> {
 
 // ---------- AI ----------
 const ai = AI_NOEGLE ? new Anthropic({ apiKey: AI_NOEGLE }) : null;
+const AI_MODEL = "claude-opus-5-5";
+// Listepriser i USD pr. million tokens (input, output, cache-læsning). Cache-skrivning = 1,25 × input.
+const PRISER: Record<string, [number, number, number]> = {
+  "claude-opus-5-5": [4, 20, 0.2], "claude-opus-5": [5, 25, 0.5], "claude-opus-4-8": [5, 25, 0.5],
+  "claude-sonnet-5-5": [2, 10, 0.1], "claude-sonnet-5": [2, 10, 0.2], "claude-fable-5-2": [8, 40, 0.2],
+};
+type Forbrug = { model: string; input_tokens: number; output_tokens: number; cache_laes: number; cache_skriv: number; pris_usd: number };
+function forbrugAf(svar: any): Forbrug {
+  const u = svar?.usage || {};
+  const model = String(svar?.model || AI_MODEL);
+  const [ind, ud, laes] = PRISER[Object.keys(PRISER).find((k) => model.startsWith(k)) || AI_MODEL];
+  const f = { model, input_tokens: u.input_tokens || 0, output_tokens: u.output_tokens || 0, cache_laes: u.cache_read_input_tokens || 0, cache_skriv: u.cache_creation_input_tokens || 0 };
+  const pris = (f.input_tokens * ind + f.output_tokens * ud + f.cache_laes * laes + f.cache_skriv * ind * 1.25) / 1e6;
+  return { ...f, pris_usd: Math.round(pris * 1e6) / 1e6 };
+}
+async function logForbrug(bruger: string, f: Partial<Forbrug>, resultat: string, forslag: number, ms: number) {
+  try {
+    await db.from("ai_forbrug").insert({ bruger, model: f.model || AI_MODEL, input_tokens: f.input_tokens || 0, output_tokens: f.output_tokens || 0,
+      cache_laes: f.cache_laes || 0, cache_skriv: f.cache_skriv || 0, pris_usd: f.pris_usd || 0, resultat, forslag, ms });
+  } catch { /* statistikken må ikke spærre forslagene */ }
+}
 const AI_SKEMA = {
   type: "object",
   properties: {
@@ -160,11 +182,11 @@ const AI_SKEMA = {
 const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
 const ligner = (a: string, b: string) => { const x = norm(a), y = norm(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
 
-async function aiForslag(tekst: string, kandidater: Forslag[]) {
+async function aiForslag(tekst: string, kandidater: Forslag[]): Promise<{ status: number; tolkning: string; forslag: Forslag[]; forbrug?: Forbrug; afvist?: boolean }> {
   if (!ai) return { status: 503, tolkning: "", forslag: [] as Forslag[] };
   const liste = kandidater.slice(0, 12).map((k, i) => `${i + 1}. ${k.titel} – ${k.forfattere.join(", ")}${k.udgivet ? ` (${k.udgivet.slice(0, 4)})` : ""}`).join("\n");
   const svar = await ai.beta.messages.create({
-    model: "claude-opus-5-5",
+    model: AI_MODEL,
     max_tokens: 2000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
@@ -175,10 +197,11 @@ async function aiForslag(tekst: string, kandidater: Forslag[]) {
       "Opfind aldrig titler. Er du i tvivl, så foreslå færre. Søgeresultater fra kataloget og Google står nedenfor, hvis der er nogen; brug dem, når de passer.",
     messages: [{ role: "user", content: `Brugeren skrev: "${tekst.slice(0, 300)}"\n\nSøgeresultater:\n${liste || "(ingen)"}` }],
   } as any);
-  if ((svar as any).stop_reason === "refusal") return { status: 200, tolkning: "", forslag: [] };
+  const forbrug = forbrugAf(svar);
+  if ((svar as any).stop_reason === "refusal") return { status: 200, tolkning: "", forslag: [], forbrug, afvist: true };
   const tekstBlok = (svar.content as any[]).find((b) => b.type === "text");
   let res: { tolkning: string; forslag: { titel: string; forfatter: string; begrundelse: string }[] };
-  try { res = JSON.parse(tekstBlok?.text || "{}"); } catch { return { status: 200, tolkning: "", forslag: [] }; }
+  try { res = JSON.parse(tekstBlok?.text || "{}"); } catch { return { status: 200, tolkning: "", forslag: [], forbrug }; }
 
   // Kontrollér hvert forslag: først mod kandidaterne/kataloget, ellers mod Google. Uden kontrol – intet forslag.
   const kontrolleret: Forslag[] = [];
@@ -194,7 +217,7 @@ async function aiForslag(tekst: string, kandidater: Forslag[]) {
     }
     if (fundet && !kontrolleret.some((x) => ligner(x.titel, fundet!.titel))) kontrolleret.push({ ...fundet, begrundelse: f.begrundelse, kilde: `AI · ${fundet.kilde}` });
   }
-  return { status: 200, tolkning: res.tolkning || "", forslag: kontrolleret };
+  return { status: 200, tolkning: res.tolkning || "", forslag: kontrolleret, forbrug };
 }
 
 // ---------- Indgang ----------
@@ -235,8 +258,14 @@ Deno.serve(async (req) => {
     if (q.length < 3) return json({ status: 200, tolkning: "", forslag: [] });
     const kandidater: Forslag[] = Array.isArray(body.kandidater) ? body.kandidater.slice(0, 12).filter((x: Forslag) => x && typeof x.titel === "string")
       .map((x: Forslag) => ({ ...x, titel: String(x.titel).slice(0, 300), forfattere: (x.forfattere || []).map(String).slice(0, 10) })) : [];
-    try { return json(await aiForslag(q, kandidater)); }
-    catch (e) {
+    if (!ai) return json({ status: 503, tolkning: "", forslag: [] });
+    const start = Date.now();
+    try {
+      const r = await aiForslag(q, kandidater);
+      await logForbrug(u.user.id, r.forbrug || {}, r.afvist ? "afvist" : r.forslag.length ? "ok" : "ingen", r.forslag.length, Date.now() - start);
+      return json({ status: r.status, tolkning: r.tolkning, forslag: r.forslag });
+    } catch (e) {
+      await logForbrug(u.user.id, {}, "fejl", 0, Date.now() - start);
       if (e instanceof Anthropic.RateLimitError) return json({ status: 429, tolkning: "", forslag: [] });
       if (e instanceof Anthropic.AuthenticationError) return json({ status: 503, tolkning: "", forslag: [] });
       return json({ status: 502, tolkning: "", forslag: [] });
