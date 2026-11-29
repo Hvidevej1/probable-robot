@@ -184,7 +184,7 @@ function haendelseKort(h) {
         <div class="h-linje"><h3>${esc(h.titel)}</h3><span class="pille h-${h.status}">${H_STATUS[h.status]}</span></div>
         <p class="adresse">${esc(h.adresse || '')}${h.lat == null ? ' <span class="advarsel">⚠ mangler placering</span>' : h.cirka ? ' <span class="advarsel">(cirka – ret placering)</span>' : ''}</p>
         <p class="lille">kl. ${klokken(h.oprettet)} · ${siden(h.oprettet)} siden · ${esc(h.kilde)}${h.app ? ` (${esc(h.app)})` : ''}${O(h.omraade_id) ? ` · <span class="omr-mærke" style="--c:${esc(O(h.omraade_id).farve)}">${esc(O(h.omraade_id).navn)}</span>` : ''}</p>
-        ${aktiv(h) ? (valgtId === h.id ? sikkerhedHtml(h) : vejrRisikoLinje(h)) : ''}
+        ${aktiv(h) && valgtId !== h.id ? vejrRisikoLinje(h) : ''}
         ${aktiv(h) ? sammenForslagHtml(h) : ''}
         ${taget ? `<p class="lille taget-linje">👤 ${esc(taget.navn)}${h.taget_tid ? ` · taget kl. ${klokken(h.taget_tid)}` : ''}${h.ankommet_tid ? ` · ankommet kl. ${klokken(h.ankommet_tid)}` : ''}</p>` : ''}
         ${aktiv(h) ? (() => {
@@ -199,7 +199,6 @@ function haendelseKort(h) {
         ${h.antal_enheder || h.antal_ass ? `<p class="lille enheder-linje">🚒 ${h.antal_ass || 0} assistance${h.antal_ass === 1 ? '' : 'r'} · ${h.antal_enheder || 0} enheder${h.eskaleret ? ' · <b class="stor-mærke">⬆️ Stor hændelse</b>' : ''}</p>` : (h.eskaleret ? '<p class="lille"><b class="stor-mærke">⬆️ Stor hændelse</b></p>' : '')}
         ${forslag(h) ? `<div class="eskalering-boks"><p>⚠️ <b>Stor hændelse?</b> ${esc(h.eskalering_grund || `${h.antal_ass} assistancer · ${h.antal_enheder} enheder`)}. Skal den opgraderes på fotografernes skærm? <small>(giver også høj prioritet)</small></p>
           <div class="knap-række"><button data-eskaler="${h.id}" data-ja="1">⬆️ Opgradér for fotograferne</button><button class="secondary" data-eskaler="${h.id}" data-ja="0">Afvis</button></div></div>` : ''}
-        ${valgtId === h.id ? indsigtHtml(h, indsigt(h, () => tegnHaendelser()), { kontor: true }) : ''}
         ${tilbudLinjer(h)}
         ${(n => n ? `<p class="opdatering"><span>${n.ikon} ${esc(n.tekst)}</span></p>` : '')(senesteNyt(h))}
         ${nyhederHtml(h)}
@@ -218,6 +217,10 @@ function haendelseKort(h) {
             : `<button class="secondary" data-kommentarer="${h.id}">💬${kommentarerTil(h.id).length ? ` ${kommentarerTil(h.id).length}` : ' Kommentér'}</button>`)(nyeKommentarer(h))}
         </div>
       </div>
+      ${valgtId === h.id ? `<div class="h-detaljer">
+        ${aktiv(h) ? sikkerhedHtml(h) : ''}
+        ${indsigtHtml(h, indsigt(h, () => tegnHaendelser()), { kontor: true })}
+      </div>` : ''}
     </article>`;
 }
 
@@ -256,6 +259,8 @@ function tegnKort() {
 function vælg(id, zoom = true) {
   valgtId = id;
   const h = H(id);
+  document.querySelector('.kontor-grid')?.classList.toggle('har-valgt', !!h);
+  setTimeout(() => kort?.invalidateSize(), 260);
   tegnHaendelser(); tegnKort();
   if (h?.lat != null && zoom) { kort.setView([h.lat, h.lon], Math.max(kort.getZoom(), 13)); hLag.get(id)?.openPopup(); }
   document.querySelector(`#haendelser [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

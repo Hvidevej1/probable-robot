@@ -476,6 +476,50 @@ export function senesteNyt(h) {
     : { ikon: '🔄', tekst: `${p.kilde}: ${p.tekst}`, tid: p.tid };
 }
 
+// Revisionsspor: hvem har gjort hvad på hændelsen (logbogen i databasen). Foldes ud under tidslinjen;
+// hentes først, når det åbnes, og huskes, så det bliver stående åbent, når listen tegnes igen.
+const REV = new Map(), revÅben = new Set();
+function revisionListe(h, log) {
+  if (!log.length) return '<p class="lille">Intet registreret endnu.</p>';
+  const navn = id => id ? (store.state.profiler.find(x => x.id === id)?.navn || 'Ukendt bruger') : 'Automatisk';
+  const dag0 = new Date(h.oprettet).toDateString();
+  const kl = t => { const d = new Date(t); return (d.toDateString() !== dag0 ? d.toLocaleDateString('da-DK', { day: 'numeric', month: 'short' }) + ' ' : '') + d.toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' }); };
+  // Gentagne automatiske beskeder (fx "ekstra besked fra 112Meldinger" hvert 15. sekund) samles på én linje
+  const rækker = [];
+  for (const l of log) {
+    const sidste = rækker[rækker.length - 1];
+    if (sidste && !l.bruger && !sidste.bruger && sidste.handling === l.handling) { sidste.n++; sidste.til = l.tid; continue; }
+    rækker.push({ ...l, n: 1, til: null });
+  }
+  return `<ol class="rev-liste">${rækker.map(r => `<li class="${r.bruger ? 'rev-person' : 'rev-auto'}">
+    <span class="rev-tid">${kl(r.tid)}${r.til ? `–${kl(r.til)}` : ''}</span>
+    <span class="rev-hvem">${r.bruger ? '👤' : '⚙️'} ${esc(navn(r.bruger))}</span>
+    <span class="rev-hvad">${esc(r.handling)}${r.n > 1 ? ` <small>(${r.n} gange)</small>` : ''}</span></li>`).join('')}</ol>`;
+}
+function revisionHtml(h) {
+  const åben = revÅben.has(h.id), c = REV.get(h.id);
+  if (åben && (!c || Date.now() - c.hentet > 15000)) hentRevision(h);
+  return `<details class="revision" data-revision="${h.id}"${åben ? ' open' : ''}>
+    <summary>🧾 Revisionsspor <small>hvem har gjort hvad</small></summary>
+    <div class="rev-indhold">${åben ? (c ? revisionListe(h, c.log) : '<p class="lille">Henter …</p>') : ''}</div></details>`;
+}
+async function hentRevision(h) {
+  const c = REV.get(h.id);
+  if (c?.henter) return;
+  REV.set(h.id, { ...(c || { log: [] }), henter: true, hentet: c?.hentet || 0 });
+  try {
+    const log = await store.hentLog(h.id);
+    REV.set(h.id, { log, hentet: Date.now() });
+  } catch { REV.set(h.id, { log: c?.log || [], hentet: Date.now() }); }
+  document.querySelectorAll(`details[data-revision="${h.id}"] .rev-indhold`).forEach(el => { el.innerHTML = revisionListe(h, REV.get(h.id).log); });
+}
+export function revisionToggle(e) {
+  const d = e.target.closest?.('details.revision'); if (!d) return;
+  const id = d.dataset.revision, h = store.state.haendelser.find(x => x.id === id) || { id, oprettet: new Date().toISOString() };
+  if (d.open) { revÅben.add(id); REV.delete(id); d.querySelector('.rev-indhold').innerHTML = '<p class="lille">Henter …</p>'; hentRevision(h); }
+  else revÅben.delete(id);
+}
+
 export function tidslinjeHtml(h) {
   const mig = store.state.mig || {};
   const navn = id => store.state.profiler.find(x => x.id === id)?.navn || 'Ukendt';
@@ -502,6 +546,7 @@ export function tidslinjeHtml(h) {
           ${p.tekst ? `<p>${esc(p.tekst).replace(/\n/g, '<br>')}</p>` : ''}
         </li>`;
       }).join('')}</ol>
+      ${revisionHtml(h)}
       <form class="kommentar-form" data-kommentar="${h.id}">
         <label class="skjult-label" for="k-${h.id}">Kommentar</label>
         <textarea id="k-${h.id}" name="tekst" rows="2" maxlength="2000" placeholder="Skriv en kommentar til kontoret og kollegerne …"></textarea>
@@ -529,6 +574,7 @@ export function gentegnMedFormular(el, html) {
 
 // Send, gør offentlig/intern og slet – virker i alle tidslinjer inde i el
 export function kommentarHandlinger(el) {
+  el.addEventListener('toggle', revisionToggle, true);   // revisionsspor foldes ud
   el.addEventListener('submit', async e => {
     const f = e.target.closest('form.kommentar-form'); if (!f) return;
     e.preventDefault();
@@ -1105,8 +1151,7 @@ export function sikkerhedHtml(h) {
     ${v ? `<p>${vejrIkonFor(v.symbol)} <b>Vejret på stedet:</b> ${esc(vejrTekst(v))}<br><small>${esc(vejrKilder(v))}</small></p>` : '<p class="lille">Vejret er ikke hentet endnu (det hentes automatisk et minut efter, at hændelsen har fået en placering).</p>'}
     ${v?.udsigt ? `<p class="lille">📡 <b>Næste 6 timer (DMI):</b> vindstød op til ${komma(v.udsigt.stoed_max_6t)} m/s${v.udsigt.stoed_tid ? ` (kl. ${klokken(v.udsigt.stoed_tid)})` : ''}${v.udsigt.temp_min_6t != null ? ` · laveste ${komma(v.udsigt.temp_min_6t)} °C` : ''}${+v.udsigt.nedboer_6t > 0 ? ` · nedbør ${komma(v.udsigt.nedboer_6t)} mm` : ' · tørt'}</p>` : ''}
     ${r.varsler.map(vs => `<p class="vejr-fare">⚠️ DMI-varsel: ${esc(vs.beskrivelse || vs.haendelse || '')}${vs.til ? ` (til ${klokken(vs.til)})` : ''}</p>`).join('')}
-    ${r.udvikling.length ? `<p class="udvikling-top"><b>📈 Kan udvikle sig</b></p><ul class="udvikling">${r.udvikling.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-    ${r.råd.length ? `<p class="udvikling-top"><b>🦺 Sikkerhed for fotografen</b></p><ul>${r.råd.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${r.udvikling.length || r.råd.length ? `<div class="afsnit-gitter">${afsnit('📈 Kan udvikle sig', r.udvikling)}${afsnit('🦺 Sikkerhed for fotografen', r.råd)}</div>` : ''}
   </div>`;
 }
 // Hvor kommer tallene fra? (måling fra DMI vinder over prognose fra met.no)
@@ -1121,8 +1166,7 @@ function vejrHtml(h, d) {
   const v = h?.vejr || d?.vejr;
   if (!v) return '';
   const fare = d?.vejr_fare?.advarsler || [];
-  return `<p><b>Vejret:</b> ${esc(vejrTekst(v))} <small>(met.no)</small></p>
-    ${fare.map(f => `<p class="vejr-fare">⚠️ ${esc(f)}</p>`).join('')}`;
+  return fare.map(f => `<p class="vejr-fare">⚠️ ${esc(f)}</p>`).join('');   // selve vejret står i risikoboksen
 }
 // Billederne fra stedet (indlæg på hrc-fotos.dk, kobles automatisk – se supabase/galleri.sql)
 export function galleriHtml(h, klasse = '') {
@@ -1166,6 +1210,7 @@ export function styrker(h) {
   }
   return liste;
 }
+const afsnit = (titel, punkter) => punkter.length ? `<section class="afsnit"><p class="udvikling-top"><b>${titel}</b></p><ul>${punkter.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : '';
 export function styrkeAnalyseHtml(h, d) {
   const s = styrker(h);
   if (!s.length) return '';
@@ -1191,41 +1236,41 @@ export function styrkeAnalyseHtml(h, d) {
   // Hvad udrykningen fortæller
   const tolk = [];
   const hoved = s.find(x => x.type === 'sprøjte')?.station;
-  if (landStandard) tolk.push(`Autosprøjte + tankvogn${hoved ? ` fra ${hoved}` : ''} er standardudrykningen på landet: der er langt til brandhaner, så vandet køres med.`);
+  if (landStandard) tolk.push(`Autosprøjte + tankvogn${hoved ? ` fra ${hoved}` : ''}: standard på landet – langt til brandhaner, så vandet køres med.`);
   else if (har('tank')) tolk.push('Tankvogn med: der er sandsynligvis langt til brandhaner – vandet køres til.');
   if (har('stige')) {
     const st = s.find(x => x.type === 'stige');
-    tolk.push(/skorst/.test(t) ? `Stigen skal bruges ved skorstenen: brandfolk arbejder på taget/ved skorstenspiben (inspicere, køle, fjerne sod).${/hårdt tag/.test(t) ? ' Hårdt tag (tegl/eternit) er svært at gå på, så stigen er nødvendig.' : ''}`
+    tolk.push(/skorst/.test(t) ? `Stigen skal bruges ved skorstenen (inspicere, køle, fjerne sod).${/hårdt tag/.test(t) ? ' Hårdt tag (tegl/eternit) kan ikke betrædes.' : ''}`
       : 'Stige/lift med: der skal arbejdes i højden (tag, etage eller redning fra vindue).');
   }
   // Enheder fra en anden station end førsteudrykningen har længere vej (på landet ofte 20 min eller mere)
   const langvejs = hoved ? s.filter(x => x.station && x.station !== hoved) : [];
   if (langvejs.length) {
     const fra = [...new Set(langvejs.map(x => x.station))];
-    tolk.push(`${langvejs.map(x => x.navn).join(' og ')} kommer fra ${fra.join(' og ')} – længere væk end ${hoved}, så de når typisk frem et godt stykke efter førsteudrykningen (på landet ofte 20 min eller mere). ${hoved} starter indsatsen alene.`);
+    tolk.push(`${langvejs.map(x => x.navn).join(' og ')} kører fra ${fra.join(' og ')} og når ofte frem 20+ min efter ${hoved}, som starter alene.`);
   }
-  if (har('isl')) tolk.push(`Indsatsleder${antal('isl') > 1 ? 'e (flere)' : ''} sendt${s.find(x => x.type === 'isl')?.station ? ` fra ${s.find(x => x.type === 'isl').station}` : ''}: indsatsen ledes på stedet.${antal('isl') > 1 ? ' To indsatsledere betyder en større hændelse.' : ''}`);
+  if (antal('isl') > 1) tolk.push('To indsatsledere: en større hændelse.');
   if (antal('sprøjte') >= 2) tolk.push(`${antal('sprøjte')} sprøjter: flere hold røgdykkere/slukning – større brand eller risiko for spredning.`);
   if (har('redning')) tolk.push('Redningsvogn: der kan være fastklemte eller behov for tungt redningsudstyr.');
   if (har('miljø')) tolk.push('Miljøenhed: mulige farlige stoffer – hold afstand og stå vindop.');
   if (stationer.length >= 3) tolk.push(`Enheder fra ${stationer.length} stationer – beredskabet trækker på flere områder.`);
   // Udvikling og fotografen
   const udv = [];
-  if (/skorst/.test(t)) udv.push('Skorstensbrande er oftest overstået på 30–60 min. De kan udvikle sig, hvis ilden når tagkonstruktionen (gnister, revner i skorstenen) – så kommer der typisk flere enheder til.');
+  if (/skorst/.test(t)) udv.push('Skorstensbrand: oftest slut på 30–60 min. Når ilden tagkonstruktionen, kommer der flere enheder til.');
   else if (/bygn|villa|brand i/.test(t)) udv.push('Kommer der flere sprøjter eller assistance til, er branden ved at udvikle sig.');
-  if (h.vejr?.vind >= 8 || h.vejr?.stoed >= 14) udv.push(`Blæst (${komma(h.vejr.vind)} m/s${h.vejr.stoed ? `, stød ${komma(h.vejr.stoed)}` : ''}) øger risikoen for gnistregn og spredning.`);
+  if (h.vejr?.vind >= 8 || h.vejr?.stoed >= 14) udv.push(`Blæst (${komma(h.vejr.vind)} m/s${h.vejr.stoed ? `, stød ${komma(h.vejr.stoed)}` : ''}) giver gnistregn og spredning.`);
   const foto = [];
-  if (har('stige')) foto.push('Stigen rejst ved bygningen giver det stærkeste motiv – især i mørke med projektører og blink.');
-  if (har('tank')) foto.push('Tankvognen holder ofte på vejen med slanger ind til stedet – vis vandforsyningen i oversigtsbilledet.');
-  if (langvejs.some(x => x.type === 'stige')) foto.push('Stigen kommer sent: når du ankommer tidligt, får du både førsteindsatsen og senere stigen rejst.');
+  if (har('stige')) foto.push('Stærkeste motiv: stigen rejst ved bygningen, især i mørke med lys og blink.');
+  if (har('tank')) foto.push('Tankvognen og slangerne fra vejen giver et godt oversigtsbillede.');
+  if (langvejs.some(x => x.type === 'stige')) foto.push('Kom tidligt: så får du både førsteindsatsen og stigen, der kommer senere.');
   if (størrelse[0] === 'lille') foto.push('Kort hændelse: kør kun, hvis du er tæt på.');
   return `<div class="styrke-boks">
     <p><b>🚒 Styrker sendt</b> <small>– ${s.length} enhed${s.length === 1 ? '' : 'er'} · ${folk} personer${stationer.length ? ` · ${esc(stationer.join(', '))}` : ''}</small></p>
-    <ul class="styrke-liste">${s.map(x => `<li>${x.ikon} <b>${esc(x.navn)}</b>${x.station ? ` · ${esc(x.station)}` : ''} · ${x.mandskab} ${esc(x.rolle || '')}${x.forklaring ? `<br><small>${esc(x.forklaring)}</small>` : ''}</li>`).join('')}</ul>
+    <ul class="styrke-liste">${s.map(x => `<li><span class="styrke-ikon" aria-hidden="true">${x.ikon}</span><span><b>${esc(x.navn)}</b> · ${esc(x.station || '?')} · ${x.mandskab} ${esc(x.rolle || '')}${x.forklaring ? `<small>${esc(x.forklaring)}</small>` : ''}</span></li>`).join('')}</ul>
     <p><b>Vurdering:</b> ${størrelse[1]}.${sammenlign ? ` ${esc(sammenlign)}` : ''}</p>
-    ${tolk.length ? `<p class="udvikling-top"><b>🔎 Det fortæller udrykningen</b></p><ul>${tolk.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-    ${udv.length ? `<p class="udvikling-top"><b>📈 Kan udvikle sig</b></p><ul>${udv.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-    ${foto.length ? `<p class="udvikling-top"><b>📷 Til fotografen</b></p><ul>${foto.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    <div class="afsnit-gitter">
+      ${afsnit('🔎 Det fortæller udrykningen', tolk)}${afsnit('📈 Kan udvikle sig', udv)}${afsnit('📷 Til fotografen', foto)}
+    </div>
   </div>`;
 }
 export function indsigtHtml(h, d, { kontor = false } = {}) {
@@ -1261,7 +1306,7 @@ export function indsigtHtml(h, d, { kontor = false } = {}) {
     <p class="ai-top">🤖 Assistent <small>lærer af ${d.n} lignende (${esc(d.niveau)})</small></p>
     ${styrkeAnalyseHtml(h, d)}
     ${typer.length ? `<p><b>Normal førsteudrykning:</b> ${typer.map(t => `${esc(t.type)}${ENHEDSNAVN[t.type] ? ` <small>${ENHEDSNAVN[t.type]}</small>` : ''} ${pct(t.andel)}`).join(' · ')}${d.typisk_foerste ? ` · typisk ${d.typisk_foerste} enheder` : ''}</p>`
-      : '<p class="lille">Ingen enheder i de lignende beskeder endnu.</p>'}
+      : styrker(h).length ? '' : '<p class="lille">Ingen enheder i de lignende beskeder endnu.</p>'}
     ${her.length ? `<p><b>Plejer at køre${d.sted ? ` (${esc(d.sted)})` : ''}:</b> ${her.map(e => enhedNavn(e.enhed)).join(', ')}</p>` : ''}
     ${(niv => `<p><b>Niveau:</b> ${niv.navn} <small>(${niv.tekst})</small>${minimumsbemanding(h) ? `<br><small>Minimumsbemanding: ${minimumsbemanding(h)}</small>` : ''}</p>`)(beredskabsNiveau(h))}
     ${udrykningsprofil(h) ? `<p><b>Typisk udrykning:</b> ${esc(udrykningsprofil(h))} <small>(udrykningsprofil efter Beredskab Østs plan – lokale picklister kan afvige)</small></p>` : ''}
