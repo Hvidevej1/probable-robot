@@ -1,7 +1,7 @@
 // Hyldest – admin-dashboard: opret (inviter), ret roller, fjern brugere, og rapporter på tværs af brugere.
 // Admin ser tal pr. bruger, men aldrig de andres bogtitler – hver brugers reol er privat.
 import { Store } from './store.js';
-import { $, $$, esc, toast, visDato, iDag, rapportHTML, hentCSV, udskriv } from './faelles.js';
+import { $, $$, esc, toast, visDato, iDag, rapportHTML, hentCSV, udskriv, hold_opdateret } from './faelles.js';
 
 const tilstand = { fane: 'oversigt', rapport: 'brugere' };
 let brugere = [];       // fra admin_oversigt()
@@ -270,3 +270,4 @@ function renderRapporter() {
 $('#btn-logud').addEventListener('click', async () => { await Store.logud(); location.href = './'; });
 
 start();
+hold_opdateret('admin.js');

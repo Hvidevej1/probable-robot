@@ -1,7 +1,7 @@
 // Hyldest – bruger-dashboard: oversigt, søgning, reolen, ønsker at læse, ønskes købt, læst og rapporter.
 import { Store } from './store.js';
 import * as ISBN from './isbn.js';
-import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv } from './faelles.js';
+import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv, hold_opdateret } from './faelles.js';
 
 const STATUS = { ulaest: 'Ikke læst', skal_laeses: 'Ønsker at læse', laeser: 'Læser nu', laest: 'Læst' };
 const HYLDE = { reol: 'På reolen', oensket: 'Ønskes købt', andet: 'Ikke på reolen' };
@@ -877,3 +877,4 @@ async function visDelt(token) {
 }
 
 start();
+hold_opdateret('app.js');

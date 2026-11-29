@@ -107,3 +107,28 @@ export function udskriv(titel) {
   window.print();
   setTimeout(() => { document.title = gammel; }, 500);
 }
+
+// ---------- ny udgave af appen ----------
+// iPhone genbruger ofte en åben fane uden at hente siden igen. Når appen kommer frem igen (eller hvert 10. minut),
+// spørger vi serveren, om app.js er ændret (ETag). Er den det, genindlæses siden – med det samme, hvis intet er åbent,
+// ellers med en knap, så man ikke mister det, man er i gang med.
+export function hold_opdateret(hoved = 'app.js') {
+  const filer = [hoved, 'isbn.js', 'store.js', 'faelles.js', 'style.css'];
+  let kendt = null, vist = false;
+  const tjek = async () => {
+    try {
+      const svar = await Promise.all(filer.map(f => fetch(f, { method: 'HEAD', cache: 'no-store' })));
+      const tag = svar.map(r => r.headers.get('etag') || r.headers.get('last-modified') || '').join('|');
+      if (!tag.replace(/\|/g, '')) return;
+      if (kendt === null) { kendt = tag; return; }
+      if (tag === kendt || vist) return;
+      if (!document.querySelector('dialog[open]')) { location.reload(); return; }
+      vist = true;
+      toast('Der er kommet en ny udgave af Hyldest.', { tekst: 'Opdatér', fn: () => location.reload() });
+    } catch { /* offline – prøv næste gang */ }
+  };
+  tjek();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') tjek(); });
+  window.addEventListener('pageshow', e => { if (e.persisted) tjek(); });
+  setInterval(tjek, 10 * 60 * 1000);
+}
