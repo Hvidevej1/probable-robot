@@ -261,7 +261,6 @@ function renderSoeg(q) {
   $('#vaerktoej').innerHTML = `
     <div class="soeg-arkiv">
       <p class="hint"><b>Søgning i dit arkiv</b> · ${fundet.length} af ${alle.length} ${alle.length === 1 ? 'bog' : 'bøger'} for “${esc(q)}”</p>
-      <button type="button" class="knap lille" id="btn-ryd-soeg" aria-label="Ryd søgning">Ryd</button>
     </div>
     ${filterKnapper('soeg', [
       ['alle', 'Alle', n('alle')], ['reol', 'Reolen', n('reol')], ['vil', 'Vil læse', n('vil')],
