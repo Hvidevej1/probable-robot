@@ -482,6 +482,15 @@ async function aiForslag(tekst: string, kandidater: Forslag[]): Promise<{ status
       const k = await katalogSoeg(`${f.titel} ${f.forfatter}`, 3);
       fundet = k.find((x) => ligner(x.titel, f.titel));
     }
+    // Danske udgaver først: boghandlerne, så Google på dansk – først derefter andre sprog
+    if (!fundet) {
+      const b = await butikSoeg(`${f.titel} ${f.forfatter}`.trim(), 8).catch(() => [] as Bind[]);
+      fundet = b.map(fraGoogle).find((x) => x && ligner(x.titel, f.titel)) || undefined;
+    }
+    if (!fundet) {
+      const g = await google(`intitle:${f.titel} inauthor:${f.forfatter}`, 5, "da");
+      fundet = (g.data?.items || []).map(fraGoogle).find((x: Forslag | null) => x && ligner(x.titel, f.titel)) || undefined;
+    }
     if (!fundet) {
       const g = await google(`intitle:${f.titel} inauthor:${f.forfatter}`, 5);
       fundet = (g.data?.items || []).map(fraGoogle).find((x: Forslag | null) => x && ligner(x.titel, f.titel)) || undefined;
@@ -510,6 +519,7 @@ async function gemAiFund(f: Forslag) {
     originaltitel: f.originaltitel, serie: f.serie, kilde: f.kilde.replace(/^AI · /, ""),
   };
   for (const k of Object.keys(p)) if (p[k] == null || p[k] === "") delete p[k];
+  if (p.sprog && p.sprog !== "da") return; // kataloget er til danske udgaver – udenlandske vises kun som forslag
   await db.rpc("katalog_gem", { p, bekraeftet: false });
 }
 
