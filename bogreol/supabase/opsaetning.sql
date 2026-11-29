@@ -7,7 +7,7 @@
 -- Hver bruger ser KUN sine egne bøger. En admin kan heller ikke se andres bøger.
 -- Kun inviterede e-mailadresser kan få en konto.
 
-create extension if not exists pgcrypto;
+create extension if not exists pgcrypto with schema extensions;
 
 -- ---------- profiler ----------
 create table if not exists profiles (
@@ -141,7 +141,7 @@ create trigger opdateret before update on boeger for each row execute function o
 -- Brugeren laver et hemmeligt link i appen. Den, der har linket, kan se ønskelisten – intet andet.
 create table if not exists deling (
   ejer uuid primary key default auth.uid() references profiles on delete cascade,
-  token text not null unique default encode(gen_random_bytes(18), 'hex'),
+  token text not null unique default encode(extensions.gen_random_bytes(18), 'hex'),
   oprettet timestamptz not null default now()
 );
 alter table deling enable row level security;

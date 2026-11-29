@@ -10,7 +10,7 @@ Appen er almindelige websider uden byggetrin og ligger i sin egen mappe (`bogreo
 ## Status for opsætningen
 - **Vercel:** projektet `hyldest` (Root Directory `bogreol`) med domænet `hyldest.hrc-fotos.dk`.
 - **DNS (Simply):** CNAME `hyldest` → `cname.vercel-dns.com`. Den midlertidige `exlibris`-post er fjernet igen.
-- **Database:** mangler. Supabase-kontoen har allerede 2 gratis projekter (grænsen). Indtil databasen er klar, kører siden i **demo**: alt gemmes kun i browseren.
+- **Database:** Supabase-projektet **Hyldest** (`ebpdaxkrquuffagmjgqt`, Frankfurt) har tabeller, adgangsregler og Edge Function `brugere`. For at frigøre pladsen blev *medicin app*-projektet pauset den 29. nov. 2026; det kan startes igen i Supabase.
 - **Brugere:** den første admin og Marlene indsættes i databasen ved opsætningen. E-mails lægges aldrig i dette repository.
 
 ## Sikkerhed
