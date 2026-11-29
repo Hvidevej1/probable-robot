@@ -616,6 +616,7 @@ function aabnBog(id, besked = '') {
       <div class="status-blok"><span>Min bedømmelse</span><div class="stjerner">${stjerner(b.bedoemmelse)}</div></div>` : ''}
     ${b.noter ? `<div class="status-blok"><span>Mine noter</span><p class="beskrivelse" style="margin:0">${esc(b.noter)}</p></div>` : ''}
     ${b.beskrivelse ? `<div class="status-blok"><span>Om bogen</span><p class="beskrivelse kort" id="beskr" style="margin:0">${esc(b.beskrivelse)}</p><button class="link" id="beskr-mere" style="align-self:flex-start;padding:0">Læs mere</button></div>` : ''}
+    ${b.cover ? '' : '<div class="katalog-tilbud"><span>📕 Bogen mangler en forside.</span><button class="knap lille primaer" id="bog-find-cover">🔎 Find cover</button></div>'}
     <div id="katalog-tilbud"></div>
     <div class="knapper">
       <button class="knap fare" id="bog-slet">Slet</button>
@@ -640,6 +641,11 @@ function aabnBog(id, besked = '') {
     const st = e.target.closest('[data-stjerne]');
     if (st) { const n = Number(st.dataset.stjerne); const ny = await gemStatus(b, { bedoemmelse: b.bedoemmelse === n ? null : n }); return aabnBog(ny.id); }
     if (e.target.id === 'beskr-mere') { $('#beskr').classList.remove('kort'); e.target.remove(); }
+    if (e.target.id === 'bog-find-cover') {
+      const url = await vaelgCover(b.titel, (b.forfattere || [])[0] || '');
+      if (url) { const ny = await gemStatus(b, { cover: url }); toast('Forsiden er gemt'); aabnBog(ny.id); }
+      return;
+    }
     if (e.target.id === 'bog-luk') dlg.close();
     if (e.target.id === 'bog-ret') { dlg.close(); aabnRet(b); }
     if (e.target.id === 'bog-slet') {
@@ -917,6 +923,29 @@ $('#dlg-scan').addEventListener('cancel', stopScan);
 const formRet = $('#form-ret');
 let retBog = null, retFraScan = false;
 
+// ---------- Find cover: forsider fra andre udgaver (titel + forfatter), brugeren vælger ----------
+async function vaelgCover(titel, forfatter) {
+  const dlg = $('#dlg-cover'), V = $('#cover-valg');
+  $('#cover-tekst').textContent = `Søger efter forsider til “${titel}”${forfatter ? ` af ${forfatter}` : ''} …`;
+  V.innerHTML = '';
+  if (!dlg.open) dlg.showModal();
+  if (Store.demo) { $('#cover-tekst').textContent = 'Find cover virker, når du er logget ind.'; return null; }
+  const liste = await Store.findCovers(titel, forfatter).catch(() => []);
+  if (!dlg.open) return null;
+  if (!liste.length) {
+    $('#cover-tekst').textContent = 'Der blev ikke fundet nogen forsider. Tag i stedet et billede af bogens forside (📷 Tag billede under “Ret oplysninger”).';
+    return null;
+  }
+  $('#cover-tekst').textContent = 'Forsider fra andre udgaver af bogen. Tryk på den, der passer. Kun billedet bruges – bogens egne oplysninger ændres ikke.';
+  V.innerHTML = liste.map((c, i) => `<button type="button" class="cover-mulighed" data-ci="${i}">
+      <span class="cover"><img src="${esc(c.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer"></span>
+      <small>${esc(c.titel)}</small><small class="hint">${esc(c.kilde)}</small></button>`).join('');
+  return new Promise(ok => {
+    V.onclick = e => { const k = e.target.closest('[data-ci]'); if (k) { dlg.close(); ok(liste[Number(k.dataset.ci)].cover); } };
+    dlg.addEventListener('close', () => ok(null), { once: true });
+  });
+}
+
 function visCover(url) {
   formRet.cover.value = url || '';
   const t = formRet.titel.value || 'Ny bog';
@@ -1024,6 +1053,12 @@ $('#btn-cover-url').addEventListener('click', () => {
   visCover(u.trim());
 });
 $('#btn-cover-fjern').addEventListener('click', () => visCover(''));
+$('#btn-find-cover').addEventListener('click', async () => {
+  const titel = formRet.titel.value.trim();
+  if (!titel) { toast('Skriv bogens titel først.'); formRet.titel.focus(); return; }
+  const url = await vaelgCover(titel, formRet.forfattere.value.split(',')[0].trim());
+  if (url) { visCover(url); toast('Forsiden er valgt – husk at trykke Gem.'); }
+});
 
 formRet.addEventListener('submit', async e => {
   e.preventDefault();

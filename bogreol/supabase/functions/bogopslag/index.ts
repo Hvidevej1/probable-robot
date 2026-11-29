@@ -4,6 +4,9 @@
 //                      (udgave, format, sider, forlag, dato, originaltitel, stort cover). Svaret gemmes i kataloget,
 //                      så samme bog aldrig slås op i butikken igen (butikker blokerer gentagne automatiske opslag).
 //  { forslag }       → hurtige forslag, mens man skriver: kataloget + Google Books.
+//  { covers: { titel, forfatter } } → forsider fra andre udgaver af bogen (Bog & idé, Open Library, Google) at vælge imellem.
+//  { berig: true }   → baggrundskø (databasens ur): bøger der mangler cover/forlag slås op hos Bog & idé én ad
+//                      gangen, højst ét opslag pr. 5 min, og kun tomme felter udfyldes. Kræver ikke login.
 //  { ai, kandidater }→ AI-tolkning af løse beskrivelser og stavefejl (ANTHROPIC_API_KEY). Kun forslag, der kan
 //                      genfindes i kataloget eller hos Google, sendes tilbage. Forbruget (tokens og pris – ikke
 //                      teksten) logges i ai_forbrug, så admin kan følge udgiften.
@@ -111,6 +114,40 @@ async function bogIde(isbn: string) {
     };
   }
   return null;
+}
+
+// ---------- Find cover ud fra titel + forfatter ----------
+// Bruges når ingen kilde kender netop denne udgave (ældre/udsolgte udgaver). Viser forsider fra andre udgaver
+// af samme bog, som brugeren selv vælger imellem. Kun billedet bruges – ikke forlag/udgave fra en anden udgave.
+async function findCovers(fuldTitel: string, forfatter: string) {
+  // Dobbeltbøger som "Ramt af lynet ; Gensynet": søg på første titel
+  const titel = fuldTitel.split(/\s*[;:]\s*/)[0].trim() || fuldTitel;
+  const ud: { cover: string; titel: string; kilde: string }[] = [];
+  const tilfoej = (cover: string, t: string, kilde: string) => {
+    if (cover && /^https:\/\//.test(cover) && !ud.some((x) => x.cover === cover)) ud.push({ cover, titel: t, kilde });
+  };
+  const q = `${titel} ${forfatter}`.trim();
+  const [butik, ol, g] = await Promise.all([
+    fetch(`https://www.bog-ide.dk/search/suggest.json?q=${encodeURIComponent(q)}&resources%5Btype%5D=product&resources%5Blimit%5D=8`,
+      { headers: UA, signal: AbortSignal.timeout(6000) }).then((r) => r.ok ? r.json() : null).catch(() => null),
+    fetch(`https://openlibrary.org/search.json?title=${encodeURIComponent(titel)}${forfatter ? `&author=${encodeURIComponent(forfatter)}` : ""}&fields=title,cover_i&limit=8`,
+      { signal: AbortSignal.timeout(6000) }).then((r) => r.ok ? r.json() : null).catch(() => null),
+    google(`intitle:${titel}${forfatter ? ` inauthor:${forfatter}` : ""}`, 10),
+  ]);
+  for (const p of (butik?.resources?.results?.products || [])) {
+    const t = String(p.title || "");
+    if (!ligner(t, titel)) continue;
+    const img = String(p.image || p.featured_image?.url || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
+    tilfoej(img.includes("?") ? img.replace(/width=\d+/, "width=600") : `${img}${img ? "?width=600" : ""}`, t, "Bog & idé");
+  }
+  for (const d of (ol?.docs || [])) if (d.cover_i && ligner(String(d.title || ""), titel)) tilfoej(`https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`, d.title, "Open Library");
+  for (const v of (g.data?.items || [])) {
+    const f = fraGoogle(v);
+    if (f?.cover && ligner(f.titel, titel)) tilfoej(f.cover.replace("zoom=1", "zoom=2"), f.titel, "Google Books");
+  }
+  // Samme titel først – butikkens søgning kan ikke filtrere på forfatter, så andre bøger kan komme med
+  const præcis = (t: string) => norm(t) === norm(titel) ? 0 : 1;
+  return ud.sort((a, b) => præcis(a.titel) - præcis(b.titel)).slice(0, 12);
 }
 
 // ---------- Kataloget ----------
@@ -277,6 +314,17 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ fejl: "Kun POST." }, 405);
 
+  // Baggrundskø (databasens ur kalder hvert 10. min): højst ét butiksopslag pr. 5 min, styret af databasen.
+  const forRaa = req.headers.get("content-length") === "0" ? null : await req.clone().json().catch(() => null);
+  if (forRaa && forRaa.berig === true) {
+    const { data: isbn } = await db.rpc("berig_tag");
+    if (!isbn) return json({ status: 200, berig: "intet at gøre" });
+    let d: Record<string, unknown> | null = null;
+    try { d = await bogIde(String(isbn)); } catch { d = null; }
+    const { data: n } = await db.rpc("berig_resultat", { p_isbn: isbn, p_data: d });
+    return json({ status: 200, berig: d ? `udfyldt ${n ?? 0} bøger` : "ikke fundet – prøver senere" });
+  }
+
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data: u } = token ? await db.auth.getUser(token) : { data: null };
   if (!u?.user) return json({ fejl: "Log ind først." }, 401);
@@ -291,9 +339,17 @@ Deno.serve(async (req) => {
       const k = await fraKatalog(isbn);
       if (k) return json({ status: 200, data: k });
       const d = await bogIde(isbn);
+      try { await db.rpc("berig_marker_opslag"); } catch { /* tempo-registrering må ikke spærre */ }
       if (d) await iKatalog(d);
       return json({ status: 200, data: d });
     } catch { return json({ status: 504, data: null }); }
+  }
+
+  if (body.covers && typeof body.covers.titel === "string") {
+    const titel = body.covers.titel.trim().slice(0, 200);
+    const forfatter = String(body.covers.forfatter || "").trim().slice(0, 120);
+    if (titel.length < 2) return json({ status: 200, covers: [] });
+    try { return json({ status: 200, covers: await findCovers(titel, forfatter) }); } catch { return json({ status: 504, covers: [] }); }
   }
 
   if (typeof body.forslag === "string") {

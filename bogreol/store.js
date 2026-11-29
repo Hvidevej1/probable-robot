@@ -258,6 +258,13 @@ export const Store = {
   },
 
   // Dansk opslag (Bog & idé) via serveropslaget – kun for indloggede
+  // Forsider fra andre udgaver af bogen (titel + forfatter) – brugeren vælger selv
+  async findCovers(titel, forfatter) {
+    if (demo) return [];
+    const { data, error } = await sb.functions.invoke('bogopslag', { body: { covers: { titel, forfatter } } });
+    return error ? [] : (data?.covers || []);
+  },
+
   async danskOpslag(isbn) {
     if (demo) return null;
     const { data, error } = await sb.functions.invoke('bogopslag', { body: { isbn } });

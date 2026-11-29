@@ -156,6 +156,7 @@
         <div class="cover-knapper">
           <label class="knap lille">📷 Tag billede<input type="file" accept="image/*" capture="environment" id="cover-foto" hidden></label>
           <label class="knap lille">Vælg billede<input type="file" accept="image/*" id="cover-fil" hidden></label>
+          <button type="button" class="knap lille" id="btn-find-cover">🔎 Find cover</button>
           <button type="button" class="knap lille" id="btn-cover-url">Adresse</button>
           <button type="button" class="knap lille" id="btn-cover-fjern">Fjern</button>
         </div>
@@ -223,5 +224,13 @@
     <div class="ark-indhold" id="del-indhold"></div>
   </dialog>
 
+  <!-- ============ Vælg forside ============ -->
+  <dialog id="dlg-cover" class="ark bred">
+    <form method="dialog" class="ark-top"><h2>Find cover</h2><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>
+    <div class="ark-indhold">
+      <p class="hint" id="cover-tekst">Forsider fra andre udgaver af bogen. Tryk på den, der passer.</p>
+      <div class="cover-valg" id="cover-valg" aria-live="polite"></div>
+    </div>
+  </dialog>
 </body>
 </html>
