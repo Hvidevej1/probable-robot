@@ -6,6 +6,7 @@ import { $, $$, esc, toast, visDato, iDag, rapportHTML, hentCSV, udskriv, hold_o
 const tilstand = { fane: 'oversigt', rapport: 'brugere' };
 let brugere = [];       // fra admin_oversigt()
 let invitationer = [];  // alle invitationer
+let adminLog = [];      // admin-rettelser i brugernes bøger
 
 const dato = s => (s ? visDato(String(s).slice(0, 10)) : '');
 const dageSiden = s => (s ? Math.floor((Date.now() - new Date(s)) / 864e5) : Infinity);
@@ -39,9 +40,10 @@ function ingen(tekst) {
 async function hent() {
   try {
     if (Store.demo) await Store.hent();
-    const [o, b] = await Promise.all([Store.adminOversigt(), Store.brugere()]);
+    const [o, b, l] = await Promise.all([Store.adminOversigt(), Store.brugere(), Store.adminLog().catch(() => [])]);
     brugere = o || [];
     invitationer = b.invitationer || [];
+    adminLog = l || [];
   } catch (e) { toast(e.message); }
   $('[data-antal="brugere"]').textContent = brugere.length || '';
 }
@@ -107,13 +109,14 @@ function renderBrugere() {
     </form>
 
     <div class="sektion-titel"><h2>Brugere</h2><span>${brugere.length}</span></div>
-    <p class="hint">Hver bruger ser kun sine egne bøger – også admin. Fjernes en bruger, slettes vedkommendes bøger også.</p>
+    <p class="hint">Hver bruger ser kun sine egne bøger. Som admin kan du åbne en brugers reol og gemme eller rette for dem (<b>Åbn reol</b>) – alle rettelser logges under Rapporter. Fjernes en bruger, slettes vedkommendes bøger også.</p>
     <div class="bruger-liste">${brugere.map(b => `
       <div class="bruger" data-id="${esc(b.id)}">
         <div class="bruger-navn"><b>${esc(b.navn || '(uden navn)')}${b.id === mig ? ' <span class="chip">dig</span>' : ''}</b>
           <small>${esc(b.email || '')}<br>Oprettet ${esc(dato(b.oprettet))} · Sidst logget ind: ${esc(sidst(b.sidst_logget_ind))} · ${b.boeger} bøger</small></div>
         <select data-rolle aria-label="Rolle for ${esc(b.navn)}"><option value="bruger"${b.rolle === 'bruger' ? ' selected' : ''}>Bruger</option><option value="admin"${b.rolle === 'admin' ? ' selected' : ''}>Admin</option></select>
         ${b.sidst_logget_ind ? '' : '<span class="chip">Ikke logget ind endnu</span><button class="knap lille" data-igen-bruger>Send igen</button>'}
+        ${b.id === mig ? '' : `<a class="knap lille primaer" href="./?som=${encodeURIComponent(b.id)}#reol">📚 Åbn reol</a>`}
         <button class="knap lille" data-omdoeb>Omdøb</button>
         ${b.id === mig ? '' : '<button class="knap lille fare" data-fjern>Fjern</button>'}
       </div>`).join('')}</div>
@@ -226,10 +229,23 @@ const RAPPORTER = [
   { id: 'brugere', navn: 'Brugeroversigt', tekst: 'Alle brugere med rolle, bøger, læst og ønsker' },
   { id: 'aktivitet', navn: 'Aktivitet', tekst: 'Hvornår hver bruger sidst loggede ind og rettede noget' },
   { id: 'invitationer', navn: 'Invitationer', tekst: 'Alle invitationer – brugt og ventende' },
+  { id: 'adminlog', navn: 'Admin-rettelser', tekst: 'Hvad admin har gemt, rettet og slettet i brugernes reoler' },
 ];
+const FELTNAVN = { titel: 'titel', undertitel: 'undertitel', originaltitel: 'originaltitel', forfattere: 'forfatter', forlag: 'forlag', udgivet: 'udgivet', udgave: 'udgave',
+  format: 'format', sider: 'sider', sprog: 'sprog', serie: 'serie', serie_nr: 'nr. i serien', beskrivelse: 'beskrivelse', cover: 'cover', hylde: 'hvor', laesestatus: 'læsning',
+  laest_dato: 'læst dato', bedoemmelse: 'stjerner', noter: 'noter', tags: 'tags', isbn: 'ISBN', kilde: 'kilde', ejer: 'ejer' };
 function lavRapport() {
   const udtrukket = `Udtrukket ${visDato(iDag())}`;
   const sum = f => brugere.reduce((s, b) => s + Number(b[f] || 0), 0);
+  if (tilstand.rapport === 'adminlog') {
+    const navn = id => brugere.find(b => b.id === id)?.navn || '(fjernet)';
+    const tid = t => { const d = new Date(t); return `${visDato(t.slice(0, 10))} kl. ${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}`; };
+    return {
+      titel: 'Admin-rettelser', undertitel: `${adminLog.length} rettelser (nyeste først) · ${udtrukket}`, filnavn: `hyldest-admin-rettelser-${iDag()}`,
+      kolonner: [{ navn: 'Tidspunkt', felt: 'tid' }, { navn: 'Admin', felt: 'admin' }, { navn: 'Brugerens reol', felt: 'bruger' }, { navn: 'Handling', felt: 'handling' }, { navn: 'Bog', felt: 'titel' }, { navn: 'Ændrede felter', felt: 'felter' }],
+      raekker: adminLog.map(l => ({ tid: tid(l.tid), admin: navn(l.admin), bruger: navn(l.bruger), handling: l.handling, titel: l.titel || '', felter: (l.felter || []).map(f => FELTNAVN[f] || f).join(', ') })),
+    };
+  }
   if (tilstand.rapport === 'aktivitet') {
     const r = [...brugere].sort((a, b) => String(b.sidst_logget_ind || '').localeCompare(String(a.sidst_logget_ind || '')));
     return {
@@ -262,7 +278,7 @@ function lavRapport() {
 function renderRapporter() {
   $('#indhold').innerHTML = `
     <div class="rapport-valg">${RAPPORTER.map(x => `<button data-rapport="${x.id}" aria-pressed="${x.id === tilstand.rapport}"><b>${esc(x.navn)}</b><small>${esc(x.tekst)}</small></button>`).join('')}</div>
-    <div class="rapport-filtre"><p class="hint" style="margin:0">Rapporterne viser tal – aldrig brugernes bogtitler.</p>
+    <div class="rapport-filtre"><p class="hint" style="margin:0">Oversigterne viser tal. "Admin-rettelser" viser de bøger, admin selv har rettet.</p>
       <div class="knapper"><button class="knap" id="r-csv">⬇️ Regneark (CSV)</button><button class="knap primaer" id="r-print">🖨️ Udskriv / PDF</button></div></div>
     ${rapportHTML(lavRapport())}`;
 }

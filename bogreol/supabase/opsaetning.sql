@@ -4,7 +4,8 @@
 -- Brugerstyring:
 --   admin  – kan invitere nye brugere, ændre roller og fjerne adgang (Brugere i appen)
 --   bruger – har sin egen reol, læseliste og ønskeliste
--- Hver bruger ser KUN sine egne bøger. En admin kan heller ikke se andres bøger.
+-- Hver bruger ser KUN sine egne bøger. En admin kan åbne og rette brugernes bøger (support), og alle
+-- admin-rettelser i andres bøger logges i admin_log.
 -- Kun inviterede e-mailadresser kan få en konto.
 
 create extension if not exists pgcrypto with schema extensions;
@@ -131,7 +132,55 @@ create index if not exists boeger_ejer on boeger (ejer);
 create index if not exists boeger_isbn on boeger (ejer, isbn);
 alter table boeger enable row level security;
 drop policy if exists "egne" on boeger;
-create policy "egne" on boeger for all to authenticated using (ejer = auth.uid()) with check (ejer = auth.uid());
+drop policy if exists "egne eller admin" on boeger;
+create policy "egne eller admin" on boeger for all to authenticated
+  using (ejer = (select auth.uid()) or (select er_admin()))
+  with check (ejer = (select auth.uid()) or (select er_admin()));
+
+-- Log over admins rettelser i brugernes bøger (kun admin kan læse; kun triggeren kan skrive)
+create table if not exists admin_log (
+  id bigint generated always as identity primary key,
+  tid timestamptz not null default now(),
+  admin uuid references profiles on delete set null,
+  bruger uuid references profiles on delete cascade,
+  handling text not null check (handling in ('oprettet', 'rettet', 'slettet')),
+  bog_id uuid,
+  titel text,
+  felter text[] not null default '{}'
+);
+create index if not exists admin_log_tid on admin_log (tid desc);
+create index if not exists admin_log_bruger on admin_log (bruger);
+create index if not exists admin_log_admin on admin_log (admin);
+alter table admin_log enable row level security;
+drop policy if exists "admin laeser" on admin_log;
+create policy "admin laeser" on admin_log for select to authenticated using ((select er_admin()));
+revoke insert, update, delete on admin_log from authenticated;
+
+create or replace function log_admin_aendring() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  mig uuid := auth.uid();
+  ejer_id uuid := coalesce(new.ejer, old.ejer);
+  aendret text[] := '{}';
+begin
+  if mig is null or mig = ejer_id then
+    return coalesce(new, old);
+  end if;
+  if tg_op = 'UPDATE' then
+    select coalesce(array_agg(k order by k), '{}') into aendret
+    from jsonb_each(to_jsonb(new)) n(k, v)
+    where k not in ('opdateret') and v is distinct from (to_jsonb(old) -> k);
+    if cardinality(aendret) = 0 then return new; end if;
+  end if;
+  insert into admin_log (admin, bruger, handling, bog_id, titel, felter)
+  values (mig, ejer_id,
+    case tg_op when 'INSERT' then 'oprettet' when 'UPDATE' then 'rettet' else 'slettet' end,
+    coalesce(new.id, old.id), coalesce(new.titel, old.titel), aendret);
+  return coalesce(new, old);
+end $$;
+revoke execute on function log_admin_aendring() from public, anon, authenticated;
+drop trigger if exists log_admin on boeger;
+create trigger log_admin after insert or update or delete on boeger for each row execute function log_admin_aendring();
 
 create or replace function opdateret_nu() returns trigger language plpgsql set search_path = public as $$
 begin new.opdateret = now(); return new; end $$;
@@ -205,7 +254,7 @@ update profiles p set email = lower(u.email) from auth.users u where u.id = p.id
 
 -- Uden login kan man ikke røre tabellerne (adgangsreglerne afviser det også – to låse)
 do $$ declare t text; begin
-  foreach t in array array['profiles', 'invitationer', 'boeger', 'deling'] loop
+  foreach t in array array['profiles', 'invitationer', 'boeger', 'deling', 'admin_log'] loop
     execute format('revoke all on table public.%I from anon', t);
   end loop;
 end $$;

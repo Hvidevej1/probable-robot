@@ -14,7 +14,7 @@ Appen er almindelige websider uden byggetrin og ligger i sin egen mappe (`bogreo
 - **Brugere:** den første admin og Marlene indsættes i databasen ved opsætningen. E-mails lægges aldrig i dette repository.
 
 ## Sikkerhed
-- Hver bruger ser kun sine egne bøger (Row Level Security på alle tabeller). Admin ser kun tal pr. bruger.
+- Hver bruger ser kun sine egne bøger (Row Level Security på alle tabeller). Admin kan åbne en brugers reol (Admin → Brugere → **Åbn reol**) og gemme eller rette for brugeren. Alle admin-rettelser logges og kan ses under Rapporter → **Admin-rettelser**. Brugerne kan ikke se loggen.
 - Kun inviterede e-mails kan få en konto. Det tjekkes i databasen, når kontoen oprettes, også hvis offentlig tilmelding ved en fejl er slået til.
 - Brugere kan kun rette deres navn. Rollen kan kun ændres af en admin, og den sidste admin kan ikke fjernes.
 - Det delte ønskelistelink er et tilfældigt token på 144 bit, som databasen laver. Det giver kun adgang til listen "ønskes købt".
@@ -61,7 +61,7 @@ Kun for brugere med rollen **admin** (link i menuen ☰).
   - Send en invitation igen, eller slet den.
 - **Rapporter:** brugeroversigt med antal bøger, læst, ønsker osv., aktivitet (sidst logget ind/aktiv) og invitationer – som CSV eller PDF.
 
-**Roller:** `admin` styrer brugere. `bruger` har sin egen reol. Alle har deres egen private reol – admin ser kun tal, aldrig andres bogtitler. Databasen håndhæver det (Row Level Security), ikke kun appen.
+**Roller:** `admin` styrer brugere. `bruger` har sin egen reol. Alle har deres egen reol, som andre brugere ikke kan se. Admin kan åbne en brugers reol for at gemme eller rette, og hver rettelse logges. Databasen håndhæver det (Row Level Security), ikke kun appen.
 Kun inviterede e-mails kan få en konto, og den sidste admin kan ikke fjernes.
 
 ## Prøv den uden opsætning

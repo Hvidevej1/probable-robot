@@ -22,6 +22,7 @@ const findBog = id => Store.boeger.find(b => b.id === id);
 const erVil = b => b.laesestatus === 'skal_laeses' || b.laesestatus === 'laeser';
 const erLaest = b => b.laesestatus === 'laest';
 const fornavn = () => (Store.profil?.navn || '').split(' ')[0];
+const reolNavn = () => Store.som?.navn || Store.profil?.navn || '';
 const ikkeFundet = () => ISBN.status.google === 'kvote'
   ? 'Google Books har nået sin grænse for i dag, og bogen findes ikke i Open Library. Prøv "Hent data" igen senere, eller udfyld selv.'
   : ISBN.status.google === 'net'
@@ -87,6 +88,20 @@ async function visApp() {
     ISBN.brugProxy((q, max) => Store.googleBooks(q, max));
     ISBN.brugDansk(isbn => Store.danskOpslag(isbn));
   }
+  // Admin-support: index.html?som=<bruger-id> åbner brugerens reol
+  const somId = new URLSearchParams(location.search).get('som');
+  if (somId) {
+    try {
+      const b = await Store.supportFor(somId);
+      if (b) {
+        $('#support').hidden = false;
+        $('#support-navn').textContent = b.navn || 'brugeren';
+        document.body.classList.add('support-tilstand');
+        document.title = `${b.navn}s reol – Hyldest (support)`;
+      }
+    } catch (e) { toast(e.message); }
+  }
+  $('#m-del').hidden = !!Store.som;
   const hash = location.hash.slice(1);
   if (FANER.includes(hash)) tilstand.fane = hash;
   skiftFane(tilstand.fane, false);
@@ -198,7 +213,7 @@ function renderOversigt() {
 
   $('#vaerktoej').innerHTML = '';
   $('#liste').innerHTML = `
-    <h1 class="hilsen">${hej}${fornavn() ? ', ' + esc(fornavn()) : ''}</h1>
+    <h1 class="hilsen">${Store.som ? esc(Store.som.navn || 'Brugeren') + 's reol' : hej + (fornavn() ? ', ' + esc(fornavn()) : '')}</h1>
     <p class="hint">${B.length ? `Du har ${B.filter(b => b.hylde === 'reol').length} bøger på reolen og har læst ${laestAar.length} i ${aar}.` : 'Din reol er tom endnu. Scan den første bog!'}</p>
     <div class="kort-tal">
       <button data-gaa="reol" style="--f: var(--blaek)"><b>${B.filter(b => b.hylde === 'reol').length}</b><span>På reolen</span><small>${B.filter(b => b.hylde === 'reol' && b.laesestatus === 'ulaest').length} ulæste</small></button>
@@ -320,7 +335,7 @@ const RAPPORTER = [
 
 function lavRapport(id) {
   const B = Store.boeger;
-  const navn = Store.profil?.navn ? ` – ${Store.profil.navn}` : '';
+  const navn = reolNavn() ? ` – ${reolNavn()}` : '';
   const dato = `Udtrukket ${visDato(iDag())}`;
   const linje = b => ({
     titel: b.titel + (b.undertitel ? ` – ${b.undertitel}` : ''), forfatter: forf(b), isbn: b.isbn || '', forlag: b.forlag || '',

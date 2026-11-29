@@ -15,6 +15,7 @@ const LOKAL = 'hyldest-demo-v1';
 const lyttere = new Set();
 let boeger = [];
 let profil = null;
+let som = null;      // admin-support: { id, navn } for den bruger, hvis reol admin retter
 
 const nyId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const nu = () => new Date().toISOString();
@@ -64,6 +65,24 @@ export const Store = {
   fraMail,
   get boeger() { return boeger; },
   get profil() { return profil; },
+  get som() { return som; },
+  // Hvis bøger der vises (egen eller brugerens i support)
+  get ejer() { return som?.id || profil?.id; },
+
+  // Admin åbner en brugers reol. Databasen tillader kun admin (og logger alle rettelser).
+  async supportFor(id) {
+    if (demo || profil?.rolle !== 'admin' || !id || id === profil.id) { som = null; return null; }
+    const { data, error } = await sb.from('profiles').select('id, navn').eq('id', id).maybeSingle();
+    if (error || !data) throw new Error('Brugeren findes ikke.');
+    som = data;
+    return som;
+  },
+  async adminLog(graense = 300) {
+    if (demo) return [];
+    const { data, error } = await sb.from('admin_log').select('tid, admin, bruger, handling, titel, felter').order('tid', { ascending: false }).limit(graense);
+    if (error) throw new Error(fejlTekst(error));
+    return data;
+  },
   lyt(f) { lyttere.add(f); return () => lyttere.delete(f); },
 
   // Returnerer profilen, hvis man er logget ind (eller i demo)
@@ -116,7 +135,8 @@ export const Store = {
   // ---------- bøger ----------
   async hent() {
     if (demo) { meld(); return boeger; }
-    const { data, error } = await sb.from('boeger').select('*').order('oprettet', { ascending: false });
+    // Admin må se alle bøger i databasen – vis kun dem, der hører til den valgte reol
+    const { data, error } = await sb.from('boeger').select('*').eq('ejer', this.ejer).order('oprettet', { ascending: false });
     if (error) throw new Error(fejlTekst(error));
     boeger = data;
     meld();
@@ -132,7 +152,7 @@ export const Store = {
       demoGem(); meld();
       return ny;
     }
-    const q = bog.id ? sb.from('boeger').update(r).eq('id', bog.id) : sb.from('boeger').insert(r);
+    const q = bog.id ? sb.from('boeger').update(r).eq('id', bog.id) : sb.from('boeger').insert({ ...r, ejer: this.ejer });
     const { data, error } = await q.select().single();
     if (error) throw new Error(fejlTekst(error));
     const i = boeger.findIndex(b => b.id === data.id);
@@ -156,7 +176,7 @@ export const Store = {
     if (demo) { for (const b of liste) await this.gem(b); return liste.length; }
     const rows = liste.map(tilRaekke);
     for (let i = 0; i < rows.length; i += 200) {
-      const { error } = await sb.from('boeger').insert(rows.slice(i, i + 200));
+      const { error } = await sb.from('boeger').insert(rows.slice(i, i + 200).map(x => ({ ...x, ejer: this.ejer })));
       if (error) throw new Error(fejlTekst(error));
     }
     await this.hent();
