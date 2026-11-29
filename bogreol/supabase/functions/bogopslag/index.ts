@@ -27,6 +27,10 @@ const CORS = {
 const UA = { "User-Agent": "Mozilla/5.0 (compatible; Hyldest-bogopslag/1.0)" };
 const DBH = "https://dinboghandel.dk";
 const paenTitel = (t: string) => t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t;
+// Din Boghandel samler flere forfattere i ét mærke: "Author: A;B m.fl." eller "Author: A og B"
+const dbhForfattere = (tags: unknown) => [...new Set(([] as string[]).concat((tags as string[]) || [])
+  .filter((t) => /^Author:/i.test(t)).flatMap((t) => t.replace(/^Author:\s*/i, "").replace(/\s*m\.\s?fl\.?\s*$/i, "").split(/\s*;\s*|\s+og\s+|\s*&\s*/))
+  .map((n) => n.trim()).filter(Boolean))];
 const json = (d: unknown, status = 200) =>
   new Response(JSON.stringify(d), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
@@ -141,7 +145,7 @@ async function butikSoeg(q: string, max: number): Promise<Bind[]> {
     if (!titel) continue;
     const img = String(p.image || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
     const isbn = (img.match(/\/files\/(97[89]\d{10})[_.]/) || [])[1] || "";
-    const forf = ([] as string[]).concat(p.tags || []).filter((t) => /^Author:/i.test(t)).map((t) => t.replace(/^Author:\s*/i, "").trim());
+    const forf = dbhForfattere(p.tags);
     if (!forf.length || !relevant(titel, forf)) continue; // uden forfatter er det typisk spil/puslespil
     ud.push(bind(`dbh-${p.id}`, titel, forf, img ? `${img.split("?")[0]}?width=300` : "", isbn, "Din Boghandel"));
   }
@@ -248,7 +252,7 @@ async function dinBoghandel(isbn: string) {
     let udgivet = "";
     const d = spec("Udgivelsesdato").match(/(\d{1,2})\. (\w+) (\d{4})/);
     if (d && MD[d[2].toLowerCase()]) udgivet = `${d[3]}-${MD[d[2].toLowerCase()]}-${d[1].padStart(2, "0")}`;
-    const forfattere = ([] as string[]).concat(vare.tags || []).filter((t) => /^Author:/i.test(t)).map((t) => t.replace(/^Author:\s*/i, "").trim()).filter(Boolean);
+    const forfattere = dbhForfattere(vare.tags);
     const billede = String(vare.featured_image || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
     const beskrivelse = afkod(String(vare.description || "").replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim().slice(0, 4000);
     return {
