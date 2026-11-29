@@ -1,17 +1,17 @@
-// Lager for Ex Libris.
+// Lager for Hyldest.
 // Med Supabase i config.js: login, egen reol pr. bruger og brugerstyring.
 // Uden (eller med ?demo i adressen): alt gemmes kun i denne browser – til at prøve appen.
 
-const cfg = window.EXLIBRIS_CONFIG || {};
+const cfg = window.HYLDEST_CONFIG || {};
 const demo = /[?&]demo\b/.test(location.search) || !(cfg.supabaseUrl && cfg.supabaseAnonKey && window.supabase);
 // Kom man fra en mail (invitation / nulstil adgangskode)? Læses før Supabase rydder adressen.
 const fraMail = /type=(invite|recovery|signup|magiclink)/.exec(location.hash)?.[1] || '';
 
 const sb = demo ? null : window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
-  auth: { persistSession: true, autoRefreshToken: true, storageKey: 'exlibris-login', flowType: 'implicit', detectSessionInUrl: true },
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: 'hyldest-login', flowType: 'implicit', detectSessionInUrl: true },
 });
 
-const LOKAL = 'exlibris-demo-v1';
+const LOKAL = 'hyldest-demo-v1';
 const lyttere = new Set();
 let boeger = [];
 let profil = null;
@@ -172,7 +172,7 @@ export const Store = {
   async lavDeling() {
     if (demo) throw new Error('Deling virker ikke i demoen.');
     await sb.from('deling').delete().eq('ejer', profil.id);
-    const { data, error } = await sb.from('deling').insert({}).select('token').single();
+    const { data, error } = await sb.from('deling').insert({ ejer: profil.id }).select('token').single();
     if (error) throw new Error(fejlTekst(error));
     return data.token;
   },

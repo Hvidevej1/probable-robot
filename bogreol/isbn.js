@@ -51,7 +51,7 @@ const hent = async (url, ms = 8000) => {
 };
 
 // Valgfri nøgle (config.js → googleBooksKey), hvis Googles gratis grænse uden nøgle bliver nået
-const gNoegle = () => (window.EXLIBRIS_CONFIG?.googleBooksKey ? `&key=${encodeURIComponent(window.EXLIBRIS_CONFIG.googleBooksKey)}` : '');
+const gNoegle = () => (window.HYLDEST_CONFIG?.googleBooksKey ? `&key=${encodeURIComponent(window.HYLDEST_CONFIG.googleBooksKey)}` : '');
 
 const httpsCover = u => u ? u.replace(/^http:/, 'https:').replace('&edge=curl', '') : '';
 

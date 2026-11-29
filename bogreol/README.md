@@ -1,16 +1,36 @@
-# Ex Libris – Marlenes bogreol
+# Hyldest – Marlenes bogreol
 
-*Ex libris* betyder "fra bøgerne tilhørende" – den lille mærkat man sætter inde i sine bøger.
+*Hyldest* – et ordspil på **hylde** og **hyldest**: hendes egen hylde og en hyldest til bøgerne.
 
 Webapp til at holde styr på sine bøger: hvad står på reolen, hvad er læst, hvad vil man læse, og hvad ønsker man sig – også bøger, der ikke er udkommet endnu.
 Appen er almindelige websider uden byggetrin og ligger i sin egen mappe (`bogreol/`). Den deler intet med Vores medicin og Fotovagt: eget Vercel-projekt, eget domæne og egen database.
 
-**Adresse (når den er lagt op):** https://exlibris.hrc-fotos.dk · admin: https://exlibris.hrc-fotos.dk/admin.html
+**Adresse (når den er lagt op):** https://hyldest.hrc-fotos.dk · admin: https://hyldest.hrc-fotos.dk/admin.html
 
 ## Status for opsætningen
-- **Vercel:** projektet `exlibris` (Root Directory `bogreol`). Domænet `exlibris.hrc-fotos.dk` følger grenen `claude/bogreol-app-user-management-8tbcju`.
-- **DNS (Simply):** CNAME `exlibris` → `cname.vercel-dns.com`.
+- **Vercel:** projektet `hyldest` (Root Directory `bogreol`) med domænet `hyldest.hrc-fotos.dk`.
+- **DNS (Simply):** CNAME `hyldest` → `cname.vercel-dns.com`. Den midlertidige `exlibris`-post er fjernet igen.
 - **Database:** mangler. Supabase-kontoen har allerede 2 gratis projekter (grænsen). Indtil databasen er klar, kører siden i **demo**: alt gemmes kun i browseren.
+- **Brugere:** den første admin og Marlene indsættes i databasen ved opsætningen. E-mails lægges aldrig i dette repository.
+
+## Sikkerhed
+- Hver bruger ser kun sine egne bøger (Row Level Security på alle tabeller). Admin ser kun tal pr. bruger.
+- Kun inviterede e-mails kan få en konto. Det tjekkes i databasen, når kontoen oprettes, også hvis offentlig tilmelding ved en fejl er slået til.
+- Brugere kan kun rette deres navn. Rollen kan kun ændres af en admin, og den sidste admin kan ikke fjernes.
+- Det delte ønskelistelink er et tilfældigt token på 144 bit, som databasen laver. Det giver kun adgang til listen "ønskes købt".
+- Edge Function `brugere`:
+  - kræver admin og svarer kun appens egen adresse (CORS),
+  - giver kun et reserve-loginlink til konti, der aldrig har været logget ind.
+- Grænser i databasen: covers skal være `https:` eller små billeder (højst 400 kB), og der er længdegrænser på tekster.
+- Hjemmesiden:
+  - streng Content-Security-Policy: kun egne scripts, ingen inline-scripts,
+  - HSTS, `X-Frame-Options: DENY` og `noindex`,
+  - kamera kun for siden selv,
+  - SQL-filer og noter udgives ikke (`.vercelignore`).
+- Husk i Supabase:
+  - slå offentlig tilmelding fra,
+  - sæt minimum 8 tegn på adgangskoder og slå "Secure password change" til,
+  - sæt Site URL og Redirect URLs til `https://hyldest.hrc-fotos.dk`.
 
 ## Bruger-dashboard (`index.html`)
 - **Oversigt:** tal for reolen, læste, ønsker at læse og ønskes købt. Viser også bøger i gang, næste i køen, kommende udgivelser, senest tilføjet og genveje til rapporter.
@@ -48,17 +68,17 @@ Kun inviterede e-mails kan få en konto, og den sidste admin kan ikke fjernes.
 Står felterne i `config.js` tomme – eller tilføjer man `?demo` til adressen – kører appen i demo, og alt gemmes kun i browseren.
 
 ## Opsætning
-1. **Database (Supabase):** Ex Libris skal have sit **eget** Supabase-projekt (region Frankfurt), så den ikke rører de andre apps.
+1. **Database (Supabase):** Hyldest skal have sit **eget** Supabase-projekt (region Frankfurt), så den ikke rører de andre apps.
    - Kør `supabase/opsaetning.sql` i *SQL Editor*. Ret først `RET_MIG@eksempel.dk` nederst til den første admins e-mail.
    - *Authentication → Sign In / Providers:* slå "Allow new users to sign up" fra. Invitationerne virker stadig.
-   - *Authentication → URL Configuration:* Site URL `https://exlibris.hrc-fotos.dk`, og tilføj den også under Redirect URLs.
+   - *Authentication → URL Configuration:* Site URL `https://hyldest.hrc-fotos.dk`, og tilføj den også under Redirect URLs.
    - Opret den første admin under *Authentication → Users → Invite user* med e-mailen fra trin 1.
    - Kopiér *Project URL* og *publishable key* ind i `config.js`.
-2. **Brugerstyring (Edge Function):** læg `supabase/functions/brugere` op – `supabase functions deploy brugere --no-verify-jwt` – og sæt hemmeligheden `EXLIBRIS_URL=https://exlibris.hrc-fotos.dk`.
+2. **Brugerstyring (Edge Function):** læg `supabase/functions/brugere` op – `supabase functions deploy brugere --no-verify-jwt` – og sæt hemmeligheden `HYLDEST_URL=https://hyldest.hrc-fotos.dk`.
 3. **Vercel:**
-   - Nyt projekt **exlibris** fra dette repository, med *Root Directory* `bogreol` og *Framework* "Other" (intet byggetrin).
-   - Tilføj domænet `exlibris.hrc-fotos.dk`.
-4. **DNS hos Simply:** CNAME `exlibris` → `cname.vercel-dns.com`. Det rører ikke hrc-fotos.dk, vagt eller medicin.
+   - Nyt projekt **hyldest** fra dette repository, med *Root Directory* `bogreol` og *Framework* "Other" (intet byggetrin).
+   - Tilføj domænet `hyldest.hrc-fotos.dk`.
+4. **DNS hos Simply:** CNAME `hyldest` → `cname.vercel-dns.com`. Det rører ikke hrc-fotos.dk, vagt eller medicin.
 5. Valgfrit: virker bogopslag dårligt (Googles grænse uden nøgle), kan der lægges en Google Books API-nøgle i `config.js`. Begræns den til domænet.
 
 ## Filer

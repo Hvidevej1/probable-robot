@@ -1,4 +1,4 @@
-// Ex Libris – admin-dashboard: opret (inviter), ret roller, fjern brugere, og rapporter på tværs af brugere.
+// Hyldest – admin-dashboard: opret (inviter), ret roller, fjern brugere, og rapporter på tværs af brugere.
 // Admin ser tal pr. bruger, men aldrig de andres bogtitler – hver brugers reol er privat.
 import { Store } from './store.js';
 import { $, $$, esc, toast, visDato, iDag, rapportHTML, hentCSV, udskriv } from './faelles.js';
@@ -15,10 +15,14 @@ const sidst = s => {
   return d < 1 ? 'I dag' : d < 2 ? 'I går' : d < 31 ? `${d} dage siden` : dato(s);
 };
 
+// Ventende = konto oprettet ved invitationen, men aldrig logget ind – plus invitationer uden konto (fx hvis mailen fejlede)
+const ventendeBrugere = () => brugere.filter(b => !b.sidst_logget_ind);
+const loseInvitationer = () => invitationer.filter(i => !brugere.some(b => (b.email || '').toLowerCase() === i.email));
+
 async function start() {
   let profil = null;
   try { profil = await Store.start(); } catch (e) { toast(e.message); }
-  if (!profil) return ingen('Log ind på Ex Libris først – så kommer du tilbage hertil fra menuen.');
+  if (!profil) return ingen('Log ind på Hyldest først – så kommer du tilbage hertil fra menuen.');
   if (profil.rolle !== 'admin') return ingen('Denne side er kun for admin. Du har en almindelig brugerkonto.');
   $('#admin').hidden = false;
   $('#demo-chip').hidden = !Store.demo;
@@ -39,8 +43,7 @@ async function hent() {
     brugere = o || [];
     invitationer = b.invitationer || [];
   } catch (e) { toast(e.message); }
-  const ventende = invitationer.filter(i => !i.brugt).length;
-  $('[data-antal="brugere"]').textContent = brugere.length + (ventende ? ` +${ventende}` : '');
+  $('[data-antal="brugere"]').textContent = brugere.length || '';
 }
 
 function skift(fane) {
@@ -59,11 +62,11 @@ function render() {
 function renderOversigt() {
   const sum = f => brugere.reduce((s, b) => s + Number(b[f] || 0), 0);
   const aktive = brugere.filter(b => dageSiden(b.sidst_logget_ind) <= 30).length;
-  const ventende = invitationer.filter(i => !i.brugt);
+  const ventende = [...ventendeBrugere().map(b => ({ navn: b.navn, email: b.email, oprettet: b.oprettet })), ...loseInvitationer()];
   const aar = new Date().getFullYear();
   $('#indhold').innerHTML = `
     <h1 class="hilsen">Admin-dashboard</h1>
-    <p class="hint">Brugere, adgang og tal for hele Ex Libris.</p>
+    <p class="hint">Brugere, adgang og tal for hele Hyldest.</p>
     <div class="kort-tal">
       <button data-gaa="brugere" style="--f: var(--blaek)"><b>${brugere.length}</b><span>Brugere</span><small>${brugere.filter(b => b.rolle === 'admin').length} admin</small></button>
       <button data-gaa="brugere" style="--f: var(--groen)"><b>${aktive}</b><span>Aktive</span><small>logget ind seneste 30 dage</small></button>
@@ -89,7 +92,7 @@ function renderOversigt() {
 // ---------- brugere ----------
 function renderBrugere() {
   const mig = Store.profil.id;
-  const ventende = invitationer.filter(i => !i.brugt);
+  const ventende = loseInvitationer();
   $('#indhold').innerHTML = `
     <form id="form-inviter" class="inviter">
       <h3>Opret ny bruger</h3>
@@ -110,17 +113,19 @@ function renderBrugere() {
         <div class="bruger-navn"><b>${esc(b.navn || '(uden navn)')}${b.id === mig ? ' <span class="chip">dig</span>' : ''}</b>
           <small>${esc(b.email || '')}<br>Oprettet ${esc(dato(b.oprettet))} · Sidst logget ind: ${esc(sidst(b.sidst_logget_ind))} · ${b.boeger} bøger</small></div>
         <select data-rolle aria-label="Rolle for ${esc(b.navn)}"><option value="bruger"${b.rolle === 'bruger' ? ' selected' : ''}>Bruger</option><option value="admin"${b.rolle === 'admin' ? ' selected' : ''}>Admin</option></select>
+        ${b.sidst_logget_ind ? '' : '<span class="chip">Ikke logget ind endnu</span><button class="knap lille" data-igen-bruger>Send igen</button>'}
         <button class="knap lille" data-omdoeb>Omdøb</button>
         ${b.id === mig ? '' : '<button class="knap lille fare" data-fjern>Fjern</button>'}
       </div>`).join('')}</div>
 
-    <div class="sektion-titel"><h2>Ventende invitationer</h2><span>${ventende.length}</span></div>
+    ${ventende.length ? `<div class="sektion-titel"><h2>Invitationer uden konto</h2><span>${ventende.length}</span></div>
+    <p class="hint">Mailen blev ikke sendt, eller kontoen blev fjernet. Send igen eller slet.</p>` : ''}
     ${ventende.length ? `<div class="bruger-liste">${ventende.map(i => `
       <div class="bruger" data-email="${esc(i.email)}">
         <div class="bruger-navn"><b>${esc(i.navn || i.email)}</b><small>${esc(i.email)} · ${i.rolle === 'admin' ? 'Admin' : 'Bruger'} · inviteret ${esc(dato(i.oprettet))}</small></div>
         <button class="knap lille" data-igen>Send igen</button>
         <button class="knap lille fare" data-slet-inv>Slet</button>
-      </div>`).join('')}</div>` : '<p class="hint">Ingen.</p>'}`;
+      </div>`).join('')}</div>` : ''}`;
 }
 
 $('#indhold').addEventListener('submit', async e => {
@@ -179,6 +184,15 @@ $('#indhold').addEventListener('click', async e => {
     try { await Store.fjern({ id: b.id, email: b.email }); toast(`${b.navn || b.email} er fjernet`); await hent(); render(); } catch (err) { toast(err.message); }
     return;
   }
+  if (rk && t.matches('[data-igen-bruger]')) {
+    const b = brugere.find(x => x.id === rk.dataset.id);
+    try {
+      const r = await Store.inviter({ email: b.email, navn: b.navn, rolle: b.rolle }, true);
+      if (r.mail) toast(`Sendt igen til ${b.email}`);
+      else { const box = document.createElement('div'); rk.after(box); visInviteSvar(box, r, b.email); }
+    } catch (err) { toast(err.message); }
+    return;
+  }
   if (rk && t.matches('[data-omdoeb]')) {
     const b = brugere.find(x => x.id === rk.dataset.id);
     const n = prompt('Navn', b.navn || '');
@@ -217,7 +231,7 @@ function lavRapport() {
   if (tilstand.rapport === 'aktivitet') {
     const r = [...brugere].sort((a, b) => String(b.sidst_logget_ind || '').localeCompare(String(a.sidst_logget_ind || '')));
     return {
-      titel: 'Aktivitet', undertitel: `${brugere.length} brugere · ${udtrukket}`, filnavn: `ex-libris-aktivitet-${iDag()}`,
+      titel: 'Aktivitet', undertitel: `${brugere.length} brugere · ${udtrukket}`, filnavn: `hyldest-aktivitet-${iDag()}`,
       kolonner: [{ navn: 'Navn', felt: 'navn' }, { navn: 'E-mail', felt: 'email' }, { navn: 'Oprettet', felt: 'opr' }, { navn: 'Sidst logget ind', felt: 'login' }, { navn: 'Sidst rettet en bog', felt: 'aktiv' }, { navn: 'Status', felt: 'status' }],
       raekker: r.map(b => ({ navn: b.navn, email: b.email, opr: dato(b.oprettet), login: sidst(b.sidst_logget_ind), aktiv: b.sidst_aktiv ? sidst(b.sidst_aktiv) : '–',
         status: dageSiden(b.sidst_logget_ind) <= 30 ? 'Aktiv' : b.sidst_logget_ind ? 'Inaktiv' : 'Aldrig logget ind' })),
@@ -225,13 +239,17 @@ function lavRapport() {
   }
   if (tilstand.rapport === 'invitationer') {
     return {
-      titel: 'Invitationer', undertitel: `${invitationer.length} invitationer · ${invitationer.filter(i => !i.brugt).length} ventende · ${udtrukket}`, filnavn: `ex-libris-invitationer-${iDag()}`,
-      kolonner: [{ navn: 'E-mail', felt: 'email' }, { navn: 'Navn', felt: 'navn' }, { navn: 'Rolle', felt: 'rolle' }, { navn: 'Inviteret', felt: 'inv' }, { navn: 'Brugt', felt: 'brugt' }],
-      raekker: invitationer.map(i => ({ email: i.email, navn: i.navn || '', rolle: i.rolle === 'admin' ? 'Admin' : 'Bruger', inv: dato(i.oprettet), brugt: i.brugt ? dato(i.brugt) : 'Venter' })),
+      titel: 'Invitationer', undertitel: `${invitationer.length} invitationer · ${ventendeBrugere().length} har ikke logget ind endnu · ${udtrukket}`, filnavn: `hyldest-invitationer-${iDag()}`,
+      kolonner: [{ navn: 'E-mail', felt: 'email' }, { navn: 'Navn', felt: 'navn' }, { navn: 'Rolle', felt: 'rolle' }, { navn: 'Inviteret', felt: 'inv' }, { navn: 'Status', felt: 'brugt' }],
+      raekker: invitationer.map(i => {
+        const b = brugere.find(x => (x.email || '').toLowerCase() === i.email);
+        return { email: i.email, navn: i.navn || '', rolle: i.rolle === 'admin' ? 'Admin' : 'Bruger', inv: dato(i.oprettet),
+          brugt: !b ? 'Ingen konto' : b.sidst_logget_ind ? `Logget ind ${sidst(b.sidst_logget_ind).toLowerCase()}` : 'Ikke logget ind endnu' };
+      }),
     };
   }
   return {
-    titel: 'Brugeroversigt', undertitel: `${brugere.length} brugere · ${udtrukket}`, filnavn: `ex-libris-brugere-${iDag()}`,
+    titel: 'Brugeroversigt', undertitel: `${brugere.length} brugere · ${udtrukket}`, filnavn: `hyldest-brugere-${iDag()}`,
     kolonner: [{ navn: 'Navn', felt: 'navn' }, { navn: 'E-mail', felt: 'email' }, { navn: 'Rolle', felt: 'rolle' }, { navn: 'Bøger', felt: 'boeger', tal: true },
       { navn: 'På reolen', felt: 'paa_reolen', tal: true }, { navn: 'Læst', felt: 'laest', tal: true }, { navn: `Læst i ${new Date().getFullYear()}`, felt: 'laest_i_aar', tal: true },
       { navn: 'Ønsker at læse', felt: 'vil_laese', tal: true }, { navn: 'Ønskes købt', felt: 'oenskes_koebt', tal: true }, { navn: 'Sider læst', felt: 'sider_laest', tal: true }],

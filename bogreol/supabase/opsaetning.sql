@@ -1,4 +1,4 @@
--- Ex Libris – databasen. Kør hele filen i Supabase → SQL Editor i Ex Libris' EGET projekt.
+-- Hyldest – databasen. Kør hele filen i Supabase → SQL Editor i Hyldest' EGET projekt.
 -- Filen kan køres igen uden at miste data.
 --
 -- Brugerstyring:
@@ -32,6 +32,10 @@ create policy "se" on profiles for select to authenticated using (id = auth.uid(
 drop policy if exists "ret egen" on profiles;
 create policy "ret egen" on profiles for update to authenticated using (id = auth.uid() or er_admin()) with check (id = auth.uid() or er_admin());
 
+-- Kun navn (og rolle – se trigger herunder) kan rettes. id og e-mail kan ingen rette fra appen.
+revoke insert, update, delete on profiles from authenticated;
+grant update (navn, rolle) on profiles to authenticated;
+
 -- Man kan ikke selv gøre sig til admin; kun en admin kan ændre roller. Den sidste admin kan ikke fjernes.
 create or replace function beskyt_rolle() returns trigger
 language plpgsql security definer set search_path = public as $$
@@ -49,6 +53,7 @@ begin
   end if;
   return new;
 end $$;
+revoke execute on function beskyt_rolle() from public, anon, authenticated;
 drop trigger if exists beskyt_rolle on profiles;
 create trigger beskyt_rolle before update on profiles for each row execute function beskyt_rolle();
 
@@ -59,7 +64,7 @@ create table if not exists invitationer (
   rolle text not null default 'bruger' check (rolle in ('admin', 'bruger')),
   inviteret_af uuid references profiles on delete set null,
   oprettet timestamptz not null default now(),
-  brugt timestamptz
+  brugt timestamptz            -- kontoen er oprettet (sker allerede, når invitationen sendes)
 );
 alter table invitationer enable row level security;
 drop policy if exists "admin" on invitationer;
@@ -71,7 +76,7 @@ declare inv invitationer;
 begin
   select * into inv from invitationer where email = lower(trim(new.email));
   if not found then
-    raise exception 'Denne e-mail er ikke inviteret til Ex Libris.' using errcode = '42501';
+    raise exception 'Denne e-mail er ikke inviteret til Hyldest.' using errcode = '42501';
   end if;
   insert into profiles (id, navn, rolle, email)
   values (new.id, coalesce(nullif(trim(inv.navn), ''), new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)), inv.rolle, lower(new.email))
@@ -111,13 +116,23 @@ create table if not exists boeger (
   oprettet timestamptz not null default now(),
   opdateret timestamptz not null default now()
 );
+-- Grænser (også for bøger oprettet før grænserne kom)
+alter table boeger drop constraint if exists boeger_graenser;
+alter table boeger add constraint boeger_graenser check (
+  (cover is null or (length(cover) <= 400000 and (cover ~ '^https://' or cover ~ '^data:image/(jpeg|png|webp);base64,')))
+  and coalesce(length(undertitel), 0) <= 500 and coalesce(length(forlag), 0) <= 300 and coalesce(length(udgivet), 0) <= 20
+  and coalesce(length(udgave), 0) <= 200 and coalesce(length(format), 0) <= 50 and coalesce(length(sprog), 0) <= 20
+  and coalesce(length(serie), 0) <= 300 and coalesce(length(serie_nr), 0) <= 20 and coalesce(length(kilde), 0) <= 100
+  and coalesce(length(beskrivelse), 0) <= 20000 and coalesce(length(noter), 0) <= 20000
+  and cardinality(forfattere) <= 30 and cardinality(tags) <= 50
+);
 create index if not exists boeger_ejer on boeger (ejer);
 create index if not exists boeger_isbn on boeger (ejer, isbn);
 alter table boeger enable row level security;
 drop policy if exists "egne" on boeger;
 create policy "egne" on boeger for all to authenticated using (ejer = auth.uid()) with check (ejer = auth.uid());
 
-create or replace function opdateret_nu() returns trigger language plpgsql as $$
+create or replace function opdateret_nu() returns trigger language plpgsql set search_path = public as $$
 begin new.opdateret = now(); return new; end $$;
 drop trigger if exists opdateret on boeger;
 create trigger opdateret before update on boeger for each row execute function opdateret_nu();
@@ -132,6 +147,9 @@ create table if not exists deling (
 alter table deling enable row level security;
 drop policy if exists "egen" on deling;
 create policy "egen" on deling for all to authenticated using (ejer = auth.uid()) with check (ejer = auth.uid());
+-- Tokenet laves altid af databasen (144 bit tilfældigt) – man kan ikke selv vælge et kort, gætbart et
+revoke insert, update on deling from authenticated;
+grant insert (ejer) on deling to authenticated;
 
 create or replace function delt_oenskeliste(t text) returns json
 language sql stable security definer set search_path = public as $$

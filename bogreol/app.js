@@ -1,4 +1,4 @@
-// Ex Libris – bruger-dashboard: oversigt, søgning, reolen, ønsker at læse, ønskes købt, læst og rapporter.
+// Hyldest – bruger-dashboard: oversigt, søgning, reolen, ønsker at læse, ønskes købt, læst og rapporter.
 import { Store } from './store.js';
 import * as ISBN from './isbn.js';
 import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv } from './faelles.js';
@@ -14,8 +14,8 @@ const tilstand = {
   rapport: 'reol',
   rapportFra: '', rapportTil: '',
 };
-try { Object.assign(tilstand, JSON.parse(localStorage.getItem('exlibris-visning')) || {}); } catch { /* standard */ }
-const gemVisning = () => { try { localStorage.setItem('exlibris-visning', JSON.stringify(tilstand)); } catch { /* ok */ } };
+try { Object.assign(tilstand, JSON.parse(localStorage.getItem('hyldest-visning')) || {}); } catch { /* standard */ }
+const gemVisning = () => { try { localStorage.setItem('hyldest-visning', JSON.stringify(tilstand)); } catch { /* ok */ } };
 
 const forf = b => (b.forfattere || []).join(', ');
 const findBog = id => Store.boeger.find(b => b.id === id);
@@ -384,7 +384,7 @@ function lavRapport(id) {
   const l = sorter(B, 'titel');
   return { titel: `Alle bøger${navn}`, undertitel: `${l.length} bøger · ${dato}`,
     kolonner: [K.titel, K.forfatter, K.isbn, K.forlag, K.udgivet, K.udgave, K.format, K.sider, K.serie, K.hylde, K.status, K.laest, K.stjerner, K.tags, K.noter, K.tilfoejet],
-    raekker: l.map(linje), filnavn: `ex-libris-alle-${iDag()}` };
+    raekker: l.map(linje), filnavn: `hyldest-alle-${iDag()}` };
 }
 
 function renderRapporter() {
@@ -854,7 +854,7 @@ async function visDelt(token) {
   try {
     const d = await Store.delt(token);
     if (!d) { $('#delt-titel').textContent = 'Linket virker ikke'; $('#delt-tekst').textContent = 'Det er måske blevet lukket. Bed om et nyt.'; return; }
-    document.title = `${d.navn}s ønskeliste – Ex Libris`;
+    document.title = `${d.navn}s ønskeliste – Hyldest`;
     $('#delt-titel').textContent = `${d.navn}s ønskeliste`;
     $('#delt-tekst').textContent = d.boeger.length ? `${d.boeger.length} bøger` : 'Listen er tom lige nu.';
     $('#delt-liste').innerHTML = d.boeger.map(b => `<div class="bog">${cover(b)}<span class="bog-titel">${esc(b.titel)}</span>

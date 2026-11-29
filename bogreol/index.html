@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Ex Libris – min bogreol</title>
-  <meta name="description" content="Ex Libris: bøgerne på reolen, læselisten, ønskerne og alt det læste.">
+  <title>Hyldest – min bogreol</title>
+  <meta name="description" content="Hyldest: bøgerne på reolen, læselisten, ønskerne og alt det læste.">
   <meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#1b1816" media="(prefers-color-scheme: dark)">
   <meta name="robots" content="noindex, nofollow">
@@ -12,7 +12,7 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Ex Libris">
+  <meta name="apple-mobile-web-app-title" content="Hyldest">
   <link rel="stylesheet" href="style.css">
   <script src="config.js"></script>
   <script src="vendor/supabase-js-2.119.0.js"></script>
@@ -23,8 +23,8 @@
   <section id="login" class="login" hidden>
     <div class="login-kort">
       <img class="login-logo" src="icon.svg" alt="" width="72" height="72">
-      <h1>Ex Libris</h1>
-      <p class="undertekst">Reolen, læselisten og ønskerne – samlet ét sted.</p>
+      <h1>Hyldest</h1>
+      <p class="undertekst">En hyldest til bøgerne på din hylde.</p>
       <form id="login-form">
         <label>E-mail <input name="email" type="email" autocomplete="username" required></label>
         <label>Adgangskode <input name="password" type="password" autocomplete="current-password" required></label>
@@ -41,7 +41,7 @@
     <form class="login-kort" id="ny-kode-form">
       <img class="login-logo" src="icon.svg" alt="" width="72" height="72">
       <h1>Velkommen</h1>
-      <p class="undertekst">Vælg en adgangskode til Ex Libris.</p>
+      <p class="undertekst">Vælg en adgangskode til Hyldest.</p>
       <label>Ny adgangskode <input name="kode" type="password" autocomplete="new-password" minlength="8" required></label>
       <label>Gentag <input name="kode2" type="password" autocomplete="new-password" minlength="8" required></label>
       <button type="submit" class="knap primaer">Gem og fortsæt</button>
@@ -56,13 +56,13 @@
       <div><h1 id="delt-titel">Ønskeliste</h1><p class="undertekst" id="delt-tekst"></p></div>
     </header>
     <div id="delt-liste" class="gitter"></div>
-    <p class="fod">Lavet med Ex Libris</p>
+    <p class="fod">Lavet med Hyldest</p>
   </section>
 
   <!-- ============ Appen ============ -->
   <div id="app" hidden>
     <header class="top">
-      <div class="brand"><img src="icon.svg" alt="" width="32" height="32"><span>Ex Libris</span></div>
+      <div class="brand"><img src="icon.svg" alt="" width="32" height="32"><span>Hyldest</span></div>
       <span id="demo-chip" class="chip demo" hidden title="Demo: alt gemmes kun i denne browser">DEMO</span>
       <div class="soeg">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -202,7 +202,7 @@
       <button class="menu-punkt" id="m-navn">✏️ Skift mit navn</button>
       <button class="menu-punkt" id="m-kode">🔑 Skift adgangskode</button>
       <button class="menu-punkt" id="m-logud">↩︎ Log ud</button>
-      <p class="fod">Ex Libris · <a href="https://hrc-fotos.dk" target="_blank" rel="noopener">HRC-Fotos.dk</a></p>
+      <p class="fod">Hyldest · <a href="https://hrc-fotos.dk" target="_blank" rel="noopener">HRC-Fotos.dk</a></p>
     </div>
   </dialog>
 
