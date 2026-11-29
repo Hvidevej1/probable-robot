@@ -97,7 +97,7 @@ function fraGoogle(v) {
     sprog: i.language || '',
     beskrivelse: (i.description || '').replace(/<[^>]+>/g, ''),
     cover: httpsCover(img.thumbnail || img.smallThumbnail || ''),
-    kilde: 'Google Books',
+    kilde: v.kilde || 'Google Books',
   };
 }
 

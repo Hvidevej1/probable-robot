@@ -3,7 +3,7 @@
 //  { isbn }          → dansk opslag. Først i det fælles katalog (bekræftede data), ellers hos Bog & idé og derefter Din Boghandel
 //                      (udgave, format, sider, forlag, dato, originaltitel, stort cover). Svaret gemmes i kataloget,
 //                      så samme bog aldrig slås op i butikken igen (butikker blokerer gentagne automatiske opslag).
-//  { forslag }       → hurtige forslag, mens man skriver: kataloget + Google Books.
+//  { forslag }       → hurtige forslag, mens man skriver: kataloget + Google Books (dansk) + danske boghandlere.
 //  { covers: { titel, forfatter } } → forsider fra andre udgaver af bogen (Bog & idé, Open Library, Google) at vælge imellem.
 //  { berig: true }   → baggrundskø (databasens ur): bøger der mangler cover/forlag slås op hos Bog & idé én ad
 //                      gangen, højst ét opslag pr. 5 min, og kun tomme felter udfyldes. Kræver ikke login.
@@ -25,6 +25,8 @@ const CORS = {
   "Vary": "Origin",
 };
 const UA = { "User-Agent": "Mozilla/5.0 (compatible; Hyldest-bogopslag/1.0)" };
+const DBH = "https://dinboghandel.dk";
+const paenTitel = (t: string) => t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t;
 const json = (d: unknown, status = 200) =>
   new Response(JSON.stringify(d), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
@@ -45,20 +47,77 @@ async function google(q: string, max: number, sprog = "") {
     return { status: 504, data: null };
   }
 }
-// Danske udgaver først: søg på dansk; kun hvis det giver for lidt, fyldes op med andre sprog.
+// Danske udgaver først: Google på dansk. Giver det for lidt, bruges de danske boghandlere (Din Boghandel, Bog & idé)
+// i stedet for engelske udgaver. Kun hvis ingen dansk kilde har noget, vises andre sprog.
+type Bind = { id: string; kilde?: string; volumeInfo: Record<string, unknown> };
+const noegle = (v: Bind) => {
+  const i = v.volumeInfo as any;
+  const isbn = (i.industryIdentifiers || []).find((x: any) => x.type === "ISBN_13")?.identifier;
+  return { isbn, tf: `${norm(String(i.title || ""))}|${norm(String((i.authors || [])[0] || ""))}` };
+};
 async function googleDanskFoerst(q: string, max: number) {
   if (/^isbn:/i.test(q)) return google(q, max);
   const da = await google(q, max, "da");
-  const items = da.data?.items || [];
-  if (items.length >= Math.ceil(max / 2) || da.status === 429) return da;
-  const alle = await google(q, max);
-  if (!alle.data) return items.length ? da : alle;
-  const set = new Set(items.map((x: { id: string }) => x.id));
-  const merged = [...items, ...(alle.data.items || []).filter((x: { id: string }) => !set.has(x.id))].slice(0, max);
-  return { status: 200, data: { ...alle.data, items: merged } };
+  const items: Bind[] = da.data?.items || [];
+  if (items.length >= Math.ceil(max / 2)) return da;
+  const ord = q.replace(/\b(intitle|inauthor|inpublisher|subject):/gi, " ").replace(/\s+/g, " ").trim();
+  const butik = ord.length >= 2 ? await butikSoeg(ord, max).catch(() => [] as Bind[]) : [];
+  const set = items.map(noegle);
+  const samlet = [...items];
+  for (const b of butik) {
+    const k = noegle(b);
+    if (set.some((x) => (k.isbn && x.isbn === k.isbn) || x.tf === k.tf)) continue;
+    set.push(k); samlet.push(b);
+  }
+  if (samlet.length) return { status: 200, data: { kind: "books#volumes", totalItems: samlet.length, items: samlet.slice(0, max) } };
+  return google(q, max); // intet på dansk nogen steder – så andre sprog
+}
+
+// Titelsøgning hos de danske boghandlere – i samme form som Google, så appen kan vise dem på samme liste.
+const slug = (t: string) => t.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+async function butikSoeg(q: string, max: number): Promise<Bind[]> {
+  const hent = (base: string) => fetch(`${base}/search/suggest.json?q=${encodeURIComponent(q)}&resources%5Btype%5D=product&resources%5Blimit%5D=${Math.min(max, 10)}`,
+    { headers: UA, signal: AbortSignal.timeout(6000) }).then((r) => r.ok ? r.json() : null).catch(() => null);
+  const [dbh, bi] = await Promise.all([hent(DBH), hent("https://www.bog-ide.dk")]);
+  const ud: Bind[] = [];
+  // Kun relevante træf: alle søgeord (3+ bogstaver) skal stå i titel eller forfatter
+  const ordene = norm(q).split(" ").filter((w) => w.length >= 3);
+  const relevant = (titel: string, forf: string[]) => { const h = norm(`${titel} ${forf.join(" ")}`); return ordene.every((w) => h.includes(w)); };
+  const bind = (id: string, titel: string, forfattere: string[], billede: string, isbn: string, kilde: string): Bind => ({
+    id, kilde,
+    volumeInfo: {
+      title: titel, authors: forfattere, language: "da",
+      ...(isbn ? { industryIdentifiers: [{ type: "ISBN_13", identifier: isbn }] } : {}),
+      ...(billede ? { imageLinks: { thumbnail: billede } } : {}),
+    },
+  });
+  // Din Boghandel: forfatter står i mærkerne, ISBN i billedets filnavn
+  for (const p of (dbh?.resources?.results?.products || [])) {
+    const titel = paenTitel(String(p.title || "").replace(/\s+-\s+NEW LOOK$/i, "").trim());
+    if (!titel) continue;
+    const img = String(p.image || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
+    const isbn = (img.match(/\/files\/(97[89]\d{10})_/) || [])[1] || "";
+    const forf = ([] as string[]).concat(p.tags || []).filter((t) => /^Author:/i.test(t)).map((t) => t.replace(/^Author:\s*/i, "").trim());
+    if (!forf.length || !relevant(titel, forf)) continue; // uden forfatter er det typisk spil/puslespil
+    ud.push(bind(`dbh-${p.id}`, titel, forf, img ? `${img.split("?")[0]}?width=300` : "", isbn, "Din Boghandel"));
+  }
+  // Bog & idé: forfatter og format står i varens adresse (titel-forfatter-format-nummer); lyd- og e-bøger springes over
+  for (const p of (bi?.resources?.results?.products || [])) {
+    const titel = String(p.title || "").trim();
+    const h = String(p.handle || "");
+    if (!titel || /-(lydbog|ebog|e-bog)-\d+$/.test(h)) continue;
+    let forf: string[] = [];
+    const t = slug(titel);
+    const m = h.startsWith(t + "-") ? h.slice(t.length + 1).match(/^(.+?)-(paperback|indbundet|hardback|haeftet|hardcover|bog|board-book|spiralryg|kartonneret)(-.+)?-\d+$/) : null;
+    if (m) forf = [m[1].split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")];
+    if (!relevant(titel, forf)) continue;
+    const img = String(p.image || p.featured_image?.url || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
+    ud.push(bind(`bi-${p.id}`, titel, forf, img ? `${img.split("?")[0]}?width=300` : "", "", "Bog & idé"));
+  }
+  return ud;
 }
 type Forslag = { titel: string; forfattere: string[]; isbn?: string; cover?: string; udgivet?: string; forlag?: string; originaltitel?: string; serie?: string; kilde: string; begrundelse?: string };
-function fraGoogle(v: { volumeInfo?: Record<string, unknown> }): Forslag | null {
+function fraGoogle(v: { kilde?: string; volumeInfo?: Record<string, unknown> }): Forslag | null {
   const i = (v.volumeInfo || {}) as Record<string, any>;
   if (!i.title) return null;
   const ids: { type: string; identifier: string }[] = i.industryIdentifiers || [];
@@ -69,7 +128,7 @@ function fraGoogle(v: { volumeInfo?: Record<string, unknown> }): Forslag | null 
     cover: (i.imageLinks?.thumbnail || i.imageLinks?.smallThumbnail || "").replace(/^http:/, "https:").replace("&edge=curl", "") || undefined,
     udgivet: i.publishedDate,
     forlag: i.publisher,
-    kilde: "Google Books",
+    kilde: v.kilde || "Google Books",
   };
 }
 
@@ -131,8 +190,6 @@ async function bogIde(isbn: string) {
 
 // ---------- Din Boghandel (kilde nr. 2, når Bog & idé ikke har udgaven) ----------
 // Varens SKU er ISBN, så kun den præcise udgave bruges. Butikken skriver titler med versaler – derfor rettes de.
-const DBH = "https://dinboghandel.dk";
-const paenTitel = (t: string) => t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t;
 async function dinBoghandel(isbn: string) {
   const s = await fetch(`${DBH}/search/suggest.json?q=${isbn}&resources%5Btype%5D=product&resources%5Blimit%5D=3`,
     { headers: UA, signal: AbortSignal.timeout(6000) }).then((r) => r.ok ? r.json() : null).catch(() => null);

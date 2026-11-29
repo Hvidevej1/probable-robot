@@ -750,7 +750,7 @@ async function hurtigeForslag(q) {
     if (r && Array.isArray(r.forslag)) return { liste: r.forslag, ai: !!r.ai, budget: !!r.budget, kvote: r.google === 429 };
   }
   const g = await ISBN.soeg(q);
-  return { liste: g.map(b => ({ ...b, kilde: 'Google Books' })), ai: false, budget: false, kvote: ISBN.status.google === 'kvote' };
+  return { liste: g, ai: false, budget: false, kvote: ISBN.status.google === 'kvote' };
 }
 
 // Forbinder et eller flere inputfelter med en forslagsliste
