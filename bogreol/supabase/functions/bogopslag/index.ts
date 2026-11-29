@@ -6,7 +6,8 @@
 //  { forslag }       → hurtige forslag, mens man skriver: kataloget + Google Books.
 //  { ai, kandidater }→ AI-tolkning af løse beskrivelser og stavefejl (ANTHROPIC_API_KEY). Kun forslag, der kan
 //                      genfindes i kataloget eller hos Google, sendes tilbage. Forbruget (tokens og pris – ikke
-//                      teksten) logges i ai_forbrug, så admin kan følge udgiften.
+//                      teksten) logges i ai_forbrug, så admin kan følge udgiften. Når månedens grænse
+//                      (app_indstillinger.ai_graense_usd, start 3 $) er nået, svarer AI-delen 402 indtil næste måned.
 // Der sendes kun søgeord/ISBN videre – aldrig brugerdata.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import Anthropic from "npm:@anthropic-ai/sdk";
@@ -152,6 +153,27 @@ function forbrugAf(svar: any): Forbrug {
   const pris = (f.input_tokens * ind + f.output_tokens * ud + f.cache_laes * laes + f.cache_skriv * ind * 1.25) / 1e6;
   return { ...f, pris_usd: Math.round(pris * 1e6) / 1e6 };
 }
+// Månedens budget: forbrug (dansk måned) og grænse fra databasen. Et opslag koster højst ca. 0,045 $
+// (2.000 tokens ud + ~1.000 ind), så der skal være mindst den margin tilbage, før AI'en må bruges.
+const MAKS_PR_OPSLAG = 0.045;
+async function budget(): Promise<{ forbrugt: number; graense: number; ok: boolean }> {
+  const { data } = await db.rpc("ai_budget");
+  const r = (Array.isArray(data) ? data[0] : data) || {};
+  const forbrugt = Number(r.forbrugt || 0), graense = Number(r.graense ?? 3);
+  return { forbrugt, graense, ok: forbrugt + MAKS_PR_OPSLAG <= graense };
+}
+// Besked til admin, første gang grænsen stopper et AI-opslag i en måned (én pr. måned)
+async function meldGraense(b: { forbrugt: number; graense: number }) {
+  const maaned = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Copenhagen", year: "numeric", month: "2-digit" }).format(new Date());
+  const kr = (n: number) => `${n.toFixed(2).replace(".", ",")} $`;
+  try {
+    await db.from("admin_beskeder").upsert({
+      type: "ai_graense", noegle: maaned,
+      tekst: `Månedens AI-grænse er nået: ${kr(b.forbrugt)} af ${kr(b.graense)}. AI-forslag er sat på pause til næste måned – ` +
+        `søgning i kataloget og hos Google virker stadig. Du kan hæve grænsen under Omkostninger.`,
+    }, { onConflict: "type,noegle", ignoreDuplicates: true });
+  } catch { /* beskeden må ikke spærre svaret */ }
+}
 async function logForbrug(bruger: string, f: Partial<Forbrug>, resultat: string, forslag: number, ms: number) {
   try {
     await db.from("ai_forbrug").insert({ bruger, model: f.model || AI_MODEL, input_tokens: f.input_tokens || 0, output_tokens: f.output_tokens || 0,
@@ -250,7 +272,9 @@ Deno.serve(async (req) => {
     const fraG = (g.data?.items || []).map(fraGoogle).filter(Boolean) as Forslag[];
     const alle = [...k];
     for (const x of fraG) if (!alle.some((y) => (x.isbn && y.isbn === x.isbn) || (ligner(y.titel, x.titel) && y.forfattere.some((a) => x.forfattere.some((b) => ligner(a, b)))))) alle.push(x);
-    return json({ status: 200, forslag: alle.slice(0, 10), google: g.status, ai: !!ai });
+    const b = ai ? await budget() : null;
+    if (ai && b && !b.ok) await meldGraense(b);
+    return json({ status: 200, forslag: alle.slice(0, 10), google: g.status, ai: !!ai && !!b?.ok, budget_brugt: !!ai && !!b && !b.ok });
   }
 
   if (typeof body.ai === "string") {
@@ -259,6 +283,8 @@ Deno.serve(async (req) => {
     const kandidater: Forslag[] = Array.isArray(body.kandidater) ? body.kandidater.slice(0, 12).filter((x: Forslag) => x && typeof x.titel === "string")
       .map((x: Forslag) => ({ ...x, titel: String(x.titel).slice(0, 300), forfattere: (x.forfattere || []).map(String).slice(0, 10) })) : [];
     if (!ai) return json({ status: 503, tolkning: "", forslag: [] });
+    const b = await budget();
+    if (!b.ok) { await meldGraense(b); return json({ status: 402, tolkning: "", forslag: [], graense: b.graense, forbrugt: b.forbrugt }); }
     const start = Date.now();
     try {
       const r = await aiForslag(q, kandidater);
