@@ -70,7 +70,7 @@ function renderOversigt() {
     <div class="kort-tal">
       <button data-gaa="brugere" style="--f: var(--blaek)"><b>${brugere.length}</b><span>Brugere</span><small>${brugere.filter(b => b.rolle === 'admin').length} admin</small></button>
       <button data-gaa="brugere" style="--f: var(--groen)"><b>${aktive}</b><span>Aktive</span><small>logget ind seneste 30 dage</small></button>
-      <button data-gaa="brugere" style="--f: var(--guld)"><b>${ventende.length}</b><span>Ventende invitationer</span><small>har ikke logget ind endnu</small></button>
+      <button data-gaa="brugere" style="--f: var(--guld)"><b>${ventende.length}</b><span>Ventende invitationer</span><small>ikke sendt eller ikke logget ind endnu</small></button>
       <button data-gaa="rapporter" style="--f: var(--accent)"><b>${sum('boeger')}</b><span>Bøger i alt</span><small>${sum('laest_i_aar')} læst i ${aar}</small></button>
     </div>
     <div class="paneler">
@@ -118,12 +118,12 @@ function renderBrugere() {
         ${b.id === mig ? '' : '<button class="knap lille fare" data-fjern>Fjern</button>'}
       </div>`).join('')}</div>
 
-    ${ventende.length ? `<div class="sektion-titel"><h2>Invitationer uden konto</h2><span>${ventende.length}</span></div>
-    <p class="hint">Mailen blev ikke sendt, eller kontoen blev fjernet. Send igen eller slet.</p>` : ''}
+    ${ventende.length ? `<div class="sektion-titel"><h2>Klar til at blive inviteret</h2><span>${ventende.length}</span></div>
+    <p class="hint">De her e-mails er godkendt, men har ikke fået en invitation endnu (eller mailen gik ikke igennem). Tryk <b>Send invitation</b>.</p>` : ''}
     ${ventende.length ? `<div class="bruger-liste">${ventende.map(i => `
       <div class="bruger" data-email="${esc(i.email)}">
         <div class="bruger-navn"><b>${esc(i.navn || i.email)}</b><small>${esc(i.email)} · ${i.rolle === 'admin' ? 'Admin' : 'Bruger'} · inviteret ${esc(dato(i.oprettet))}</small></div>
-        <button class="knap lille" data-igen>Send igen</button>
+        <button class="knap lille primaer" data-igen>Send invitation</button>
         <button class="knap lille fare" data-slet-inv>Slet</button>
       </div>`).join('')}</div>` : ''}`;
 }
@@ -206,11 +206,13 @@ $('#indhold').addEventListener('click', async e => {
   const inv = t.closest('[data-email]');
   if (inv && t.matches('[data-igen]')) {
     const i = invitationer.find(x => x.email === inv.dataset.email);
+    t.disabled = true; t.textContent = 'Sender …';
     try {
       const r = await Store.inviter({ email: i.email, navn: i.navn, rolle: i.rolle }, true);
-      if (r.mail) toast(`Sendt igen til ${i.email}`);
-      else { const box = document.createElement('div'); inv.after(box); visInviteSvar(box, r, i.email); }
-    } catch (err) { toast(err.message); }
+      await hent(); render();
+      if (r.mail) toast(`Invitation sendt til ${i.email}`);
+      else { const msg = $('#inviter-msg'); if (msg) visInviteSvar(msg, r, i.email); }
+    } catch (err) { toast(err.message); t.disabled = false; t.textContent = 'Send invitation'; }
     return;
   }
   if (inv && t.matches('[data-slet-inv]')) {
@@ -244,7 +246,7 @@ function lavRapport() {
       raekker: invitationer.map(i => {
         const b = brugere.find(x => (x.email || '').toLowerCase() === i.email);
         return { email: i.email, navn: i.navn || '', rolle: i.rolle === 'admin' ? 'Admin' : 'Bruger', inv: dato(i.oprettet),
-          brugt: !b ? 'Ingen konto' : b.sidst_logget_ind ? `Logget ind ${sidst(b.sidst_logget_ind).toLowerCase()}` : 'Ikke logget ind endnu' };
+          brugt: !b ? 'Ikke sendt endnu' : b.sidst_logget_ind ? `Logget ind ${sidst(b.sidst_logget_ind).toLowerCase()}` : 'Ikke logget ind endnu' };
       }),
     };
   }
