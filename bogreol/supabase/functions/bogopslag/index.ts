@@ -15,6 +15,7 @@ const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SE
 const APP = Deno.env.get("HYLDEST_URL") || "https://hyldest.hrc-fotos.dk";
 const NOEGLE = Deno.env.get("GOOGLE_BOOKS_KEY") || "";
 const AI_NOEGLE = Deno.env.get("ANTHROPIC_API_KEY") || "";
+const AI_WORKSPACE = (Deno.env.get("ANTHROPIC_WORKSPACE_ID") || "").trim();
 const CORS = {
   "Access-Control-Allow-Origin": APP,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -136,7 +137,13 @@ async function katalogSoeg(q: string, antal = 6): Promise<Forslag[]> {
 }
 
 // ---------- AI ----------
-const ai = AI_NOEGLE ? new Anthropic({ apiKey: AI_NOEGLE }) : null;
+const ai = AI_NOEGLE
+  ? new Anthropic({
+      apiKey: AI_NOEGLE,
+      // Nødvendig når nøglen ikke er bundet til ét workspace (Claude Console → Workspaces).
+      ...(AI_WORKSPACE ? { defaultHeaders: { "anthropic-workspace-id": AI_WORKSPACE } } : {}),
+    })
+  : null;
 const AI_MODEL = "claude-opus-5-5";
 // Listepriser i USD pr. million tokens (input, output, cache-læsning). Cache-skrivning = 1,25 × input.
 const PRISER: Record<string, [number, number, number]> = {
@@ -306,6 +313,14 @@ Deno.serve(async (req) => {
       await logForbrug(u.user.id, { model: AI_MODEL }, "fejl", 0, Date.now() - start);
       if (e instanceof Anthropic.RateLimitError) return json({ status: 429, tolkning: "", forslag: [], fejl: "Claude har midlertidigt for travlt. Prøv om lidt." });
       if (e instanceof Anthropic.AuthenticationError) return json({ status: 503, tolkning: "", forslag: [], fejl: "AI-nøglen virker ikke. Tjek ANTHROPIC_API_KEY i Supabase." });
+      if (/workspace/i.test(msg)) {
+        return json({
+          status: 502,
+          tolkning: "",
+          forslag: [],
+          fejl: "Nøglen mangler workspace. Opret en nøgle bundet til ét workspace – eller sæt ANTHROPIC_WORKSPACE_ID i Supabase Secrets.",
+        });
+      }
       return json({ status: 502, tolkning: "", forslag: [], fejl: "AI-fejl: " + msg.slice(0, 160) });
     }
   }

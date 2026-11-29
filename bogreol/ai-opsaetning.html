@@ -35,10 +35,12 @@
           <span>Spend limits</span>
         </div>
         <ol>
-          <li>Gå til <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">API keys</a> og opret en nøgle (starter med <code>sk-ant-</code>). Kopiér den med det samme.</li>
-          <li>Gå til <a href="https://platform.claude.com/settings/spend-limits" target="_blank" rel="noopener">Spend limits</a>.</li>
-          <li>Sæt <b>Monthly spend limit</b> til <b>$3</b>.</li>
+          <li>Gå til <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">API keys</a> og klik <b>Create key</b>.</li>
+          <li><b>Vigtigt:</b> vælg et <b>workspace</b> (fx Default Workspace), så nøglen er bundet til ét workspace. Ellers fejler Hyldest med “workspace-id mangler”.</li>
+          <li>Kopiér nøglen med det samme (starter med <code>sk-ant-</code>).</li>
+          <li>Gå til <a href="https://platform.claude.com/settings/spend-limits" target="_blank" rel="noopener">Spend limits</a> og sæt <b>Monthly spend limit</b> til <b>$3</b>.</li>
         </ol>
+        <p class="hint">Alternativ: nøgle uden workspace + secret <code>ANTHROPIC_WORKSPACE_ID</code> = <code>wrkspc_…</code> fra <a href="https://platform.claude.com/settings/workspaces" target="_blank" rel="noopener">Workspaces</a>.</p>
       </article>
 
       <article class="ops-kort">
@@ -53,8 +55,8 @@
         <ol>
           <li>Åbn projektet <b>Hyldest</b> i Supabase.</li>
           <li>Venstremenu → <b>Edge Functions</b> → fanen <b>Secrets</b>.</li>
-          <li>Name: <code>ANTHROPIC_API_KEY</code></li>
-          <li>Value: din nøgle (<code>sk-ant-…</code>)</li>
+          <li>Name: <code>ANTHROPIC_API_KEY</code> — Value: din nøgle (<code>sk-ant-…</code>)</li>
+          <li>Kun hvis nøglen <em>ikke</em> er bundet til et workspace: Name <code>ANTHROPIC_WORKSPACE_ID</code> — Value: <code>wrkspc_…</code></li>
           <li>Gem. Genvej: <a href="https://supabase.com/dashboard/project/ebpdaxkrquuffagmjgqt/functions/secrets" target="_blank" rel="noopener">Secrets for Hyldest</a>.</li>
         </ol>
       </article>
