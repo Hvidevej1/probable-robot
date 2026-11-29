@@ -1124,6 +1124,12 @@ function vejrHtml(h, d) {
   return `<p><b>Vejret:</b> ${esc(vejrTekst(v))} <small>(met.no)</small></p>
     ${fare.map(f => `<p class="vejr-fare">⚠️ ${esc(f)}</p>`).join('')}`;
 }
+// Noten ved afslutning er antal indsendte billeder: "20 stk" -> "📷 20 billeder indsendt"
+export function noteHtml(h, klasse = 'note') {
+  if (!h?.note) return '';
+  const m = /^\s*(\d+)\s*(?:stk\.?|billeder|fotos?|foto)?\s*(?:sendt|indsendt)?\s*$/i.exec(h.note);
+  return m ? `<p class="${klasse}">📷 <b>${m[1]} billede${m[1] === '1' ? '' : 'r'} indsendt</b></p>` : `<p class="${klasse}">Note: ${esc(h.note)}</p>`;
+}
 // "Styrker sendt" (fx fra 112Meldinger): "Autosprøjte - Stoholm - 4 brandmænd", "Tankvogn Stoholm - 2 brandmænd",
 // "ISL - Viborg - 1 ISL". Assistenten læser listen og vurderer, hvad udrykningen fortæller om hændelsen.
 const ENHEDSTYPER = [

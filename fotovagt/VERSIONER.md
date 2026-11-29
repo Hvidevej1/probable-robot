@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.47 | Noten ved afslutning læses som antal indsendte billeder: "20 stk" vises som "📷 20 billeder indsendt" på kontoret og i Marken. |
 | 15.46 | Styrke-analysen: autosprøjte + tankvogn fra samme station regnes som standardudrykningen på landet (ikke "mere end typisk"). Enheder fra en anden station end førsteudrykningen (fx stige og indsatsleder fra Viborg) vises som længere væk – på landet ofte 20 min eller mere – så den lokale station starter alene. |
 | 15.45 | Assistenten analyserer "Styrker sendt" (fx fra 112Meldinger): hvilke enheder, hvor mange personer og fra hvilke stationer, sammenlignet med den typiske udrykning, hvad udrykningen fortæller (fx tankvogn = landområde uden brandhaner, stige ved skorstensbrand på hårdt tag), hvordan hændelsen kan udvikle sig, og tip til fotografen. Listen tæller nu også som enheder, så stor-hændelse-tjekket virker. |
 | 15.44 | Postnummer og vejopslag: stedet får nu det rigtige postdistrikt fra PostNords postnummerliste (fx "Lånum, 7850 Stoholm Jyll" i stedet for "7850 Viborg"), også på de gemte hændelser og døgnrapporten. Ret-dialogen på kontoret giver forslag med rigtige veje (også uden husnummer), og Find udfylder vej, by og postnummer. Døgnrapport-siderne på hrc-fotos.dk har fået nyt design (nøgletal, kort-knap, hændelser pr. tidsrum). |
