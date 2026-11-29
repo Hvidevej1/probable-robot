@@ -114,10 +114,10 @@
       </form>
       <div class="skille"><span>eller søg på titel / forfatter</span></div>
       <form id="form-soeg" class="raekke">
-        <input id="soeg-input" type="search" placeholder="Titel, forfatter …" aria-label="Søg efter bog" autocomplete="off">
+        <input id="soeg-input" type="search" placeholder="Titel, forfatter – eller beskriv bogen" aria-label="Søg efter bog" autocomplete="off">
         <button class="knap">Søg</button>
       </form>
-      <div id="soeg-resultat" class="resultater"></div>
+      <div id="soeg-resultat" class="resultater" aria-live="polite"></div>
       <button type="button" id="btn-manuel" class="link">Opret bogen manuelt</button>
       <details class="flere">
         <summary>Mange på én gang</summary>
@@ -161,10 +161,11 @@
         <label class="hel">ISBN
           <span class="raekke"><input name="isbn" inputmode="numeric" autocomplete="off"><button type="button" class="knap lille" id="btn-ret-opslag">Hent data</button></span>
         </label>
-        <label class="hel">Titel * <input name="titel" required maxlength="500"></label>
+        <label class="hel">Titel * <input name="titel" required maxlength="500" autocomplete="off"></label>
+        <div class="hel forslag-boks" id="ret-forslag" hidden aria-live="polite"></div>
         <label class="hel">Undertitel <input name="undertitel"></label>
         <label class="hel">Originaltitel <input name="originaltitel" placeholder="Hvis bogen er oversat"></label>
-        <label class="hel">Forfatter(e) <input name="forfattere" placeholder="Adskil flere med komma"></label>
+        <label class="hel">Forfatter(e) <input name="forfattere" placeholder="Adskil flere med komma" autocomplete="off"></label>
         <label>Forlag <input name="forlag"></label>
         <label>Udgivet <input name="udgivet" placeholder="ÅÅÅÅ-MM-DD"></label>
         <label>Udgave <input name="udgave" placeholder="fx 3. udgave"></label>

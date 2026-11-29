@@ -1,14 +1,19 @@
-// Hyldest: bogopslag for indloggede brugere.
-//  { q, max } → Google Books med hemmelig nøgle (GOOGLE_BOOKS_KEY under Edge Functions → Secrets).
-//               Uden nøgle deler alle apps én fælles daglig kvote hos Google, som ofte er brugt op.
-//  { isbn }   → dansk opslag hos Bog & idé (udgave, format, sider, forlag, dato, originaltitel, stort cover),
-//               som Google og Open Library sjældent har for danske udgaver. Bogen bruges kun, hvis ISBN matcher.
+// Hyldest: bogopslag og forslag for indloggede brugere.
+//  { q, max }        → Google Books med hemmelig nøgle (GOOGLE_BOOKS_KEY under Edge Functions → Secrets).
+//  { isbn }          → dansk opslag. Først i det fælles katalog (bekræftede data), ellers hos Bog & idé
+//                      (udgave, format, sider, forlag, dato, originaltitel, stort cover). Svaret gemmes i kataloget,
+//                      så samme bog aldrig slås op i butikken igen (butikker blokerer gentagne automatiske opslag).
+//  { forslag }       → hurtige forslag, mens man skriver: kataloget + Google Books.
+//  { ai, kandidater }→ AI-tolkning af løse beskrivelser og stavefejl (ANTHROPIC_API_KEY). Kun forslag, der kan
+//                      genfindes i kataloget eller hos Google, sendes tilbage.
 // Der sendes kun søgeord/ISBN videre – aldrig brugerdata.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
+import Anthropic from "npm:@anthropic-ai/sdk";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const APP = Deno.env.get("HYLDEST_URL") || "https://hyldest.hrc-fotos.dk";
 const NOEGLE = Deno.env.get("GOOGLE_BOOKS_KEY") || "";
+const AI_NOEGLE = Deno.env.get("ANTHROPIC_API_KEY") || "";
 const CORS = {
   "Access-Control-Allow-Origin": APP,
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -18,6 +23,7 @@ const UA = { "User-Agent": "Mozilla/5.0 (compatible; Hyldest-bogopslag/1.0)" };
 const json = (d: unknown, status = 200) =>
   new Response(JSON.stringify(d), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
+// ---------- Google Books ----------
 async function google(q: string, max: number) {
   const url = new URL("https://www.googleapis.com/books/v1/volumes");
   url.searchParams.set("q", q);
@@ -33,7 +39,23 @@ async function google(q: string, max: number) {
     return { status: 504, data: null };
   }
 }
+type Forslag = { titel: string; forfattere: string[]; isbn?: string; cover?: string; udgivet?: string; forlag?: string; originaltitel?: string; serie?: string; kilde: string; begrundelse?: string };
+function fraGoogle(v: { volumeInfo?: Record<string, unknown> }): Forslag | null {
+  const i = (v.volumeInfo || {}) as Record<string, any>;
+  if (!i.title) return null;
+  const ids: { type: string; identifier: string }[] = i.industryIdentifiers || [];
+  return {
+    titel: String(i.title) + (i.subtitle ? `: ${i.subtitle}` : ""),
+    forfattere: i.authors || [],
+    isbn: ids.find((x) => x.type === "ISBN_13")?.identifier,
+    cover: (i.imageLinks?.thumbnail || i.imageLinks?.smallThumbnail || "").replace(/^http:/, "https:").replace("&edge=curl", "") || undefined,
+    udgivet: i.publishedDate,
+    forlag: i.publisher,
+    kilde: "Google Books",
+  };
+}
 
+// ---------- Bog & idé (kun ISBN, kun når kataloget ikke har bogen) ----------
 const afkod = (s: string) => s
   .replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&#x27;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
   .replace(/&nbsp;/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
@@ -57,11 +79,9 @@ async function bogIde(isbn: string) {
     }
     if (!ld || String(ld.isbn || ld.gtin13 || "") !== isbn) continue; // forkert bog – søgningen giver tilfældige varer ved ukendt ISBN
 
-    // Specifikationer (Udgave, Format, Originaltitel …) fra sidens tekst
     const tekst = afkod(html.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, "\n")).replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n");
     const spec = (navn: string) => (tekst.match(new RegExp(`\\n\\s*${navn}\\s*\\n\\s*([^\\n]{1,200})`)) || [])[1]?.trim() || "";
     const og = (p: string) => afkod((html.match(new RegExp(`<meta property="og:${p}" content="([^"]*)"`)) || [])[1] || "");
-
     const forfattere = ([] as { name?: string }[]).concat((ld.author as { name?: string }[]) || [])
       .map((a) => String(a?.name || "").trim()).filter((n) => n && !/\bLtd\.?$|\bA\/S$|\bApS$/i.test(n));
     let udgivet = String(ld.datePublished || "");
@@ -91,6 +111,93 @@ async function bogIde(isbn: string) {
   return null;
 }
 
+// ---------- Kataloget ----------
+async function fraKatalog(isbn: string) {
+  const { data: u } = await db.from("udgaver").select("*, vaerker(titel, originaltitel, serie, serie_nr, vaerk_forfatter(forfattere(navn)))")
+    .eq("isbn", isbn).eq("verificeret", true).maybeSingle();
+  if (!u || !u.titel || !/Bog & idé/.test(u.kilde || "")) return null; // kun komplette danske data – ellers prøv butikken
+  const v = u.vaerker || {};
+  return {
+    isbn, titel: v.titel || u.titel, undertitel: u.undertitel, forfattere: (v.vaerk_forfatter || []).map((x: any) => x.forfattere?.navn).filter(Boolean),
+    forlag: u.forlag, udgivet: u.udgivet, udgave: u.udgave, format: u.format, sider: u.sider, sprog: u.sprog,
+    originaltitel: v.originaltitel, serie: v.serie, serie_nr: v.serie_nr, beskrivelse: u.beskrivelse, cover: u.cover, kilde: u.kilde,
+  };
+}
+async function iKatalog(bog: Record<string, unknown>) {
+  try { await db.rpc("katalog_gem", { p: bog, bekraeftet: true }); } catch { /* kataloget må ikke spærre opslaget */ }
+}
+async function katalogSoeg(q: string, antal = 6): Promise<Forslag[]> {
+  const { data } = await db.rpc("katalog_soeg", { q, antal });
+  return (data || []).map((r: any) => ({
+    titel: r.titel, forfattere: r.forfattere || [], isbn: r.isbn || undefined, cover: r.cover || undefined, udgivet: r.udgivet || undefined,
+    forlag: r.forlag || undefined, originaltitel: r.originaltitel || undefined, serie: r.serie || undefined, kilde: "Katalog",
+  }));
+}
+
+// ---------- AI ----------
+const ai = AI_NOEGLE ? new Anthropic({ apiKey: AI_NOEGLE }) : null;
+const AI_SKEMA = {
+  type: "object",
+  properties: {
+    tolkning: { type: "string", description: "Kort dansk sætning om hvad brugeren sandsynligvis leder efter" },
+    forslag: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          titel: { type: "string", description: "Bogens titel, helst den danske udgaves titel hvis den findes" },
+          forfatter: { type: "string" },
+          begrundelse: { type: "string", description: "Højst 12 ord på dansk" },
+        },
+        required: ["titel", "forfatter", "begrundelse"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["tolkning", "forslag"],
+  additionalProperties: false,
+};
+const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
+const ligner = (a: string, b: string) => { const x = norm(a), y = norm(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
+
+async function aiForslag(tekst: string, kandidater: Forslag[]) {
+  if (!ai) return { status: 503, tolkning: "", forslag: [] as Forslag[] };
+  const liste = kandidater.slice(0, 12).map((k, i) => `${i + 1}. ${k.titel} – ${k.forfattere.join(", ")}${k.udgivet ? ` (${k.udgivet.slice(0, 4)})` : ""}`).join("\n");
+  const svar = await ai.beta.messages.create({
+    model: "claude-opus-5-5",
+    max_tokens: 2000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    output_config: { effort: "low", format: { type: "json_schema", schema: AI_SKEMA } },
+    system:
+      "Du hjælper en dansk læser med at finde den bog, hun tænker på, ud fra en løs beskrivelse, et titelbid, en stavefejl eller en handling. " +
+      "Foreslå 1-5 rigtige, udgivne bøger, mest sandsynlige først. Brug den danske titel, hvis bogen findes på dansk. " +
+      "Opfind aldrig titler. Er du i tvivl, så foreslå færre. Søgeresultater fra kataloget og Google står nedenfor, hvis der er nogen; brug dem, når de passer.",
+    messages: [{ role: "user", content: `Brugeren skrev: "${tekst.slice(0, 300)}"\n\nSøgeresultater:\n${liste || "(ingen)"}` }],
+  } as any);
+  if ((svar as any).stop_reason === "refusal") return { status: 200, tolkning: "", forslag: [] };
+  const tekstBlok = (svar.content as any[]).find((b) => b.type === "text");
+  let res: { tolkning: string; forslag: { titel: string; forfatter: string; begrundelse: string }[] };
+  try { res = JSON.parse(tekstBlok?.text || "{}"); } catch { return { status: 200, tolkning: "", forslag: [] }; }
+
+  // Kontrollér hvert forslag: først mod kandidaterne/kataloget, ellers mod Google. Uden kontrol – intet forslag.
+  const kontrolleret: Forslag[] = [];
+  for (const f of (res.forslag || []).slice(0, 5)) {
+    let fundet = kandidater.find((k) => ligner(k.titel, f.titel) && k.forfattere.some((a) => ligner(a, f.forfatter)));
+    if (!fundet) {
+      const k = await katalogSoeg(`${f.titel} ${f.forfatter}`, 3);
+      fundet = k.find((x) => ligner(x.titel, f.titel));
+    }
+    if (!fundet) {
+      const g = await google(`intitle:${f.titel} inauthor:${f.forfatter}`, 5);
+      fundet = (g.data?.items || []).map(fraGoogle).find((x: Forslag | null) => x && ligner(x.titel, f.titel)) || undefined;
+    }
+    if (fundet && !kontrolleret.some((x) => ligner(x.titel, fundet!.titel))) kontrolleret.push({ ...fundet, begrundelse: f.begrundelse, kilde: `AI · ${fundet.kilde}` });
+  }
+  return { status: 200, tolkning: res.tolkning || "", forslag: kontrolleret };
+}
+
+// ---------- Indgang ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ fejl: "Kun POST." }, 405);
@@ -100,11 +207,42 @@ Deno.serve(async (req) => {
   if (!u?.user) return json({ fejl: "Log ind først." }, 401);
 
   const body = await req.json().catch(() => ({}));
+
   if (body.isbn) {
     const isbn = String(body.isbn).replace(/\D/g, "");
     if (!/^97[89]\d{10}$/.test(isbn)) return json({ fejl: "Ugyldigt ISBN." }, 400);
-    try { return json({ status: 200, data: await bogIde(isbn) }); } catch { return json({ status: 504, data: null }); }
+    try {
+      const k = await fraKatalog(isbn);
+      if (k) return json({ status: 200, data: k });
+      const d = await bogIde(isbn);
+      if (d) await iKatalog(d);
+      return json({ status: 200, data: d });
+    } catch { return json({ status: 504, data: null }); }
   }
+
+  if (typeof body.forslag === "string") {
+    const q = body.forslag.trim().slice(0, 200);
+    if (q.length < 2) return json({ status: 200, forslag: [] });
+    const [k, g] = await Promise.all([katalogSoeg(q, 6), google(q, 8)]);
+    const fraG = (g.data?.items || []).map(fraGoogle).filter(Boolean) as Forslag[];
+    const alle = [...k];
+    for (const x of fraG) if (!alle.some((y) => (x.isbn && y.isbn === x.isbn) || (ligner(y.titel, x.titel) && y.forfattere.some((a) => x.forfattere.some((b) => ligner(a, b)))))) alle.push(x);
+    return json({ status: 200, forslag: alle.slice(0, 10), google: g.status, ai: !!ai });
+  }
+
+  if (typeof body.ai === "string") {
+    const q = body.ai.trim().slice(0, 300);
+    if (q.length < 3) return json({ status: 200, tolkning: "", forslag: [] });
+    const kandidater: Forslag[] = Array.isArray(body.kandidater) ? body.kandidater.slice(0, 12).filter((x: Forslag) => x && typeof x.titel === "string")
+      .map((x: Forslag) => ({ ...x, titel: String(x.titel).slice(0, 300), forfattere: (x.forfattere || []).map(String).slice(0, 10) })) : [];
+    try { return json(await aiForslag(q, kandidater)); }
+    catch (e) {
+      if (e instanceof Anthropic.RateLimitError) return json({ status: 429, tolkning: "", forslag: [] });
+      if (e instanceof Anthropic.AuthenticationError) return json({ status: 503, tolkning: "", forslag: [] });
+      return json({ status: 502, tolkning: "", forslag: [] });
+    }
+  }
+
   const q = String(body.q || "").trim().slice(0, 200);
   const max = Math.min(Math.max(Number(body.max) || 10, 1), 20);
   if (!q) return json({ fejl: "Mangler søgeord." }, 400);

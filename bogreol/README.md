@@ -52,6 +52,16 @@ Titel, forfatter, forlag, udgivelsesdato, udgave, format, sider, serie, beskrive
 Har man bogen i forvejen, siger appen det med det samme. Det er praktisk i boghandlen. "Gem og scan næste" gør det hurtigt at registrere en hel hylde.
 Under "Mange på én gang" kan man indsætte en liste med ISBN.
 
+### Katalog og forslag
+- **Fælles katalog** over forfattere, værker og udgaver (`supabase/katalog.sql`). Hver bog, der gemmes, kommer i kataloget, og hvert ISBN-opslag hos en boghandel gemmes. Samme bog slås derfor aldrig op i butikken igen, hvilket er vigtigt, fordi butikkerne blokerer gentagne automatiske opslag. Kataloget indeholder kun bogdata, ingen persondata.
+- **Forslag, mens man skriver** i "Tilføj bog" og under titlen, når man opretter manuelt. De kommer fra kataloget (tåler stavefejl) og Google Books.
+- **✨ AI-forslag** tolker løse beskrivelser ("bog med lavendel og et slot i Frankrig") og stavefejl. Den slår kun til af sig selv ved mange ord eller ingen hits, ellers via knappen "Spørg AI". Hvert AI-forslag kontrolleres mod kataloget eller Google, før det vises. Det kræver hemmeligheden `ANTHROPIC_API_KEY` under Edge Functions → Secrets.
+- **Udfyld fra kataloget:** når man åbner en bog, tilbyder appen de oplysninger, kataloget har, men bogen mangler. Bogens egne oplysninger røres ikke.
+- **Kilder, der er undersøgt:**
+  - bibliotek.dk og bibliotekernes hjemmesider bruger DBC's FBI-API, som kræver en klientadgang fra DBC Digital. Den kan kobles på, hvis I får en.
+  - Saxo og isbnsearch.org blokerer automatiske opslag.
+  - ISBNdb kræver betalt abonnement.
+
 ## Admin-dashboard (`admin.html`)
 Kun for brugere med rollen **admin** (link i menuen ☰).
 - **Oversigt:** antal brugere, aktive, ventende invitationer og bøger i alt.

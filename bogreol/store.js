@@ -191,6 +191,26 @@ export const Store = {
     return { status: data?.status || 200, data: data?.data ?? null };
   },
 
+  // Katalogets oplysninger om en udgave (ISBN) – til at udfylde det, en bog mangler
+  async katalogUdgave(isbn) {
+    if (demo || !isbn) return null;
+    const { data } = await sb.from('udgaver').select('isbn, titel, undertitel, forlag, udgivet, udgave, format, sider, sprog, cover, beskrivelse, kilde, vaerker(originaltitel, serie, serie_nr)').eq('isbn', isbn).maybeSingle();
+    if (!data) return null;
+    return { ...data, originaltitel: data.vaerker?.originaltitel || null, serie: data.vaerker?.serie || null, serie_nr: data.vaerker?.serie_nr || null };
+  },
+
+  // Forslag mens man skriver (katalog + Google) og AI-tolkning – via serveropslaget, kun for indloggede
+  async forslag(q) {
+    if (demo) return null;
+    const { data, error } = await sb.functions.invoke('bogopslag', { body: { forslag: q } });
+    return error ? null : data;
+  },
+  async aiForslag(q, kandidater) {
+    if (demo) return null;
+    const { data, error } = await sb.functions.invoke('bogopslag', { body: { ai: q, kandidater } });
+    return error ? null : data;
+  },
+
   // Dansk opslag (Bog & idé) via serveropslaget – kun for indloggede
   async danskOpslag(isbn) {
     if (demo) return null;

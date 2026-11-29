@@ -513,6 +513,7 @@ function aabnBog(id, besked = '') {
       <div class="status-blok"><span>Min bedømmelse</span><div class="stjerner">${stjerner(b.bedoemmelse)}</div></div>` : ''}
     ${b.noter ? `<div class="status-blok"><span>Mine noter</span><p class="beskrivelse" style="margin:0">${esc(b.noter)}</p></div>` : ''}
     ${b.beskrivelse ? `<div class="status-blok"><span>Om bogen</span><p class="beskrivelse kort" id="beskr" style="margin:0">${esc(b.beskrivelse)}</p><button class="link" id="beskr-mere" style="align-self:flex-start;padding:0">Læs mere</button></div>` : ''}
+    <div id="katalog-tilbud"></div>
     <div class="knapper">
       <button class="knap fare" id="bog-slet">Slet</button>
       <button class="knap" id="bog-ret">Ret oplysninger</button>
@@ -548,6 +549,26 @@ function aabnBog(id, besked = '') {
   };
   ind.onchange = async e => {
     if (e.target.matches('[data-felt-dato]')) { await gemStatus(b, { laest_dato: e.target.value || null }); }
+  };
+  visKatalogTilbud(b);
+}
+
+// Har kataloget oplysninger, som bogen mangler? Så tilbydes de – bogens egne oplysninger røres ikke.
+const KATALOG_FELTER = { cover: 'forside', udgave: 'udgave', format: 'format', forlag: 'forlag', udgivet: 'udgivelsesdato', sider: 'sider', originaltitel: 'originaltitel', serie: 'serie', serie_nr: 'nr. i serien', sprog: 'sprog', beskrivelse: 'beskrivelse' };
+async function visKatalogTilbud(b) {
+  const el = $('#katalog-tilbud');
+  if (!el || !b.isbn || Store.demo) return;
+  const k = await Store.katalogUdgave(ISBN.til13(b.isbn)).catch(() => null);
+  if (!k || $('#katalog-tilbud') !== el) return;
+  const mangler = Object.keys(KATALOG_FELTER).filter(f => k[f] && !b[f] && !(f === 'cover' && String(b.cover || '').startsWith('data:')));
+  if (!mangler.length) return;
+  el.innerHTML = `<div class="katalog-tilbud"><span>📚 Kataloget kender ${mangler.map(f => KATALOG_FELTER[f]).join(', ')} for denne udgave${k.kilde ? ` (fra ${esc(k.kilde)})` : ''}.</span>
+    <button class="knap lille primaer" id="katalog-udfyld">Udfyld det manglende</button></div>`;
+  $('#katalog-udfyld').onclick = async () => {
+    const aendr = Object.fromEntries(mangler.map(f => [f, k[f]]));
+    const ny = await gemStatus(b, aendr);
+    toast('Bogen er opdateret med katalogets oplysninger');
+    aabnBog(ny.id);
   };
 }
 
@@ -597,26 +618,96 @@ $('#form-isbn').addEventListener('submit', e => {
   if (v) haandterIsbn(v);
 });
 
-let soegeResultater = [];
-$('#form-soeg').addEventListener('submit', async e => {
-  e.preventDefault();
-  const q = $('#soeg-input').value.trim();
-  if (!q) return;
-  const R = $('#soeg-resultat');
-  R.innerHTML = '<p class="hint">Søger …</p>';
-  soegeResultater = await ISBN.soeg(q);
-  R.innerHTML = soegeResultater.length ? soegeResultater.map((b, i) => `<button type="button" class="resultat" data-i="${i}">${cover(b)}
-      <span><b>${esc(b.titel)}</b><small>${esc(forf(b))}${b.udgivet ? ' · ' + esc(visDato(b.udgivet)) : ''}${kommende(b.udgivet) ? ' · <span class="udkommer">kommer ' + esc(omDage(dageTil(b.udgivet))) + '</span>' : ''}${b.forlag ? ' · ' + esc(b.forlag) : ''}</small></span></button>`).join('')
-    : `<p class="hint">${ISBN.status.google === 'kvote' ? 'Google Books har nået sin grænse for i dag, så søgning virker ikke lige nu. Prøv igen senere, eller opret bogen manuelt.' : 'Ingen bøger fundet. Prøv andre ord – eller opret bogen manuelt.'}</p>`;
+// ==================== forslag: katalog, Google og AI ====================
+// Hurtige forslag kommer fra jeres fælles katalog og Google. Efter en pause tolker AI'en løse beskrivelser og
+// stavefejl; AI-forslag vises kun, når serveren har genfundet bogen i kataloget eller hos Google.
+const kildeMaerke = k => (k || '').startsWith('AI') ? '✨ AI' : k === 'Katalog' ? '📚 Katalog' : 'Google';
+function forslagLinje(b, i) {
+  const aar = b.udgivet ? String(b.udgivet).slice(0, 4) : '';
+  return `<button type="button" class="resultat" data-fi="${i}">${cover(b)}
+    <span class="resultat-tekst"><b>${esc(b.titel)}</b><small>${esc((b.forfattere || []).join(', '))}${aar ? ' · ' + esc(aar) : ''}${b.forlag ? ' · ' + esc(b.forlag) : ''}${kommende(b.udgivet) ? ' · <span class="udkommer">kommer ' + esc(omDage(dageTil(b.udgivet))) + '</span>' : ''}</small>
+    ${b.begrundelse ? `<small class="ai-grund">${esc(b.begrundelse)}</small>` : ''}</span>
+    <span class="kilde-maerke${(b.kilde || '').startsWith('AI') ? ' ai' : ''}">${esc(kildeMaerke(b.kilde))}</span></button>`;
+}
+const ordAntal = q => q.trim().split(/\s+/).filter(Boolean).length;
+
+async function hurtigeForslag(q) {
+  if (!Store.demo) {
+    const r = await Store.forslag(q).catch(() => null);
+    if (r && Array.isArray(r.forslag)) return { liste: r.forslag, ai: !!r.ai, kvote: r.google === 429 };
+  }
+  const g = await ISBN.soeg(q);
+  return { liste: g.map(b => ({ ...b, kilde: 'Google Books' })), ai: false, kvote: ISBN.status.google === 'kvote' };
+}
+
+// Forbinder et eller flere inputfelter med en forslagsliste
+function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst = '' }) {
+  let seq = 0, liste = [], aiListe = [], aiTolkning = '', aiTilgaengelig = false, aiStatus = '', sidsteQ = '', tidsur, aiTidsur;
+  const aiCache = new Map();
+  const vis = (hurtigStatus = '') => {
+    const alle = [...aiListe, ...liste.filter(x => !aiListe.some(a => (a.isbn && a.isbn === x.isbn) || a.titel === x.titel))];
+    boks._alle = alle;
+    if (!sidsteQ) { boks.hidden = true; boks.innerHTML = ''; return; }
+    boks.hidden = false;
+    boks.innerHTML = `
+      ${aiTolkning ? `<p class="ai-tolkning">✨ ${esc(aiTolkning)}</p>` : ''}
+      ${alle.length ? alle.map(forslagLinje).join('') : (hurtigStatus ? '' : `<p class="hint">${esc(tomTekst || 'Ingen forslag endnu.')}</p>`)}
+      ${hurtigStatus ? `<p class="hint">${esc(hurtigStatus)}</p>` : ''}
+      ${aiStatus === 'tænker' ? '<p class="hint ai-taenker">✨ AI tænker over, hvad du mener …</p>' : ''}
+      ${aiTilgaengelig && !aiStatus && ordAntal(sidsteQ) >= 1 ? '<button type="button" class="link spoerg-ai">✨ Spørg AI om flere forslag</button>' : ''}
+      ${aiStatus === 'fejl' ? '<p class="hint">AI-forslag virker ikke lige nu.</p>' : ''}`;
+  };
+  const spoergAi = async (minSeq) => {
+    const qq = sidsteQ;
+    if (!aiTilgaengelig || qq.length < 3) return;
+    if (aiCache.has(qq)) { ({ forslag: aiListe, tolkning: aiTolkning } = aiCache.get(qq)); aiStatus = 'færdig'; return vis(); }
+    aiStatus = 'tænker'; vis();
+    const r = await Store.aiForslag(qq, liste.slice(0, 12)).catch(() => null);
+    if (minSeq !== seq) return;
+    if (!r || r.status !== 200) { aiStatus = 'fejl'; aiListe = []; aiTolkning = ''; return vis(); }
+    aiCache.set(qq, r);
+    aiListe = r.forslag || []; aiTolkning = aiListe.length ? r.tolkning : (r.tolkning ? r.tolkning + ' – men jeg kunne ikke finde et sikkert match.' : '');
+    aiStatus = 'færdig'; vis();
+  };
+  const kør = async ({ straks = false, medAi = false } = {}) => {
+    if (!aktiv()) { boks.hidden = true; return; }
+    const qq = q().trim();
+    clearTimeout(tidsur); clearTimeout(aiTidsur);
+    if (qq.length < 3) { sidsteQ = ''; liste = []; aiListe = []; aiTolkning = ''; aiStatus = ''; return vis(); }
+    const køre = async () => {
+      const mit = ++seq;
+      sidsteQ = qq; aiListe = []; aiTolkning = ''; aiStatus = '';
+      vis('Søger …');
+      const r = await hurtigeForslag(qq);
+      if (mit !== seq) return;
+      liste = r.liste; aiTilgaengelig = r.ai;
+      vis(r.kvote && !liste.length ? 'Google Books har nået sin grænse for i dag.' : '');
+      // AI af sig selv ved løse beskrivelser (mange ord) eller ingen hits – ellers via knappen
+      if (aiTilgaengelig && (medAi || ordAntal(qq) >= 3 || !liste.length)) aiTidsur = setTimeout(() => spoergAi(mit), medAi ? 0 : 900);
+    };
+    if (straks) køre(); else tidsur = setTimeout(køre, 450);
+  };
+  for (const f of felter) f.addEventListener('input', () => kør());
+  boks.addEventListener('click', e => {
+    if (e.target.closest('.spoerg-ai')) return spoergAi(seq);
+    const k = e.target.closest('[data-fi]');
+    if (k) vaelg(boks._alle[Number(k.dataset.fi)]);
+  });
+  return { kør, skjul: () => { sidsteQ = ''; ++seq; clearTimeout(tidsur); clearTimeout(aiTidsur); boks.hidden = true; boks.innerHTML = ''; } };
+}
+
+// Tilføj bog → søg på titel / forfatter / beskrivelse
+const soegForslag = forslagsLister({
+  felter: [$('#soeg-input')], boks: $('#soeg-resultat'), q: () => $('#soeg-input').value,
+  tomTekst: 'Ingen bøger fundet. Prøv andre ord, beskriv bogen – eller opret den manuelt.',
+  vaelg: b => {
+    if (b.isbn) return haandterIsbn(b.isbn, { ekstra: b });
+    $('#dlg-tilfoej').close();
+    aabnRet({ ...b, ...hyldeFraValg(tilfoejValg) }, { kilde: `Data fra ${b.kilde}.` });
+  },
 });
-$('#soeg-resultat').addEventListener('click', e => {
-  const r = e.target.closest('[data-i]');
-  if (!r) return;
-  const b = soegeResultater[Number(r.dataset.i)];
-  if (b.isbn) return haandterIsbn(b.isbn, { ekstra: b });
-  $('#dlg-tilfoej').close();
-  aabnRet({ ...b, ...hyldeFraValg(tilfoejValg) }, { kilde: `Data fra ${b.kilde}.` });
-});
+$('#form-soeg').addEventListener('submit', e => { e.preventDefault(); soegForslag.kør({ straks: true, medAi: ordAntal($('#soeg-input').value) >= 2 }); });
+
 $('#btn-manuel').addEventListener('click', () => {
   $('#dlg-tilfoej').close();
   aabnRet({ ...hyldeFraValg(tilfoejValg), titel: $('#soeg-input').value.trim() });
@@ -737,6 +828,7 @@ function aabnRet(bog, { fraScan = false, kilde = '' } = {}) {
   visStjerner(bog.bedoemmelse);
   visCover(bog.cover);
   $('#ret-kilde').textContent = kilde;
+  retForslag?.skjul();
   $('#btn-gem-scan').hidden = !fraScan;
   $('#dlg-ret').showModal();
   if (!bog.titel) f.titel.focus();
@@ -746,6 +838,32 @@ $('#ret-stjerner').addEventListener('click', e => {
   if (s) { const n = Number(s.dataset.stjerne); visStjerner(Number(formRet.bedoemmelse.value) === n ? 0 : n); }
 });
 formRet.titel.addEventListener('change', () => { if (!formRet.cover.value) visCover(''); });
+
+// Forslag under titlen, når man opretter en bog manuelt
+const retForslag = forslagsLister({
+  felter: [formRet.titel, formRet.forfattere], boks: $('#ret-forslag'),
+  q: () => `${formRet.titel.value} ${formRet.forfattere.value}`.trim(),
+  aktiv: () => !retBog?.id && !ISBN.rens(formRet.isbn.value),
+  tomTekst: 'Ingen forslag – skriv videre, eller udfyld selv.',
+  vaelg: async b => {
+    retForslag.skjul();
+    let d = b;
+    if (b.isbn) {
+      const findes = Store.boeger.find(x => x.isbn && ISBN.til13(x.isbn) === ISBN.til13(b.isbn));
+      if (findes) toast(`Du har allerede “${findes.titel}” – den bliver ikke oprettet to gange, hvis du gemmer.`);
+      $('#ret-kilde').textContent = 'Henter oplysninger …';
+      const fuld = await ISBN.opslag(b.isbn).catch(() => null);
+      if (fuld && fuld.titel) d = { ...b, ...fuld };
+    }
+    const f = formRet;
+    for (const k of ['titel', 'undertitel', 'originaltitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'serie_nr', 'beskrivelse']) if (d[k]) f[k].value = d[k];
+    if (d.isbn) f.isbn.value = ISBN.vis(d.isbn);
+    if (d.forfattere?.length) f.forfattere.value = d.forfattere.join(', ');
+    if (d.format) { if (![...f.format.options].some(o => o.value === d.format)) f.format.add(new Option(d.format, d.format)); f.format.value = d.format; }
+    if (d.cover) visCover(d.cover); else visCover(f.cover.value);
+    $('#ret-kilde').textContent = `Data fra ${d.kilde || b.kilde}. Tjek gerne oplysningerne.`;
+  },
+});
 formRet.laesestatus.addEventListener('change', () => { if (formRet.laesestatus.value === 'laest' && !formRet.laest_dato.value) formRet.laest_dato.value = iDag(); });
 $('#btn-ret-annuller').addEventListener('click', () => $('#dlg-ret').close());
 

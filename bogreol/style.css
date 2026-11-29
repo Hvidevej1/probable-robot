@@ -408,3 +408,18 @@ dialog::backdrop { background: rgba(20, 16, 14, .5); backdrop-filter: blur(2px);
 }
 .support .knap { background: #fffaf0; color: #1b1612; border-color: transparent; text-decoration: none; }
 body.support-tilstand .top { border-top: 4px solid var(--guld); }
+
+/* ---------- forslag (katalog, Google, AI) ---------- */
+.forslag-boks { display: flex; flex-direction: column; gap: 6px; margin-top: -4px; padding: 8px; border: 1px solid var(--linje); border-radius: 12px; background: var(--papir); max-height: 340px; overflow-y: auto; }
+.resultat .resultat-tekst { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.resultat .resultat-tekst b, .resultat .resultat-tekst small { overflow-wrap: anywhere; }
+.kilde-maerke { flex: none; align-self: flex-start; font-size: .68rem; font-weight: 650; padding: .15rem .45rem; border-radius: 6px; background: var(--flade2); color: var(--dæmpet); white-space: nowrap; }
+.kilde-maerke.ai { background: color-mix(in srgb, var(--guld) 25%, var(--flade)); color: var(--blaek); }
+.ai-grund { color: var(--dæmpet); font-style: italic; }
+.ai-tolkning { margin: 0; padding: 6px 10px; border-radius: 10px; background: color-mix(in srgb, var(--guld) 14%, var(--flade)); font-size: .88rem; }
+.ai-taenker { animation: ai-puls 1.4s ease-in-out infinite; }
+@keyframes ai-puls { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .ai-taenker { animation: none; } }
+.spoerg-ai { align-self: flex-start; padding: 4px 0; }
+.katalog-tilbud { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--linje); background: var(--papir); font-size: .9rem; }
+.katalog-tilbud span { flex: 1; min-width: 200px; }
