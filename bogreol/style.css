@@ -438,6 +438,7 @@ body.support-tilstand .top { border-top: 4px solid var(--guld); }
 .ai-bar { fill: color-mix(in srgb, var(--guld) 70%, var(--blaek)); }
 .ai-bar-label { fill: var(--dæmpet); font-size: 11px; }
 .admin-beskeder .mini.ulæst { border-left: 3px solid var(--guld); padding-left: 10px; }
+.ops-side { padding: 16px 16px 48px; max-width: 720px; margin: 0 auto; }
 .ops-trin { display: grid; gap: 14px; margin: 16px 0; }
 .ops-kort { padding: 14px 16px; border-radius: var(--r); border: 1px solid var(--linje); background: var(--papir); }
 .ops-kort h2 { margin: 0 0 6px; font-size: 1.05rem; }
@@ -446,3 +447,34 @@ body.support-tilstand .top { border-top: 4px solid var(--guld); }
 .ops-sti { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; font-size: .85rem; }
 .ops-sti span { padding: 4px 8px; border-radius: 8px; background: var(--flade2); }
 .ops-sti span.nu { background: color-mix(in srgb, var(--guld) 28%, var(--flade)); font-weight: 650; }
+.ops-genveje { display: grid; gap: 10px; margin: 18px 0 8px; }
+@media (min-width: 560px) { .ops-genveje { grid-template-columns: repeat(3, 1fr); } }
+.ops-genvej {
+  display: flex; align-items: center; gap: 12px; padding: 12px 14px;
+  border-radius: var(--r); border: 1px solid var(--linje); background: var(--papir);
+  text-decoration: none; color: inherit; transition: border-color .15s ease, transform .15s ease;
+}
+.ops-genvej:hover { border-color: color-mix(in srgb, var(--guld) 55%, var(--linje)); transform: translateY(-1px); }
+.ops-genvej.prim { border-color: color-mix(in srgb, var(--guld) 45%, var(--linje)); background: color-mix(in srgb, var(--guld) 14%, var(--papir)); }
+.ops-genvej-nr {
+  flex: 0 0 auto; width: 1.75rem; height: 1.75rem; border-radius: 50%;
+  display: grid; place-items: center; font-weight: 700; font-size: .95rem;
+  background: color-mix(in srgb, var(--guld) 35%, var(--flade)); color: var(--tekst);
+}
+.ops-genvej-tekst { display: grid; gap: 2px; min-width: 0; }
+.ops-genvej-tekst strong { font-size: .98rem; line-height: 1.2; }
+.ops-genvej-tekst small { color: var(--dæmpet, #6b635a); font-size: .8rem; }
+.ops-figur { margin: 12px 0 4px; }
+.ops-figur img {
+  display: block; width: 100%; height: auto; border-radius: 10px;
+  border: 1px solid var(--linje); background: var(--flade2);
+}
+.ops-figur figcaption { margin-top: 8px; font-size: .85rem; color: var(--dæmpet, #6b635a); }
+.ops-secret {
+  display: grid; gap: 8px; margin: 10px 0; padding: 12px 14px;
+  border-radius: 10px; background: var(--flade2); border: 1px dashed var(--linje);
+}
+.ops-secret .ops-label {
+  display: inline-block; min-width: 3.6rem; font-size: .78rem; font-weight: 650;
+  letter-spacing: .02em; text-transform: uppercase; color: var(--dæmpet, #6b635a);
+}
