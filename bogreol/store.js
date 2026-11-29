@@ -39,6 +39,14 @@ function tilRaekke(b) {
   r.sider = b.sider ? Number(b.sider) || null : null;
   r.bedoemmelse = b.bedoemmelse ? Number(b.bedoemmelse) : null;
   r.titel = (b.titel || '').trim() || 'Uden titel';
+  // Tillad kun sikre covers (https eller data:image) – blokér javascript:/data:text m.m.
+  if (r.cover) {
+    const c = String(r.cover);
+    if (!/^https:\/\//i.test(c) && !/^data:image\/(jpeg|png|webp);base64,/i.test(c)) r.cover = null;
+    else if (c.length > 400000) r.cover = null;
+  }
+  // Kilde er kun et label; strip spoof af betroede kilder i frit tekstfelt
+  if (r.kilde) r.kilde = String(r.kilde).slice(0, 100);
   return r;
 }
 
@@ -83,6 +91,31 @@ export const Store = {
     const { data, error } = await sb.from('ai_forbrug').select('tid, bruger, model, input_tokens, output_tokens, cache_laes, cache_skriv, pris_usd, resultat, forslag, ms').order('tid', { ascending: false }).limit(graense);
     if (error) throw new Error(fejlTekst(error));
     return data;
+  },
+  async aiBudget() {
+    if (demo) return { forbrugt: 0, graense: 3, maaned_start: null };
+    const { data, error } = await sb.rpc('ai_budget');
+    if (error) throw new Error(fejlTekst(error));
+    const r = Array.isArray(data) ? data[0] : data;
+    return { forbrugt: Number(r?.forbrugt || 0), graense: Number(r?.graense ?? 3), maaned_start: r?.maaned_start || null };
+  },
+  async saetAiGraense(usd) {
+    const v = Math.min(1000, Math.max(0, Number(usd)));
+    if (demo) return v;
+    const { error } = await sb.from('app_indstillinger').update({ ai_graense_usd: v, opdateret: new Date().toISOString() }).eq('id', 1);
+    if (error) throw new Error(fejlTekst(error));
+    return v;
+  },
+  async adminBeskeder() {
+    if (demo) return [];
+    const { data, error } = await sb.from('admin_beskeder').select('id, tid, type, noegle, tekst, set_af, set_tid').order('tid', { ascending: false }).limit(50);
+    if (error) throw new Error(fejlTekst(error));
+    return data || [];
+  },
+  async markerBesked(id) {
+    if (demo) return;
+    const { error } = await sb.from('admin_beskeder').update({ set_af: profil.id, set_tid: new Date().toISOString() }).eq('id', id);
+    if (error) throw new Error(fejlTekst(error));
   },
   async adminLog(graense = 300) {
     if (demo) return [];
@@ -215,7 +248,13 @@ export const Store = {
   async aiForslag(q, kandidater) {
     if (demo) return null;
     const { data, error } = await sb.functions.invoke('bogopslag', { body: { ai: q, kandidater } });
-    return error ? null : data;
+    if (data) return data;
+    // Non-2xx fra Edge Function: prøv at læse JSON-svaret alligevel
+    try {
+      const raw = error?.context;
+      if (raw && typeof raw.json === 'function') return await raw.json();
+    } catch { /* ignorer */ }
+    return null;
   },
 
   // Dansk opslag (Bog & idé) via serveropslaget – kun for indloggede
@@ -298,7 +337,7 @@ export const Store = {
   },
   async saetRolle(id, rolle) {
     if (demo) throw new Error('Brugerstyring virker ikke i demoen.');
-    const { error } = await sb.from('profiles').update({ rolle }).eq('id', id);
+    const { error } = await sb.rpc('admin_saet_rolle', { p_id: id, p_rolle: rolle === 'admin' ? 'admin' : 'bruger' });
     if (error) throw new Error(fejlTekst(error));
   },
 };

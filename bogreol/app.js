@@ -9,12 +9,19 @@ const FANER = ['oversigt', 'reol', 'vil', 'koeb', 'laest', 'rapporter'];
 
 const tilstand = {
   fane: 'oversigt',
-  filter: { reol: 'alle', laest: 'alle' },
-  sort: { reol: 'nyeste', vil: 'nyeste', koeb: 'udgivet', laest: 'laest' },
+  filter: { reol: 'alle', laest: 'alle', soeg: 'alle' },
+  sort: { reol: 'nyeste', vil: 'nyeste', koeb: 'udgivet', laest: 'laest', soeg: 'titel' },
+  gruppe: { reol: 'ingen' }, // ingen | forfatter | serie
   rapport: 'reol',
   rapportFra: '', rapportTil: '',
 };
-try { Object.assign(tilstand, JSON.parse(localStorage.getItem('hyldest-visning')) || {}); } catch { /* standard */ }
+try {
+  const gemt = JSON.parse(localStorage.getItem('hyldest-visning')) || {};
+  Object.assign(tilstand, gemt);
+  tilstand.filter = { reol: 'alle', laest: 'alle', soeg: 'alle', ...(gemt.filter || {}) };
+  tilstand.sort = { reol: 'nyeste', vil: 'nyeste', koeb: 'udgivet', laest: 'laest', soeg: 'titel', ...(gemt.sort || {}) };
+  tilstand.gruppe = { reol: 'ingen', ...(gemt.gruppe || {}) };
+} catch { /* standard */ }
 const gemVisning = () => { try { localStorage.setItem('hyldest-visning', JSON.stringify(tilstand)); } catch { /* ok */ } };
 
 const forf = b => (b.forfattere || []).join(', ');
@@ -164,18 +171,52 @@ const efternavn = b => ((b.forfattere || [])[0] || '').split(' ').pop();
 function sortVaelger(fane, valg) {
   return `<select data-sort="${fane}" aria-label="Sortér">${valg.map(([v, t]) => `<option value="${v}"${tilstand.sort[fane] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
 }
+function gruppeVaelger(fane, valg) {
+  return `<select data-gruppe="${fane}" aria-label="Arrangér">${valg.map(([v, t]) => `<option value="${v}"${tilstand.gruppe[fane] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+}
 function filterKnapper(fane, valg) {
   return `<div class="filtre">${valg.map(([v, t, n]) => `<button data-filter="${fane}" data-v="${v}" aria-pressed="${tilstand.filter[fane] === v}">${t}${n != null ? ` (${n})` : ''}</button>`).join('')}</div>`;
 }
 
+const normSoeg = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
 function soeg(tekst) {
-  const ord = tekst.toLowerCase().split(/\s+/).filter(Boolean);
+  const ord = normSoeg(tekst).split(/\s+/).filter(Boolean);
   const rent = ISBN.rens(tekst);
   return Store.boeger.filter(b => {
     if (rent.length >= 6 && b.isbn && b.isbn.includes(rent)) return true;
-    const hay = [b.titel, b.undertitel, b.originaltitel, forf(b), b.serie, b.forlag, (b.tags || []).join(' '), b.noter].join(' ').toLowerCase();
+    const hay = normSoeg([b.titel, b.undertitel, b.originaltitel, forf(b), b.serie, b.serie_nr, b.forlag, b.beskrivelse, (b.tags || []).join(' '), b.noter, b.isbn].join(' '));
     return ord.every(o => hay.includes(o));
   });
+}
+
+/** Arrangér flad liste i sektioner (forfatter / serie). */
+function grupperetHtml(liste, maade, ekstra) {
+  if (maade === 'ingen' || !liste.length) return gitter(liste, ekstra);
+  const map = new Map();
+  for (const b of liste) {
+    let noegle;
+    if (maade === 'forfatter') noegle = (b.forfattere || []).filter(Boolean)[0] || 'Ukendt forfatter';
+    else if (maade === 'serie') noegle = (b.serie || '').trim() || 'Uden serie';
+    else noegle = 'Alle';
+    if (!map.has(noegle)) map.set(noegle, []);
+    map.get(noegle).push(b);
+  }
+  const nøgler = [...map.keys()].sort((a, b) => {
+    if (a === 'Uden serie' || a === 'Ukendt forfatter') return 1;
+    if (b === 'Uden serie' || b === 'Ukendt forfatter') return -1;
+    return a.localeCompare(b, 'da');
+  });
+  return nøgler.map(k => {
+    let bøger = map.get(k);
+    if (maade === 'serie') {
+      bøger = [...bøger].sort((a, b) => String(a.serie_nr || '').localeCompare(String(b.serie_nr || ''), 'da', { numeric: true })
+        || a.titel.localeCompare(b.titel, 'da'));
+    }
+    return `<section class="gruppe">
+      <div class="sektion-titel"><h2>${esc(k)}</h2><span>${bøger.length}</span></div>
+      ${gitter(bøger, ekstra)}
+    </section>`;
+  }).join('');
 }
 
 function opdaterAntal() {
@@ -184,18 +225,39 @@ function opdaterAntal() {
   for (const [k, v] of Object.entries(n)) { const el = $(`[data-antal="${k}"]`); if (el) el.textContent = v || ''; }
 }
 
+function renderSoeg(q) {
+  const alle = soeg(q);
+  const hylder = {
+    alle: () => true,
+    reol: b => b.hylde === 'reol' || b.hylde === 'andet',
+    vil: erVil,
+    koeb: b => b.hylde === 'oensket',
+    laest: erLaest,
+  };
+  if (!hylder[tilstand.filter.soeg]) tilstand.filter.soeg = 'alle';
+  const n = k => alle.filter(hylder[k]).length;
+  const fundet = sorter(alle.filter(hylder[tilstand.filter.soeg]), tilstand.sort.soeg || 'titel');
+  $('#vaerktoej').innerHTML = `
+    <div class="soeg-arkiv">
+      <p class="hint"><b>Søgning i dit arkiv</b> · ${fundet.length} af ${alle.length} ${alle.length === 1 ? 'bog' : 'bøger'} for “${esc(q)}”</p>
+      <button type="button" class="knap lille" id="btn-ryd-soeg" aria-label="Ryd søgning">Ryd</button>
+    </div>
+    ${filterKnapper('soeg', [
+      ['alle', 'Alle', n('alle')], ['reol', 'Reolen', n('reol')], ['vil', 'Vil læse', n('vil')],
+      ['koeb', 'Ønskes købt', n('koeb')], ['laest', 'Læst', n('laest')],
+    ])}
+    ${sortVaelger('soeg', [['titel', 'Titel A–Å'], ['forfatter', 'Forfatter'], ['nyeste', 'Senest tilføjet'], ['udgivet-ny', 'Udgivet (nyeste)']])}`;
+  $('#liste').innerHTML = fundet.length
+    ? gitter(fundet, b => `<span class="hint" style="margin:0">${esc(HYLDE[b.hylde] || '')}${b.laesestatus === 'laest' ? ' · Læst' : b.laesestatus === 'laeser' ? ' · Læser' : b.laesestatus === 'skal_laeses' ? ' · Vil læse' : ''}</span>`)
+    : `<div class="tom"><h2>Ingen af dine bøger matcher</h2><p>Vil du finde bogen udefra og tilføje den?</p><button class="knap primaer" data-soeg-nyt="${esc(q)}">Søg efter “${esc(q)}”</button></div>`;
+}
+
 function render() {
   if ($('#app').hidden) return;
   opdaterAntal();
   const q = $('#soeg').value.trim();
-  const V = $('#vaerktoej'), L = $('#liste');
-  if (q) {
-    const fundet = soeg(q);
-    V.innerHTML = `<p class="hint">${fundet.length} ${fundet.length === 1 ? 'bog' : 'bøger'} matcher “${esc(q)}”</p>`;
-    L.innerHTML = fundet.length ? gitter(sorter(fundet, 'titel'))
-      : `<div class="tom"><h2>Ingen af dine bøger matcher</h2><p>Vil du finde bogen og tilføje den?</p><button class="knap primaer" data-soeg-nyt="${esc(q)}">Søg efter “${esc(q)}”</button></div>`;
-    return;
-  }
+  document.body.classList.toggle('soeger', !!q);
+  if (q) return renderSoeg(q);
   ({ oversigt: renderOversigt, reol: renderReol, vil: renderVil, koeb: renderKoeb, laest: renderLaest, rapporter: renderRapporter })[tilstand.fane]();
 }
 
@@ -253,13 +315,26 @@ function renderReol() {
     alle: b => b.hylde === 'reol', ulaest: b => b.hylde === 'reol' && b.laesestatus === 'ulaest',
     vil: b => b.hylde === 'reol' && erVil(b), laest: b => b.hylde === 'reol' && erLaest(b), andet: b => b.hylde === 'andet',
   };
-  if (!filtre[tilstand.filter.reol]) tilstand.filter.reol = 'alle';
+  const filterOk = filtre[tilstand.filter.reol] || String(tilstand.filter.reol || '').startsWith('tag:');
+  if (!filterOk) tilstand.filter.reol = 'alle';
+  if (!['ingen', 'forfatter', 'serie'].includes(tilstand.gruppe.reol)) tilstand.gruppe.reol = 'ingen';
+  const tags = [...new Set(alle.flatMap(b => b.tags || []).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'da'));
+  const tagKnapper = tags.slice(0, 12).map(t => ['tag:' + t, '#' + t, alle.filter(b => (b.tags || []).includes(t)).length]);
+  const aktivTag = String(tilstand.filter.reol || '').startsWith('tag:') ? tilstand.filter.reol.slice(4) : null;
   $('#vaerktoej').innerHTML = filterKnapper('reol', [
     ['alle', 'Alle', n(filtre.alle)], ['ulaest', 'Ulæste', n(filtre.ulaest)], ['vil', 'Vil læse', n(filtre.vil)],
     ['laest', 'Læste', n(filtre.laest)], ...(n(filtre.andet) ? [['andet', 'Lånt / ikke på reolen', n(filtre.andet)]] : []),
-  ]) + sortVaelger('reol', [['nyeste', 'Senest tilføjet'], ['titel', 'Titel A–Å'], ['forfatter', 'Forfatter'], ['udgivet-ny', 'Udgivet (nyeste)']]);
-  const liste = sorter(alle.filter(filtre[tilstand.filter.reol]), tilstand.sort.reol);
-  $('#liste').innerHTML = liste.length ? gitter(liste) : tom('Reolen er tom', 'Scan stregkoden bag på en bog, skriv ISBN-nummeret, eller søg på titlen.');
+    ...tagKnapper.filter(([, , c]) => c > 0),
+  ])
+    + sortVaelger('reol', [['nyeste', 'Senest tilføjet'], ['titel', 'Titel A–Å'], ['forfatter', 'Forfatter'], ['udgivet-ny', 'Udgivet (nyeste)']])
+    + gruppeVaelger('reol', [['ingen', 'Arrangér: liste'], ['forfatter', 'Arrangér: forfatter'], ['serie', 'Arrangér: serie']]);
+  let liste = aktivTag
+    ? alle.filter(b => (b.tags || []).includes(aktivTag))
+    : alle.filter(filtre[tilstand.filter.reol] || filtre.alle);
+  liste = sorter(liste, tilstand.gruppe.reol === 'serie' ? 'titel' : tilstand.sort.reol);
+  $('#liste').innerHTML = liste.length
+    ? grupperetHtml(liste, tilstand.gruppe.reol)
+    : tom('Reolen er tom', 'Scan stregkoden bag på en bog, skriv ISBN-nummeret, eller søg på titlen i feltet øverst.');
 }
 
 // ---------- ønsker at læse ----------
@@ -458,6 +533,7 @@ $('#indhold').addEventListener('click', async e => {
     return;
   }
   if (t.id === 'btn-del-genvej') return aabnDel();
+  if (t.id === 'btn-ryd-soeg') { $('#soeg').value = ''; return render(); }
   if (t.id === 'r-csv') { const x = lavRapport(tilstand.rapport); return hentCSV(x, x.filnavn); }
   if (t.id === 'r-print') return udskriv(lavRapport(tilstand.rapport).filnavn);
   if (t.id === 'r-iaar') { const a = new Date().getFullYear(); tilstand.rapportFra = `${a}-01-01`; tilstand.rapportTil = `${a}-12-31`; gemVisning(); return render(); }
@@ -466,6 +542,13 @@ $('#indhold').addEventListener('click', async e => {
 $('#indhold').addEventListener('change', e => {
   const s = e.target.closest('[data-sort]');
   if (s) { tilstand.sort[s.dataset.sort] = s.value; gemVisning(); render(); }
+  const g = e.target.closest('[data-gruppe]');
+  if (g) {
+    if (!tilstand.gruppe) tilstand.gruppe = { reol: 'ingen' };
+    tilstand.gruppe[g.dataset.gruppe] = g.value;
+    gemVisning();
+    render();
+  }
   if (e.target.id === 'r-fra') { tilstand.rapportFra = e.target.value; gemVisning(); render(); }
   if (e.target.id === 'r-til') { tilstand.rapportTil = e.target.value; gemVisning(); render(); }
 });
@@ -634,15 +717,15 @@ const ordAntal = q => q.trim().split(/\s+/).filter(Boolean).length;
 async function hurtigeForslag(q) {
   if (!Store.demo) {
     const r = await Store.forslag(q).catch(() => null);
-    if (r && Array.isArray(r.forslag)) return { liste: r.forslag, ai: !!r.ai, kvote: r.google === 429 };
+    if (r && Array.isArray(r.forslag)) return { liste: r.forslag, ai: !!r.ai, budget: !!r.budget, kvote: r.google === 429 };
   }
   const g = await ISBN.soeg(q);
-  return { liste: g.map(b => ({ ...b, kilde: 'Google Books' })), ai: false, kvote: ISBN.status.google === 'kvote' };
+  return { liste: g.map(b => ({ ...b, kilde: 'Google Books' })), ai: false, budget: false, kvote: ISBN.status.google === 'kvote' };
 }
 
 // Forbinder et eller flere inputfelter med en forslagsliste
 function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst = '' }) {
-  let seq = 0, liste = [], aiListe = [], aiTolkning = '', aiTilgaengelig = false, aiStatus = '', sidsteQ = '', tidsur, aiTidsur;
+  let seq = 0, liste = [], aiListe = [], aiTolkning = '', aiTilgaengelig = false, aiBudgetStop = false, aiStatus = '', sidsteQ = '', tidsur, aiTidsur;
   const aiCache = new Map();
   const vis = (hurtigStatus = '') => {
     const alle = [...aiListe, ...liste.filter(x => !aiListe.some(a => (a.isbn && a.isbn === x.isbn) || a.titel === x.titel))];
@@ -655,7 +738,8 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
       ${hurtigStatus ? `<p class="hint">${esc(hurtigStatus)}</p>` : ''}
       ${aiStatus === 'tænker' ? '<p class="hint ai-taenker">✨ AI tænker over, hvad du mener …</p>' : ''}
       ${aiTilgaengelig && !aiStatus && ordAntal(sidsteQ) >= 1 ? '<button type="button" class="link spoerg-ai">✨ Spørg AI om flere forslag</button>' : ''}
-      ${aiStatus === 'fejl' ? '<p class="hint">AI-forslag virker ikke lige nu.</p>' : ''}`;
+      ${aiBudgetStop ? '<p class="hint">AI-forslag er midlertidigt stoppet. Kontakt en admin. Katalog- og Google-søgning virker stadig.</p>' : ''}
+      ${aiStatus === 'fejl' && !aiBudgetStop && !hurtigStatus ? '<p class="hint">AI-forslag virker ikke lige nu.</p>' : ''}`;
   };
   const spoergAi = async (minSeq) => {
     const qq = sidsteQ;
@@ -664,7 +748,14 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
     aiStatus = 'tænker'; vis();
     const r = await Store.aiForslag(qq, liste.slice(0, 12)).catch(() => null);
     if (minSeq !== seq) return;
-    if (!r || r.status !== 200) { aiStatus = 'fejl'; aiListe = []; aiTolkning = ''; return vis(); }
+    if (r?.status === 402 || r?.budget) {
+      aiBudgetStop = true; aiTilgaengelig = false; aiStatus = 'fejl'; aiListe = []; aiTolkning = '';
+      return vis(r.fejl || '');
+    }
+    if (!r || r.status !== 200) {
+      aiStatus = 'fejl'; aiListe = []; aiTolkning = '';
+      return vis(r?.fejl || (r?.status === 503 ? 'AI-nøglen mangler eller virker ikke i Supabase.' : 'AI-forslag virker ikke lige nu.'));
+    }
     aiCache.set(qq, r);
     aiListe = r.forslag || []; aiTolkning = aiListe.length ? r.tolkning : (r.tolkning ? r.tolkning + ' – men jeg kunne ikke finde et sikkert match.' : '');
     aiStatus = 'færdig'; vis();
@@ -676,11 +767,11 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
     if (qq.length < 3) { sidsteQ = ''; liste = []; aiListe = []; aiTolkning = ''; aiStatus = ''; return vis(); }
     const køre = async () => {
       const mit = ++seq;
-      sidsteQ = qq; aiListe = []; aiTolkning = ''; aiStatus = '';
+      sidsteQ = qq; aiListe = []; aiTolkning = ''; aiStatus = ''; aiBudgetStop = false;
       vis('Søger …');
       const r = await hurtigeForslag(qq);
       if (mit !== seq) return;
-      liste = r.liste; aiTilgaengelig = r.ai;
+      liste = r.liste; aiTilgaengelig = r.ai; aiBudgetStop = !!r.budget;
       vis(r.kvote && !liste.length ? 'Google Books har nået sin grænse for i dag.' : '');
       // AI af sig selv ved løse beskrivelser (mange ord) eller ingen hits – ellers via knappen
       if (aiTilgaengelig && (medAi || ordAntal(qq) >= 3 || !liste.length)) aiTidsur = setTimeout(() => spoergAi(mit), medAi ? 0 : 900);

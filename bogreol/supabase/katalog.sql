@@ -140,7 +140,8 @@ begin
     return new;
   end if;
   begin
-    new.vaerk_id := katalog_gem(to_jsonb(new), coalesce(new.kilde, '') ~ '(Bog & idé|Google Books|Open Library)');
+    -- bekraeftet = false: klientens kilde-felt stoles ikke på (kun Edge Function må bekræfte)
+    new.vaerk_id := katalog_gem(to_jsonb(new), false);
   exception when others then
     null;  -- kataloget må aldrig forhindre, at brugeren kan gemme sin bog
   end;
@@ -188,7 +189,7 @@ create table if not exists ai_forbrug (
   cache_laes int not null default 0,
   cache_skriv int not null default 0,
   pris_usd numeric(12, 6) not null default 0,
-  resultat text not null check (resultat in ('ok', 'ingen', 'afvist', 'fejl')),
+  resultat text not null check (resultat in ('ok', 'ingen', 'afvist', 'fejl', 'reserve')),
   forslag int not null default 0,
   ms int
 );

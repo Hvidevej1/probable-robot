@@ -8,6 +8,8 @@ let brugere = [];       // fra admin_oversigt()
 let invitationer = [];  // alle invitationer
 let adminLog = [];      // admin-rettelser i brugernes bøger
 let aiForbrug = [];     // ét element pr. AI-forslag (tokens, pris)
+let aiBudget = { forbrugt: 0, graense: 3 }; // månedlig grænse
+let adminBeskeder = []; // ulæste/læste admin-beskeder
 
 const usd = n => '$' + Number(n || 0).toFixed(Number(n) > 0 && Number(n) < 0.01 ? 4 : 2).replace('.', ',');
 const dato = s => (s ? visDato(String(s).slice(0, 10)) : '');
@@ -42,8 +44,13 @@ function ingen(tekst) {
 async function hent() {
   try {
     if (Store.demo) await Store.hent();
-    const [o, b, l, f] = await Promise.all([Store.adminOversigt(), Store.brugere(), Store.adminLog().catch(() => []), Store.aiForbrug().catch(() => [])]);
+    const [o, b, l, f, bud, bes] = await Promise.all([
+      Store.adminOversigt(), Store.brugere(), Store.adminLog().catch(() => []), Store.aiForbrug().catch(() => []),
+      Store.aiBudget().catch(() => ({ forbrugt: 0, graense: 3 })), Store.adminBeskeder().catch(() => []),
+    ]);
     aiForbrug = f || [];
+    aiBudget = bud || { forbrugt: 0, graense: 3 };
+    adminBeskeder = bes || [];
     brugere = o || [];
     invitationer = b.invitationer || [];
     adminLog = l || [];
@@ -64,14 +71,71 @@ function render() {
 }
 
 // ---------- oversigt ----------
+function aiMaander() {
+  const map = new Map();
+  for (const x of aiForbrug) {
+    const m = x.tid.slice(0, 7);
+    const g = map.get(m) || { m, n: 0, pris: 0 };
+    g.n++; g.pris += Number(x.pris_usd || 0);
+    map.set(m, g);
+  }
+  return [...map.values()].sort((a, b) => a.m.localeCompare(b.m)).slice(-6);
+}
+function aiGraf() {
+  const data = aiMaander();
+  if (!data.length) return '<p class="tom-lille">Ingen AI-opslag endnu – grafen fyldes, når nogen bruger Spørg AI.</p>';
+  const max = Math.max(...data.map(d => d.pris), 0.01);
+  const w = 320, h = 120, pad = 28;
+  const barW = (w - pad * 2) / data.length - 8;
+  const MDN = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+  const bars = data.map((d, i) => {
+    const bh = Math.max(2, (d.pris / max) * (h - pad - 8));
+    const x = pad + i * ((w - pad * 2) / data.length) + 4;
+    const y = h - pad - bh;
+    const label = MDN[Number(d.m.slice(5, 7)) - 1];
+    return `<rect class="ai-bar" x="${x}" y="${y}" width="${barW}" height="${bh}" rx="3"/>
+      <text x="${x + barW / 2}" y="${h - 10}" text-anchor="middle" class="ai-bar-label">${label}</text>
+      <title>${d.m}: ${d.n} opslag · ${usd(d.pris)}</title>`;
+  }).join('');
+  return `<svg class="ai-graf" viewBox="0 0 ${w} ${h}" role="img" aria-label="AI-omkostninger pr. måned">${bars}</svg>`;
+}
 function aiKort() {
-  const m = new Date().toISOString().slice(0, 7);
+  const m = new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Copenhagen' }).slice(0, 7);
   const dm = aiForbrug.filter(x => x.tid.slice(0, 7) === m);
-  const pris = dm.reduce((a, x) => a + Number(x.pris_usd || 0), 0);
+  const pris = Number(aiBudget.forbrugt || dm.reduce((a, x) => a + Number(x.pris_usd || 0), 0));
+  const graense = Number(aiBudget.graense || 3);
+  const pct = graense > 0 ? Math.min(100, Math.round((pris / graense) * 100)) : 0;
   const ialt = aiForbrug.reduce((a, x) => a + Number(x.pris_usd || 0), 0);
-  return `<button class="ai-forbrug-kort" data-rapport-gaa="aiforbrug">
-    <span>✨ <b>AI-forbrug denne måned:</b> ${dm.length} opslag · ${usd(pris)}</span>
-    <small>I alt ${aiForbrug.length} opslag · ${usd(ialt)} · se rapport ›</small></button>`;
+  return `<section class="ai-panel">
+    <div class="sektion-titel"><h2>AI-forbrug</h2>
+      <a class="link" href="./ai-opsaetning.html">Opsætningsvejledning</a></div>
+    <button class="ai-forbrug-kort" data-rapport-gaa="aiforbrug" type="button">
+      <span>✨ <b>Denne måned:</b> ${dm.length} opslag · ${usd(pris)} / ${usd(graense)}</span>
+      <small>I alt ${aiForbrug.length} opslag · ${usd(ialt)} · se rapport ›</small>
+      <span class="ai-bar-track" aria-hidden="true"><span class="ai-bar-fill" style="width:${pct}%"></span></span>
+    </button>
+    <div class="ai-styring">
+      <label>Månedsgrænse (USD)
+        <input id="ai-graense" type="number" min="0" max="1000" step="0.5" value="${graense}">
+      </label>
+      <button class="knap lille" type="button" id="ai-graense-gem">Gem grænse</button>
+      <p class="hint" style="margin:0">Appen stopper AI-forslag, når grænsen er nået. Sæt også $3 i Anthropic Console.</p>
+    </div>
+    <div class="ai-graf-wrap">${aiGraf()}</div>
+  </section>`;
+}
+function adminBeskedListe() {
+  const ulæste = adminBeskeder.filter(b => !b.set_tid);
+  if (!adminBeskeder.length) return '';
+  return `<section class="panel admin-beskeder">
+    <div class="sektion-titel"><h2>Beskeder</h2><span>${ulæste.length ? ulæste.length + ' nye' : ''}</span></div>
+    <div class="mini-liste">${adminBeskeder.slice(0, 8).map(b => `
+      <div class="mini${b.set_tid ? '' : ' ulæst'}" style="cursor:default" data-besked="${b.id}">
+        <span class="mini-tekst"><b>${esc(b.type === 'ai_graense' ? 'AI-grænse' : b.type)}</b>
+          <small>${esc(b.tekst)}</small></span>
+        <span class="mini-hoejre">${esc(dato(b.tid))}${b.set_tid ? '' : '<br><button type="button" class="link" data-marker-besked>Marker set</button>'}</span>
+      </div>`).join('')}</div>
+  </section>`;
 }
 function renderOversigt() {
   const sum = f => brugere.reduce((s, b) => s + Number(b[f] || 0), 0);
@@ -88,6 +152,7 @@ function renderOversigt() {
       <button data-gaa="rapporter" style="--f: var(--accent)"><b>${sum('boeger')}</b><span>Bøger i alt</span><small>${sum('laest_i_aar')} læst i ${aar}</small></button>
     </div>
     ${aiKort()}
+    ${adminBeskedListe()}
     <div class="paneler">
       <section class="panel">
         <div class="sektion-titel"><h2>Brugere</h2><button class="link" data-gaa="brugere">Styr brugere</button></div>
@@ -192,6 +257,26 @@ $('#indhold').addEventListener('click', async e => {
   if (r) { tilstand.rapport = r.dataset.rapport; return render(); }
   if (t.id === 'r-csv') { const x = lavRapport(); return hentCSV(x, x.filnavn); }
   if (t.id === 'r-print') return udskriv(lavRapport().filnavn);
+  if (t.id === 'ai-graense-gem') {
+    const input = $('#ai-graense');
+    try {
+      const v = await Store.saetAiGraense(input.value);
+      aiBudget.graense = v;
+      toast(`AI-grænse sat til ${usd(v)} pr. måned`);
+      render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (t.matches('[data-marker-besked]')) {
+    const row = t.closest('[data-besked]');
+    try {
+      await Store.markerBesked(Number(row.dataset.besked));
+      const b = adminBeskeder.find(x => x.id === Number(row.dataset.besked));
+      if (b) { b.set_tid = new Date().toISOString(); b.set_af = Store.profil.id; }
+      render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
 
   const rk = t.closest('[data-id]');
   if (rk && t.matches('[data-fjern]')) {

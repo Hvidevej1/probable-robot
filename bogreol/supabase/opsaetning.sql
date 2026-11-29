@@ -33,9 +33,9 @@ create policy "se" on profiles for select to authenticated using (id = auth.uid(
 drop policy if exists "ret egen" on profiles;
 create policy "ret egen" on profiles for update to authenticated using (id = auth.uid() or er_admin()) with check (id = auth.uid() or er_admin());
 
--- Kun navn (og rolle – se trigger herunder) kan rettes. id og e-mail kan ingen rette fra appen.
+-- Kun navn kan rettes direkte. Rolle ændres via admin_saet_rolle() (se sikkerhed-migration).
 revoke insert, update, delete on profiles from authenticated;
-grant update (navn, rolle) on profiles to authenticated;
+grant update (navn) on profiles to authenticated;
 
 -- Man kan ikke selv gøre sig til admin; kun en admin kan ændre roller. Den sidste admin kan ikke fjernes.
 create or replace function beskyt_rolle() returns trigger
@@ -208,7 +208,9 @@ language sql stable security definer set search_path = public as $$
     'boeger', coalesce((
       select json_agg(json_build_object(
         'titel', b.titel, 'undertitel', b.undertitel, 'forfattere', b.forfattere, 'isbn', b.isbn,
-        'udgivet', b.udgivet, 'forlag', b.forlag, 'cover', b.cover, 'serie', b.serie, 'serie_nr', b.serie_nr
+        'udgivet', b.udgivet, 'forlag', b.forlag,
+        'cover', case when b.cover ~ '^https://' then b.cover else null end,
+        'serie', b.serie, 'serie_nr', b.serie_nr
       ) order by b.udgivet nulls last, b.titel)
       from boeger b where b.ejer = d.ejer and b.hylde = 'oensket'), '[]'::json))
   from deling d join profiles p on p.id = d.ejer
