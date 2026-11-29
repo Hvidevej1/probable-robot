@@ -108,11 +108,74 @@ export function hentCSV(r, filnavn) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-export function udskriv(titel) {
-  const gammel = document.title;
-  document.title = titel; // bliver filnavnet, når man vælger "Gem som PDF"
-  window.print();
-  setTimeout(() => { document.title = gammel; }, 500);
+// ---------- PDF ----------
+// window.print() gør ingenting, når appen er lagt på iPhonens hjemmeskærm. Derfor laves en rigtig PDF-fil i browseren
+// (jsPDF, lagt lokalt i vendor/), som kan deles/gemmes på telefonen og hentes på computeren. Intet sendes nogen steder hen.
+const hentScript = src => new Promise((ok, fejl) => {
+  const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fejl; document.head.appendChild(s);
+});
+let pdfKlar = null;
+export function forberedPDF() {
+  if (!pdfKlar) pdfKlar = hentScript('vendor/jspdf-2.5.2.umd.min.js').then(() => hentScript('vendor/jspdf-autotable-3.8.4.min.js'))
+    .catch(e => { pdfKlar = null; throw e; });
+  return pdfKlar;
+}
+// PDF'ens standardskrift kan æøå, men ikke ★ og emoji
+const pdfTekst = v => String(v ?? '').replace(/★+/g, m => `${m.length}/5`).replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
+  .replace(/…/g, '...').replace(/[^\x00-\xFF]/g, '');
+
+function bygPDF(r) {
+  const { jsPDF } = window.jspdf;
+  const bred = r.kolonner.length > 6;
+  const doc = new jsPDF({ orientation: bred ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.text(pdfTekst(r.titel), 30, 40);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(90);
+  if (r.undertitel) doc.text(pdfTekst(r.undertitel), 30, 56);
+  doc.setTextColor(0);
+  const hoejre = {};
+  r.kolonner.forEach((k, i) => { if (k.tal) hoejre[i] = { halign: 'right' }; });
+  doc.autoTable({
+    startY: 68, margin: { left: 30, right: 30, bottom: 36 },
+    head: [r.kolonner.map(k => pdfTekst(k.navn))],
+    body: r.raekker.length ? r.raekker.map(x => r.kolonner.map(k => pdfTekst(x[k.felt]))) : [[{ content: 'Ingen bøger i denne rapport.', colSpan: r.kolonner.length }]],
+    foot: r.fod ? [r.kolonner.map(k => pdfTekst(r.fod[k.felt]))] : undefined,
+    showFoot: 'lastPage',
+    styles: { font: 'helvetica', fontSize: r.kolonner.length > 10 ? 6.5 : 8.5, cellPadding: 3, overflow: 'linebreak', lineColor: 220, lineWidth: 0.4 },
+    headStyles: { fillColor: [74, 52, 38], textColor: 255, fontStyle: 'bold' },
+    footStyles: { fillColor: [240, 233, 222], textColor: 20, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [250, 247, 242] },
+    columnStyles: hoejre,
+    didDrawPage: d => {
+      const h = doc.internal.pageSize.getHeight(), w = doc.internal.pageSize.getWidth();
+      doc.setFontSize(8); doc.setTextColor(120);
+      doc.text(`Hyldest · side ${d.pageNumber}`, w - 30, h - 16, { align: 'right' });
+      doc.setTextColor(0);
+    },
+  });
+  return doc;
+}
+
+export async function udskriv(r) {
+  const navn = (r.filnavn || 'hyldest').replace(/[^\wæøåÆØÅ.-]+/g, '-') + '.pdf';
+  try {
+    if (!window.jspdf) { toast('Laver PDF …'); await forberedPDF(); }
+    const blob = bygPDF(r).output('blob');
+    const fil = new File([blob], navn, { type: 'application/pdf' });
+    // Telefon: del-arket (Gem i Filer, Udskriv, Mail …). Computer: hent filen.
+    if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && navigator.canShare?.({ files: [fil] })) {
+      try { await navigator.share({ files: [fil], title: r.titel }); return; }
+      catch (e) { if (e?.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = navn;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    toast('PDF er hentet');
+  } catch (e) {
+    console.error('PDF', e);
+    toast('Kunne ikke lave PDF – prøver almindelig udskrift');
+    const gammel = document.title; document.title = r.filnavn || gammel; window.print(); setTimeout(() => { document.title = gammel; }, 500);
+  }
 }
 
 // ---------- ny udgave af appen ----------

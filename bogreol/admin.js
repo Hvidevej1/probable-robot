@@ -1,7 +1,7 @@
 // Hyldest – admin-dashboard: opret (inviter), ret roller, fjern brugere, og rapporter på tværs af brugere.
 // Admin ser tal pr. bruger, men aldrig de andres bogtitler – hver brugers reol er privat.
 import { Store } from './store.js';
-import { $, $$, esc, toast, visDato, iDag, rapportHTML, hentCSV, udskriv, hold_opdateret } from './faelles.js';
+import { $, $$, esc, toast, visDato, iDag, rapportHTML, hentCSV, udskriv, forberedPDF, hold_opdateret } from './faelles.js';
 
 const tilstand = { fane: 'oversigt', rapport: 'brugere' };
 let brugere = [];       // fra admin_oversigt()
@@ -256,7 +256,7 @@ $('#indhold').addEventListener('click', async e => {
   const r = t.closest('[data-rapport]');
   if (r) { tilstand.rapport = r.dataset.rapport; return render(); }
   if (t.id === 'r-csv') { const x = lavRapport(); return hentCSV(x, x.filnavn); }
-  if (t.id === 'r-print') return udskriv(lavRapport().filnavn);
+  if (t.id === 'r-print') return udskriv(lavRapport());
   if (t.id === 'ai-graense-gem') {
     const input = $('#ai-graense');
     try {
@@ -406,8 +406,9 @@ function renderRapporter() {
   $('#indhold').innerHTML = `
     <div class="rapport-valg">${RAPPORTER.map(x => `<button data-rapport="${x.id}" aria-pressed="${x.id === tilstand.rapport}"><b>${esc(x.navn)}</b><small>${esc(x.tekst)}</small></button>`).join('')}</div>
     <div class="rapport-filtre"><p class="hint" style="margin:0">Oversigterne viser tal. "Admin-rettelser" viser de bøger, admin selv har rettet.</p>
-      <div class="knapper"><button class="knap" id="r-csv">⬇️ Regneark (CSV)</button><button class="knap primaer" id="r-print">🖨️ Udskriv / PDF</button></div></div>
+      <div class="knapper"><button class="knap" id="r-csv">⬇️ Regneark (CSV)</button><button class="knap primaer" id="r-print">📄 PDF (gem / udskriv)</button></div></div>
     ${rapportHTML(lavRapport())}`;
+  forberedPDF().catch(() => {}); // klar til PDF, så telefonens del-ark kan åbnes direkte ved tryk
 }
 
 $('#btn-logud').addEventListener('click', async () => { await Store.logud(); location.href = './'; });

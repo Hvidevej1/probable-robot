@@ -1,7 +1,7 @@
 // Hyldest – bruger-dashboard: oversigt, søgning, reolen, ønsker at læse, ønskes købt, læst og rapporter.
 import { Store } from './store.js';
 import * as ISBN from './isbn.js';
-import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv, hold_opdateret } from './faelles.js';
+import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv, forberedPDF, hold_opdateret } from './faelles.js';
 
 const STATUS = { ulaest: 'Ikke læst', skal_laeses: 'Ønsker at læse', laeser: 'Læser nu', laest: 'Læst' };
 const HYLDE = { reol: 'På reolen', oensket: 'Ønskes købt', andet: 'Ikke på reolen' };
@@ -517,9 +517,10 @@ function renderRapporter() {
         <label>Fra <input type="date" id="r-fra" value="${esc(tilstand.rapportFra)}"></label>
         <label>Til <input type="date" id="r-til" value="${esc(tilstand.rapportTil)}"></label>
         <button class="knap lille" id="r-iaar">I år</button><button class="knap lille" id="r-alt">Hele perioden</button>` : ''}
-      <div class="knapper"><button class="knap" id="r-csv">⬇️ Regneark (CSV)</button><button class="knap primaer" id="r-print">🖨️ Udskriv / PDF</button></div>
+      <div class="knapper"><button class="knap" id="r-csv">⬇️ Regneark (CSV)</button><button class="knap primaer" id="r-print">📄 PDF (gem / udskriv)</button></div>
     </div>
     ${rapportHTML(r)}`;
+  forberedPDF().catch(() => {}); // klar til PDF, så telefonens del-ark kan åbnes direkte ved tryk
 }
 
 // ==================== klik i listerne ====================
@@ -555,7 +556,7 @@ $('#indhold').addEventListener('click', async e => {
   if (t.id === 'btn-del-genvej') return aabnDel();
   if (t.id === 'btn-ryd-soeg') { $('#soeg').value = ''; visRydKnap('soeg'); return render(); }
   if (t.id === 'r-csv') { const x = lavRapport(tilstand.rapport); return hentCSV(x, x.filnavn); }
-  if (t.id === 'r-print') return udskriv(lavRapport(tilstand.rapport).filnavn);
+  if (t.id === 'r-print') return udskriv(lavRapport(tilstand.rapport));
   if (t.id === 'r-iaar') { const a = new Date().getFullYear(); tilstand.rapportFra = `${a}-01-01`; tilstand.rapportTil = `${a}-12-31`; gemVisning(); return render(); }
   if (t.id === 'r-alt') { tilstand.rapportFra = tilstand.rapportTil = ''; gemVisning(); return render(); }
 });
