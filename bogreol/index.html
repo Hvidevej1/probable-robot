@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ex Libris – min bogreol</title>
+  <meta name="description" content="Ex Libris: bøgerne på reolen, læselisten, ønskerne og alt det læste.">
+  <meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1816" media="(prefers-color-scheme: dark)">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Ex Libris">
+  <link rel="stylesheet" href="style.css">
+  <script src="config.js"></script>
+  <script src="vendor/supabase-js-2.119.0.js"></script>
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <!-- ============ Log ind ============ -->
+  <section id="login" class="login" hidden>
+    <div class="login-kort">
+      <img class="login-logo" src="icon.svg" alt="" width="72" height="72">
+      <h1>Ex Libris</h1>
+      <p class="undertekst">Reolen, læselisten og ønskerne – samlet ét sted.</p>
+      <form id="login-form">
+        <label>E-mail <input name="email" type="email" autocomplete="username" required></label>
+        <label>Adgangskode <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit" class="knap primaer">Log ind</button>
+        <button type="button" id="btn-glemt" class="link">Glemt adgangskode?</button>
+      </form>
+      <p id="login-msg" class="besked" role="alert"></p>
+      <p class="fod">Kun for inviterede. © <a href="https://hrc-fotos.dk" target="_blank" rel="noopener">HRC-Fotos.dk</a></p>
+    </div>
+  </section>
+
+  <!-- ============ Vælg adgangskode (efter invitation / nulstilling) ============ -->
+  <section id="ny-kode" class="login" hidden>
+    <form class="login-kort" id="ny-kode-form">
+      <img class="login-logo" src="icon.svg" alt="" width="72" height="72">
+      <h1>Velkommen</h1>
+      <p class="undertekst">Vælg en adgangskode til Ex Libris.</p>
+      <label>Ny adgangskode <input name="kode" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label>Gentag <input name="kode2" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button type="submit" class="knap primaer">Gem og fortsæt</button>
+      <p id="ny-kode-msg" class="besked" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- ============ Delt ønskeliste (uden login) ============ -->
+  <section id="delt" class="delt" hidden>
+    <header class="delt-top">
+      <img src="icon.svg" alt="" width="44" height="44">
+      <div><h1 id="delt-titel">Ønskeliste</h1><p class="undertekst" id="delt-tekst"></p></div>
+    </header>
+    <div id="delt-liste" class="gitter"></div>
+    <p class="fod">Lavet med Ex Libris</p>
+  </section>
+
+  <!-- ============ Appen ============ -->
+  <div id="app" hidden>
+    <header class="top">
+      <div class="brand"><img src="icon.svg" alt="" width="32" height="32"><span>Ex Libris</span></div>
+      <span id="demo-chip" class="chip demo" hidden title="Demo: alt gemmes kun i denne browser">DEMO</span>
+      <div class="soeg">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="soeg" type="search" placeholder="Søg titel, forfatter, ISBN …" aria-label="Søg i mine bøger" autocomplete="off">
+      </div>
+      <button id="btn-menu" class="ikon-knap" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </header>
+
+    <nav class="faner" id="faner" aria-label="Visninger">
+      <button data-fane="oversigt" aria-current="page"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z"/></svg><span>Oversigt</span></button>
+      <button data-fane="reol"><svg viewBox="0 0 24 24"><path d="M4 4v16M8 4v16M12 6l4 14M18 4v16"/></svg><span>Reolen</span><b data-antal="reol"></b></button>
+      <button data-fane="vil"><svg viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></svg><span><span class="kun-bred">Ønsker at </span><span class="kun-smal">Vil </span>læse</span><b data-antal="vil"></b></button>
+      <button data-fane="koeb"><svg viewBox="0 0 24 24"><path d="M5 7h14l-1.5 11h-11zM9 7a3 3 0 0 1 6 0"/></svg><span><span class="kun-bred">Ønskes købt</span><span class="kun-smal">Køb</span></span><b data-antal="koeb"></b></button>
+      <button data-fane="laest"><svg viewBox="0 0 24 24"><path d="m5 12 4 4 10-10"/></svg><span>Læst</span><b data-antal="laest"></b></button>
+      <button data-fane="rapporter" class="kun-bred"><svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"/></svg><span>Rapporter</span></button>
+    </nav>
+
+    <main id="indhold">
+      <div class="vaerktoej" id="vaerktoej"></div>
+      <div id="liste"></div>
+    </main>
+
+    <button id="btn-tilfoej" class="fab" aria-label="Tilføj bog"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>Tilføj bog</span></button>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <!-- ============ Tilføj bog ============ -->
+  <dialog id="dlg-tilfoej" class="ark">
+    <form method="dialog" class="ark-top"><h2>Tilføj bog</h2><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>
+    <div class="ark-indhold">
+      <div class="segment" id="tilfoej-hylde" role="radiogroup" aria-label="Læg bogen">
+        <button type="button" data-v="reol" role="radio">På reolen</button>
+        <button type="button" data-v="vil" role="radio">Ønsker at læse</button>
+        <button type="button" data-v="koeb" role="radio">Ønskes købt</button>
+      </div>
+      <button type="button" id="btn-scan" class="stor-knap">
+        <svg viewBox="0 0 24 24"><path d="M3 7V4h3M21 7V4h-3M3 17v3h3M21 17v3h-3M7 8v8M10 8v8M13 8v8M16 8v8"/></svg>
+        <span><b>Scan stregkoden</b><small>Bagsiden af bogen (ISBN)</small></span>
+      </button>
+      <form id="form-isbn" class="raekke">
+        <input id="isbn-input" inputmode="numeric" placeholder="Skriv ISBN, fx 978-87-…" aria-label="ISBN" autocomplete="off">
+        <button class="knap">Slå op</button>
+      </form>
+      <div class="skille"><span>eller søg på titel / forfatter</span></div>
+      <form id="form-soeg" class="raekke">
+        <input id="soeg-input" type="search" placeholder="Titel, forfatter …" aria-label="Søg efter bog" autocomplete="off">
+        <button class="knap">Søg</button>
+      </form>
+      <div id="soeg-resultat" class="resultater"></div>
+      <button type="button" id="btn-manuel" class="link">Opret bogen manuelt</button>
+      <details class="flere">
+        <summary>Mange på én gang</summary>
+        <p class="hint">Indsæt en liste med ISBN – ét pr. linje. Virker også med en stregkodelæser, der skriver tallene.</p>
+        <textarea id="isbn-mange" rows="5" placeholder="9788702…&#10;9788763…"></textarea>
+        <button type="button" id="btn-mange" class="knap">Slå op og tilføj</button>
+        <p id="mange-status" class="hint"></p>
+      </details>
+    </div>
+  </dialog>
+
+  <!-- ============ Scanner ============ -->
+  <dialog id="dlg-scan" class="scan">
+    <video id="scan-video" playsinline muted></video>
+    <div class="scan-ramme"><span></span></div>
+    <p class="scan-tekst" id="scan-tekst">Hold stregkoden inden for rammen</p>
+    <button type="button" id="btn-scan-luk" class="knap">Luk</button>
+  </dialog>
+
+  <!-- ============ Bog (visning) ============ -->
+  <dialog id="dlg-bog" class="ark bred">
+    <form method="dialog" class="ark-top"><span></span><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>
+    <div class="ark-indhold" id="bog-indhold"></div>
+  </dialog>
+
+  <!-- ============ Ret / opret ============ -->
+  <dialog id="dlg-ret" class="ark bred">
+    <form method="dialog" class="ark-top"><h2 id="ret-titel">Ny bog</h2><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>
+    <form id="form-ret" class="ark-indhold ret">
+      <div class="ret-cover">
+        <div class="cover stor" id="ret-cover-vis"></div>
+        <div class="cover-knapper">
+          <label class="knap lille">📷 Tag billede<input type="file" accept="image/*" capture="environment" id="cover-foto" hidden></label>
+          <label class="knap lille">Vælg billede<input type="file" accept="image/*" id="cover-fil" hidden></label>
+          <button type="button" class="knap lille" id="btn-cover-url">Adresse</button>
+          <button type="button" class="knap lille" id="btn-cover-fjern">Fjern</button>
+        </div>
+        <input type="hidden" name="cover">
+      </div>
+      <div class="felter">
+        <label class="hel">ISBN
+          <span class="raekke"><input name="isbn" inputmode="numeric" autocomplete="off"><button type="button" class="knap lille" id="btn-ret-opslag">Hent data</button></span>
+        </label>
+        <label class="hel">Titel * <input name="titel" required maxlength="500"></label>
+        <label class="hel">Undertitel <input name="undertitel"></label>
+        <label class="hel">Forfatter(e) <input name="forfattere" placeholder="Adskil flere med komma"></label>
+        <label>Forlag <input name="forlag"></label>
+        <label>Udgivet <input name="udgivet" placeholder="ÅÅÅÅ-MM-DD"></label>
+        <label>Udgave <input name="udgave" placeholder="fx 3. udgave"></label>
+        <label>Format
+          <select name="format"><option value=""></option><option>Indbundet</option><option>Paperback</option><option>Hæftet</option><option>E-bog</option><option>Lydbog</option></select>
+        </label>
+        <label>Sider <input name="sider" type="number" min="1" inputmode="numeric"></label>
+        <label>Sprog <input name="sprog" placeholder="da, en …"></label>
+        <label>Serie <input name="serie"></label>
+        <label>Nr. i serien <input name="serie_nr"></label>
+        <label class="hel">Hvor er bogen?
+          <select name="hylde"><option value="reol">På reolen (jeg har den)</option><option value="oensket">Ønskes købt (ønskelisten)</option><option value="andet">Ikke på reolen (lånt / bibliotek)</option></select>
+        </label>
+        <label>Læsning
+          <select name="laesestatus"><option value="ulaest">Ikke læst</option><option value="skal_laeses">Ønsker at læse</option><option value="laeser">Læser nu</option><option value="laest">Læst</option></select>
+        </label>
+        <label>Læst dato <input name="laest_dato" type="date"></label>
+        <label class="hel">Bedømmelse <span class="stjerner" id="ret-stjerner" data-v="0"></span><input type="hidden" name="bedoemmelse"></label>
+        <label class="hel">Emner / tags <input name="tags" placeholder="krimi, gave fra mor …"></label>
+        <label class="hel">Mine noter <textarea name="noter" rows="3"></textarea></label>
+        <label class="hel">Beskrivelse <textarea name="beskrivelse" rows="4"></textarea></label>
+      </div>
+      <p class="hint hel" id="ret-kilde"></p>
+      <div class="knapper hel">
+        <button type="button" class="knap" id="btn-ret-annuller">Annuller</button>
+        <button type="submit" class="knap" id="btn-gem-scan" value="scan" hidden>Gem og scan næste</button>
+        <button type="submit" class="knap primaer" value="gem">Gem</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============ Menu ============ -->
+  <dialog id="dlg-menu" class="ark">
+    <form method="dialog" class="ark-top"><h2 id="menu-navn">Menu</h2><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>
+    <div class="ark-indhold menu">
+      <p class="hint" id="menu-email"></p>
+      <div class="statistik" id="statistik"></div>
+      <button class="menu-punkt" id="m-del">💌 Del min ønskeliste</button>
+      <button class="menu-punkt" id="m-rapporter">📄 Rapporter</button>
+      <a class="menu-punkt" id="m-admin" href="admin.html" hidden>🛡️ Admin-dashboard</a>
+      <button class="menu-punkt" id="m-navn">✏️ Skift mit navn</button>
+      <button class="menu-punkt" id="m-kode">🔑 Skift adgangskode</button>
+      <button class="menu-punkt" id="m-logud">↩︎ Log ud</button>
+      <p class="fod">Ex Libris · <a href="https://hrc-fotos.dk" target="_blank" rel="noopener">HRC-Fotos.dk</a></p>
+    </div>
+  </dialog>
+
+  <!-- ============ Del ønskeliste ============ -->
+  <dialog id="dlg-del" class="ark">
+    <form method="dialog" class="ark-top"><h2>Del min ønskeliste</h2><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>
+    <div class="ark-indhold" id="del-indhold"></div>
+  </dialog>
+
+</body>
+</html>

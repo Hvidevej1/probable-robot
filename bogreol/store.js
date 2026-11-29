@@ -1,0 +1,242 @@
+// Lager for Ex Libris.
+// Med Supabase i config.js: login, egen reol pr. bruger og brugerstyring.
+// Uden (eller med ?demo i adressen): alt gemmes kun i denne browser – til at prøve appen.
+
+const cfg = window.EXLIBRIS_CONFIG || {};
+const demo = /[?&]demo\b/.test(location.search) || !(cfg.supabaseUrl && cfg.supabaseAnonKey && window.supabase);
+// Kom man fra en mail (invitation / nulstil adgangskode)? Læses før Supabase rydder adressen.
+const fraMail = /type=(invite|recovery|signup|magiclink)/.exec(location.hash)?.[1] || '';
+
+const sb = demo ? null : window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: 'exlibris-login', flowType: 'implicit', detectSessionInUrl: true },
+});
+
+const LOKAL = 'exlibris-demo-v1';
+const lyttere = new Set();
+let boeger = [];
+let profil = null;
+
+const nyId = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+const nu = () => new Date().toISOString();
+const tomTilNull = v => (v === '' || v === undefined ? null : v);
+const fejlTekst = e => {
+  const m = e?.message || String(e || 'Ukendt fejl');
+  if (/Invalid login credentials/i.test(m)) return 'Forkert e-mail eller adgangskode.';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Ingen forbindelse. Prøv igen om lidt.';
+  if (/Password should be at least/i.test(m)) return 'Adgangskoden skal være mindst 8 tegn.';
+  if (/rate limit/i.test(m)) return 'For mange forsøg. Vent lidt og prøv igen.';
+  return m;
+};
+
+const FELTER = ['isbn', 'titel', 'undertitel', 'forfattere', 'forlag', 'udgivet', 'udgave', 'format', 'sider', 'sprog',
+  'serie', 'serie_nr', 'beskrivelse', 'cover', 'hylde', 'laesestatus', 'laest_dato', 'bedoemmelse', 'noter', 'tags', 'kilde'];
+function tilRaekke(b) {
+  const r = {};
+  for (const f of FELTER) if (f in b) r[f] = tomTilNull(b[f]);
+  r.forfattere = (b.forfattere || []).filter(Boolean);
+  r.tags = (b.tags || []).filter(Boolean);
+  r.sider = b.sider ? Number(b.sider) || null : null;
+  r.bedoemmelse = b.bedoemmelse ? Number(b.bedoemmelse) : null;
+  r.titel = (b.titel || '').trim() || 'Uden titel';
+  return r;
+}
+
+function meld() { for (const f of lyttere) f(); }
+
+// ---------- demo ----------
+function demoLaes() {
+  try { return JSON.parse(localStorage.getItem(LOKAL)) || null; } catch { return null; }
+}
+function demoGem() {
+  try { localStorage.setItem(LOKAL, JSON.stringify({ boeger })); } catch { /* fuld eller privat fane */ }
+}
+function demoData() {
+  const d = (t, a, o = {}) => ({ id: nyId(), titel: t, forfattere: [a], hylde: 'reol', laesestatus: 'ulaest', tags: [], oprettet: nu(), opdateret: nu(), ...o });
+  return [
+    d('Eksempel: En bog på reolen', 'Forfatter Forfattersen', { laesestatus: 'skal_laeses', udgivet: '2023', forlag: 'Forlaget', sider: 320 }),
+    d('Eksempel: En bog jeg har læst', 'Anna Andersen', { laesestatus: 'laest', laest_dato: new Date().toISOString().slice(0, 10), bedoemmelse: 4 }),
+    d('Eksempel: En bog jeg ønsker mig', 'Bo Bogsen', { hylde: 'oensket', udgivet: `${new Date().getFullYear() + 1}-03-15` }),
+  ];
+}
+
+export const Store = {
+  demo,
+  fraMail,
+  get boeger() { return boeger; },
+  get profil() { return profil; },
+  lyt(f) { lyttere.add(f); return () => lyttere.delete(f); },
+
+  // Returnerer profilen, hvis man er logget ind (eller i demo)
+  async start() {
+    if (demo) {
+      boeger = demoLaes()?.boeger || demoData();
+      demoGem();
+      profil = { id: 'demo', navn: 'Demo', rolle: 'admin', email: 'demo' };
+      return profil;
+    }
+    const { data } = await sb.auth.getSession();
+    if (!data.session) return null;
+    await this.hentProfil(data.session.user);
+    return profil;
+  },
+
+  async hentProfil(user) {
+    const { data: p, error } = await sb.from('profiles').select('id, navn, rolle').eq('id', user.id).maybeSingle();
+    if (error) throw new Error(fejlTekst(error));
+    profil = { ...(p || { id: user.id, navn: '', rolle: 'bruger' }), email: user.email };
+    return profil;
+  },
+
+  async login(email, adgangskode) {
+    const { data, error } = await sb.auth.signInWithPassword({ email: email.trim(), password: adgangskode });
+    if (error) throw new Error(fejlTekst(error));
+    return this.hentProfil(data.user);
+  },
+  async logud() {
+    if (!demo) await sb.auth.signOut();
+    profil = null; boeger = [];
+  },
+  async glemt(email) {
+    const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.origin + location.pathname });
+    if (error) throw new Error(fejlTekst(error));
+  },
+  async nyAdgangskode(kode) {
+    const { error } = await sb.auth.updateUser({ password: kode });
+    if (error) throw new Error(fejlTekst(error));
+  },
+  async gemNavn(navn) {
+    navn = navn.trim().slice(0, 100);
+    if (!demo) {
+      const { error } = await sb.from('profiles').update({ navn }).eq('id', profil.id);
+      if (error) throw new Error(fejlTekst(error));
+    }
+    profil.navn = navn;
+  },
+
+  // ---------- bøger ----------
+  async hent() {
+    if (demo) { meld(); return boeger; }
+    const { data, error } = await sb.from('boeger').select('*').order('oprettet', { ascending: false });
+    if (error) throw new Error(fejlTekst(error));
+    boeger = data;
+    meld();
+    return boeger;
+  },
+
+  async gem(bog) {
+    const r = tilRaekke(bog);
+    if (demo) {
+      const i = boeger.findIndex(b => b.id === bog.id);
+      const ny = { ...(i >= 0 ? boeger[i] : { id: nyId(), oprettet: nu() }), ...r, opdateret: nu() };
+      if (i >= 0) boeger[i] = ny; else boeger.unshift(ny);
+      demoGem(); meld();
+      return ny;
+    }
+    const q = bog.id ? sb.from('boeger').update(r).eq('id', bog.id) : sb.from('boeger').insert(r);
+    const { data, error } = await q.select().single();
+    if (error) throw new Error(fejlTekst(error));
+    const i = boeger.findIndex(b => b.id === data.id);
+    if (i >= 0) boeger[i] = data; else boeger.unshift(data);
+    meld();
+    return data;
+  },
+
+  async slet(id) {
+    if (!demo) {
+      const { error } = await sb.from('boeger').delete().eq('id', id);
+      if (error) throw new Error(fejlTekst(error));
+    }
+    boeger = boeger.filter(b => b.id !== id);
+    if (demo) demoGem();
+    meld();
+  },
+
+  // Flere bøger på én gang (import fra fil)
+  async importer(liste) {
+    if (demo) { for (const b of liste) await this.gem(b); return liste.length; }
+    const rows = liste.map(tilRaekke);
+    for (let i = 0; i < rows.length; i += 200) {
+      const { error } = await sb.from('boeger').insert(rows.slice(i, i + 200));
+      if (error) throw new Error(fejlTekst(error));
+    }
+    await this.hent();
+    return rows.length;
+  },
+
+  // ---------- delt ønskeliste ----------
+  async deling() {
+    if (demo) return null;
+    const { data } = await sb.from('deling').select('token').maybeSingle();
+    return data?.token || null;
+  },
+  async lavDeling() {
+    if (demo) throw new Error('Deling virker ikke i demoen.');
+    await sb.from('deling').delete().eq('ejer', profil.id);
+    const { data, error } = await sb.from('deling').insert({}).select('token').single();
+    if (error) throw new Error(fejlTekst(error));
+    return data.token;
+  },
+  async stopDeling() {
+    if (demo) return;
+    const { error } = await sb.from('deling').delete().eq('ejer', profil.id);
+    if (error) throw new Error(fejlTekst(error));
+  },
+  async delt(token) {
+    if (demo) throw new Error('Deling virker ikke i demoen.');
+    const { data, error } = await sb.rpc('delt_oenskeliste', { t: token });
+    if (error) throw new Error(fejlTekst(error));
+    return data;
+  },
+
+  // ---------- brugerstyring (admin) ----------
+  async brugere() {
+    if (demo) return { profiler: [{ id: 'demo', navn: 'Demo', rolle: 'admin' }], invitationer: [] };
+    const [p, i] = await Promise.all([
+      sb.from('profiles').select('id, navn, rolle, email, oprettet').order('oprettet'),
+      sb.from('invitationer').select('email, navn, rolle, oprettet, brugt').order('oprettet'),
+    ]);
+    if (p.error) throw new Error(fejlTekst(p.error));
+    return { profiler: p.data, invitationer: i.data || [] };
+  },
+  async funktion(body) {
+    if (demo) throw new Error('Brugerstyring virker ikke i demoen.');
+    const { data, error } = await sb.functions.invoke('brugere', { body });
+    if (error) {
+      let m = error.message;
+      try { m = (await error.context.json()).fejl || m; } catch { /* brug standard */ }
+      throw new Error(fejlTekst({ message: m }));
+    }
+    if (!data?.ok) throw new Error(data?.fejl || 'Det lykkedes ikke.');
+    return data;
+  },
+  // Tal pr. bruger til admin-rapporterne (ingen bogtitler)
+  async adminOversigt() {
+    if (demo) {
+      const t = f => boeger.filter(f).length;
+      const aar = String(new Date().getFullYear());
+      return [{
+        id: 'demo', navn: 'Demo', email: 'demo@eksempel.dk', rolle: 'admin', oprettet: nu(), sidst_logget_ind: nu(),
+        boeger: boeger.length, paa_reolen: t(b => b.hylde === 'reol'), laest: t(b => b.laesestatus === 'laest'),
+        laest_i_aar: t(b => b.laesestatus === 'laest' && (b.laest_dato || '').startsWith(aar)),
+        vil_laese: t(b => ['skal_laeses', 'laeser'].includes(b.laesestatus)), oenskes_koebt: t(b => b.hylde === 'oensket'),
+        sider_laest: boeger.filter(b => b.laesestatus === 'laest').reduce((a, b) => a + (Number(b.sider) || 0), 0),
+        sidst_aktiv: boeger.reduce((a, b) => (b.opdateret > a ? b.opdateret : a), ''),
+      }];
+    }
+    const { data, error } = await sb.rpc('admin_oversigt');
+    if (error) throw new Error(fejlTekst(error));
+    return data;
+  },
+  inviter(inv, igen = false) { return this.funktion({ inviter: inv, igen }); },
+  fjern(bruger) { return this.funktion({ slet: bruger }); },
+  async saetNavn(id, navn) {
+    if (demo) throw new Error('Brugerstyring virker ikke i demoen.');
+    const { error } = await sb.from('profiles').update({ navn: navn.trim().slice(0, 100) }).eq('id', id);
+    if (error) throw new Error(fejlTekst(error));
+  },
+  async saetRolle(id, rolle) {
+    if (demo) throw new Error('Brugerstyring virker ikke i demoen.');
+    const { error } = await sb.from('profiles').update({ rolle }).eq('id', id);
+    if (error) throw new Error(fejlTekst(error));
+  },
+};

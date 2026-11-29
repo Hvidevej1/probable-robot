@@ -1,0 +1,866 @@
+// Ex Libris – bruger-dashboard: oversigt, søgning, reolen, ønsker at læse, ønskes købt, læst og rapporter.
+import { Store } from './store.js';
+import * as ISBN from './isbn.js';
+import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv } from './faelles.js';
+
+const STATUS = { ulaest: 'Ikke læst', skal_laeses: 'Ønsker at læse', laeser: 'Læser nu', laest: 'Læst' };
+const HYLDE = { reol: 'På reolen', oensket: 'Ønskes købt', andet: 'Ikke på reolen' };
+const FANER = ['oversigt', 'reol', 'vil', 'koeb', 'laest', 'rapporter'];
+
+const tilstand = {
+  fane: 'oversigt',
+  filter: { reol: 'alle', laest: 'alle' },
+  sort: { reol: 'nyeste', vil: 'nyeste', koeb: 'udgivet', laest: 'laest' },
+  rapport: 'reol',
+  rapportFra: '', rapportTil: '',
+};
+try { Object.assign(tilstand, JSON.parse(localStorage.getItem('exlibris-visning')) || {}); } catch { /* standard */ }
+const gemVisning = () => { try { localStorage.setItem('exlibris-visning', JSON.stringify(tilstand)); } catch { /* ok */ } };
+
+const forf = b => (b.forfattere || []).join(', ');
+const findBog = id => Store.boeger.find(b => b.id === id);
+const erVil = b => b.laesestatus === 'skal_laeses' || b.laesestatus === 'laeser';
+const erLaest = b => b.laesestatus === 'laest';
+const fornavn = () => (Store.profil?.navn || '').split(' ')[0];
+
+// ==================== start ====================
+async function start() {
+  const delt = new URLSearchParams(location.search).get('oenskeliste');
+  if (delt) return visDelt(delt);
+
+  let profil = null;
+  try { profil = await Store.start(); } catch (e) { toast(e.message); }
+  if (!profil) return visLogin();
+  if (['invite', 'recovery', 'signup'].includes(Store.fraMail)) return visNyKode();
+  visApp();
+}
+
+function visLogin() {
+  $('#login').hidden = false;
+  $('#app').hidden = true;
+}
+$('#login-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, msg = $('#login-msg');
+  msg.className = 'besked'; msg.textContent = 'Logger ind …';
+  try {
+    await Store.login(f.email.value, f.password.value);
+    msg.textContent = '';
+    $('#login').hidden = true;
+    visApp();
+  } catch (err) { msg.textContent = err.message; }
+});
+$('#btn-glemt').addEventListener('click', async () => {
+  const email = $('#login-form').email.value.trim(), msg = $('#login-msg');
+  if (!email) { msg.className = 'besked'; msg.textContent = 'Skriv din e-mail først.'; return; }
+  try { await Store.glemt(email); msg.className = 'besked ok'; msg.textContent = 'Tjek din mail – der er et link til at vælge en ny adgangskode.'; }
+  catch (err) { msg.className = 'besked'; msg.textContent = err.message; }
+});
+
+function visNyKode() {
+  $('#login').hidden = true;
+  $('#ny-kode').hidden = false;
+}
+$('#ny-kode-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target, msg = $('#ny-kode-msg');
+  if (f.kode.value !== f.kode2.value) { msg.textContent = 'De to adgangskoder er ikke ens.'; return; }
+  try {
+    await Store.nyAdgangskode(f.kode.value);
+    history.replaceState(null, '', location.pathname);
+    $('#ny-kode').hidden = true;
+    visApp();
+    toast('Adgangskoden er gemt. Velkommen!');
+  } catch (err) { msg.textContent = err.message; }
+});
+
+async function visApp() {
+  $('#app').hidden = false;
+  $('#demo-chip').hidden = !Store.demo;
+  $('#m-admin').hidden = Store.profil?.rolle !== 'admin';
+  const hash = location.hash.slice(1);
+  if (FANER.includes(hash)) tilstand.fane = hash;
+  skiftFane(tilstand.fane, false);
+  try { await Store.hent(); } catch (e) { toast(e.message); }
+}
+Store.lyt(() => render());
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && Store.profil && !Store.demo) Store.hent().catch(() => {});
+});
+
+// ==================== faner ====================
+function skiftFane(fane, rul = true) {
+  tilstand.fane = FANER.includes(fane) ? fane : 'oversigt';
+  gemVisning();
+  $$('#faner button').forEach(b => b.toggleAttribute('aria-current', b.dataset.fane === tilstand.fane));
+  if (location.hash.slice(1) !== tilstand.fane) history.replaceState(null, '', '#' + tilstand.fane);
+  render();
+  if (rul) window.scrollTo({ top: 0 });
+}
+$('#faner').addEventListener('click', e => {
+  const b = e.target.closest('button[data-fane]');
+  if (b) { $('#soeg').value = ''; skiftFane(b.dataset.fane); }
+});
+$('#soeg').addEventListener('input', () => render());
+
+// ==================== visning ====================
+function bogKort(b, ekstra = '') {
+  const maerker = [];
+  if (b.hylde === 'oensket' && kommende(b.udgivet)) maerker.push(`<span class="mærke ude">${esc(omDage(dageTil(b.udgivet)))}</span>`);
+  else if (b.hylde === 'oensket') maerker.push('<span class="mærke">Kan købes</span>');
+  if (b.laesestatus === 'laeser') maerker.push('<span class="mærke laeser">Læser nu</span>');
+  if (b.laesestatus === 'skal_laeses') maerker.push('<span class="mærke skal">Vil læse</span>');
+  if (b.laesestatus === 'laest') maerker.push(`<span class="mærke laest">Læst${b.bedoemmelse ? ' ' + '★'.repeat(b.bedoemmelse) : ''}</span>`);
+  if (b.hylde === 'andet') maerker.push('<span class="mærke">Lånt</span>');
+  return `<button class="bog" data-id="${esc(b.id)}">${cover(b)}
+    <span class="bog-titel">${esc(b.titel)}</span>
+    <span class="bog-forf">${esc(forf(b)) || '&nbsp;'}</span>
+    ${ekstra}<span class="bog-meta">${maerker.join('')}</span></button>`;
+}
+const gitter = (liste, ekstra) => `<div class="gitter">${liste.map(b => bogKort(b, ekstra ? ekstra(b) : '')).join('')}</div>`;
+const mini = (b, hoejre = '') => `<button class="mini" data-id="${esc(b.id)}">${cover(b)}
+  <span class="mini-tekst"><b>${esc(b.titel)}</b><small>${esc(forf(b))}</small></span><span class="mini-hoejre">${hoejre}</span></button>`;
+const tom = (titel, tekst, knap = true) => `<div class="tom"><h2>${esc(titel)}</h2><p>${esc(tekst)}</p>${knap ? '<button class="knap primaer" data-tilfoej>Tilføj en bog</button>' : ''}</div>`;
+
+function sorter(liste, maade) {
+  const s = [...liste];
+  const titel = (a, b) => a.titel.localeCompare(b.titel, 'da');
+  switch (maade) {
+    case 'titel': return s.sort(titel);
+    case 'forfatter': return s.sort((a, b) => (efternavn(a)).localeCompare(efternavn(b), 'da') || titel(a, b));
+    case 'udgivet': return s.sort((a, b) => (udgivelse(a.udgivet) || '9999').localeCompare(udgivelse(b.udgivet) || '9999') || titel(a, b));
+    case 'udgivet-ny': return s.sort((a, b) => (udgivelse(b.udgivet) || '').localeCompare(udgivelse(a.udgivet) || ''));
+    case 'laest': return s.sort((a, b) => (b.laest_dato || '').localeCompare(a.laest_dato || '') || titel(a, b));
+    case 'bedoemmelse': return s.sort((a, b) => (b.bedoemmelse || 0) - (a.bedoemmelse || 0) || titel(a, b));
+    default: return s.sort((a, b) => (b.oprettet || '').localeCompare(a.oprettet || ''));
+  }
+}
+const efternavn = b => ((b.forfattere || [])[0] || '').split(' ').pop();
+
+function sortVaelger(fane, valg) {
+  return `<select data-sort="${fane}" aria-label="Sortér">${valg.map(([v, t]) => `<option value="${v}"${tilstand.sort[fane] === v ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+}
+function filterKnapper(fane, valg) {
+  return `<div class="filtre">${valg.map(([v, t, n]) => `<button data-filter="${fane}" data-v="${v}" aria-pressed="${tilstand.filter[fane] === v}">${t}${n != null ? ` (${n})` : ''}</button>`).join('')}</div>`;
+}
+
+function soeg(tekst) {
+  const ord = tekst.toLowerCase().split(/\s+/).filter(Boolean);
+  const rent = ISBN.rens(tekst);
+  return Store.boeger.filter(b => {
+    if (rent.length >= 6 && b.isbn && b.isbn.includes(rent)) return true;
+    const hay = [b.titel, b.undertitel, forf(b), b.serie, b.forlag, (b.tags || []).join(' '), b.noter].join(' ').toLowerCase();
+    return ord.every(o => hay.includes(o));
+  });
+}
+
+function opdaterAntal() {
+  const B = Store.boeger;
+  const n = { reol: B.filter(b => b.hylde === 'reol').length, vil: B.filter(erVil).length, koeb: B.filter(b => b.hylde === 'oensket').length, laest: B.filter(erLaest).length };
+  for (const [k, v] of Object.entries(n)) { const el = $(`[data-antal="${k}"]`); if (el) el.textContent = v || ''; }
+}
+
+function render() {
+  if ($('#app').hidden) return;
+  opdaterAntal();
+  const q = $('#soeg').value.trim();
+  const V = $('#vaerktoej'), L = $('#liste');
+  if (q) {
+    const fundet = soeg(q);
+    V.innerHTML = `<p class="hint">${fundet.length} ${fundet.length === 1 ? 'bog' : 'bøger'} matcher “${esc(q)}”</p>`;
+    L.innerHTML = fundet.length ? gitter(sorter(fundet, 'titel'))
+      : `<div class="tom"><h2>Ingen af dine bøger matcher</h2><p>Vil du finde bogen og tilføje den?</p><button class="knap primaer" data-soeg-nyt="${esc(q)}">Søg efter “${esc(q)}”</button></div>`;
+    return;
+  }
+  ({ oversigt: renderOversigt, reol: renderReol, vil: renderVil, koeb: renderKoeb, laest: renderLaest, rapporter: renderRapporter })[tilstand.fane]();
+}
+
+// ---------- oversigt ----------
+function renderOversigt() {
+  const B = Store.boeger, aar = String(new Date().getFullYear());
+  const laestAar = B.filter(b => erLaest(b) && (b.laest_dato || '').startsWith(aar));
+  const laeserNu = B.filter(b => b.laesestatus === 'laeser');
+  const naeste = sorter(B.filter(b => b.laesestatus === 'skal_laeses'), 'nyeste').slice(0, 5);
+  const kommer = sorter(B.filter(b => b.hylde === 'oensket' && kommende(b.udgivet)), 'udgivet').slice(0, 5);
+  const kanKoebes = B.filter(b => b.hylde === 'oensket' && !kommende(b.udgivet));
+  const seneste = sorter(B, 'nyeste').slice(0, 5);
+  const t = new Date().getHours();
+  const hej = t < 10 ? 'Godmorgen' : t < 18 ? 'Hej' : 'Godaften';
+
+  $('#vaerktoej').innerHTML = '';
+  $('#liste').innerHTML = `
+    <h1 class="hilsen">${hej}${fornavn() ? ', ' + esc(fornavn()) : ''}</h1>
+    <p class="hint">${B.length ? `Du har ${B.filter(b => b.hylde === 'reol').length} bøger på reolen og har læst ${laestAar.length} i ${aar}.` : 'Din reol er tom endnu. Scan den første bog!'}</p>
+    <div class="kort-tal">
+      <button data-gaa="reol" style="--f: var(--blaek)"><b>${B.filter(b => b.hylde === 'reol').length}</b><span>På reolen</span><small>${B.filter(b => b.hylde === 'reol' && b.laesestatus === 'ulaest').length} ulæste</small></button>
+      <button data-gaa="laest" style="--f: var(--groen)"><b>${B.filter(erLaest).length}</b><span>Læst</span><small>${laestAar.length} i ${aar}</small></button>
+      <button data-gaa="vil" style="--f: var(--guld)"><b>${B.filter(erVil).length}</b><span>Ønsker at læse</span><small>${laeserNu.length} i gang</small></button>
+      <button data-gaa="koeb" style="--f: var(--accent)"><b>${B.filter(b => b.hylde === 'oensket').length}</b><span>Ønskes købt</span><small>${kanKoebes.length} kan købes nu</small></button>
+    </div>
+    <div class="paneler">
+      <section class="panel">
+        <div class="sektion-titel"><h2>Læser nu</h2><button class="link" data-gaa="vil">Se alle</button></div>
+        <div class="mini-liste">${laeserNu.length ? laeserNu.map(b => mini(b, '<span class="mærke laeser">I gang</span>')).join('') : '<p class="tom-lille">Ingen bog i gang. Vælg en fra “Ønsker at læse”.</p>'}</div>
+        ${naeste.length ? `<div class="sektion-titel" style="margin-top:12px"><h2>Næste i køen</h2></div><div class="mini-liste">${naeste.map(b => mini(b)).join('')}</div>` : ''}
+      </section>
+      <section class="panel">
+        <div class="sektion-titel"><h2>Kommende udgivelser</h2><button class="link" data-gaa="koeb">Ønskelisten</button></div>
+        <div class="mini-liste">${kommer.length ? kommer.map(b => mini(b, `${esc(visDato(b.udgivet))}<br><span class="udkommer">${esc(omDage(dageTil(b.udgivet)))}</span>`)).join('')
+          : '<p class="tom-lille">Ingen kommende bøger på ønskelisten. Søg efter en titel, der ikke er udkommet endnu, og læg den på “Ønskes købt”.</p>'}</div>
+      </section>
+      <section class="panel">
+        <div class="sektion-titel"><h2>Senest tilføjet</h2><button class="link" data-gaa="reol">Reolen</button></div>
+        <div class="mini-liste">${seneste.length ? seneste.map(b => mini(b, esc(HYLDE[b.hylde]))).join('') : '<p class="tom-lille">Ingen bøger endnu.</p>'}</div>
+      </section>
+      <section class="panel">
+        <div class="sektion-titel"><h2>Rapporter</h2><button class="link" data-gaa="rapporter">Åbn</button></div>
+        <div class="mini-liste">
+          ${RAPPORTER.map(r => `<button class="mini" data-rapport-gaa="${r.id}"><span class="mini-tekst"><b>${esc(r.navn)}</b><small>${esc(r.tekst)}</small></span><span class="mini-hoejre">›</span></button>`).join('')}
+        </div>
+      </section>
+    </div>`;
+}
+
+// ---------- reolen ----------
+function renderReol() {
+  const alle = Store.boeger.filter(b => b.hylde === 'reol' || b.hylde === 'andet');
+  const n = f => alle.filter(f).length;
+  const filtre = {
+    alle: b => b.hylde === 'reol', ulaest: b => b.hylde === 'reol' && b.laesestatus === 'ulaest',
+    vil: b => b.hylde === 'reol' && erVil(b), laest: b => b.hylde === 'reol' && erLaest(b), andet: b => b.hylde === 'andet',
+  };
+  if (!filtre[tilstand.filter.reol]) tilstand.filter.reol = 'alle';
+  $('#vaerktoej').innerHTML = filterKnapper('reol', [
+    ['alle', 'Alle', n(filtre.alle)], ['ulaest', 'Ulæste', n(filtre.ulaest)], ['vil', 'Vil læse', n(filtre.vil)],
+    ['laest', 'Læste', n(filtre.laest)], ...(n(filtre.andet) ? [['andet', 'Lånt / ikke på reolen', n(filtre.andet)]] : []),
+  ]) + sortVaelger('reol', [['nyeste', 'Senest tilføjet'], ['titel', 'Titel A–Å'], ['forfatter', 'Forfatter'], ['udgivet-ny', 'Udgivet (nyeste)']]);
+  const liste = sorter(alle.filter(filtre[tilstand.filter.reol]), tilstand.sort.reol);
+  $('#liste').innerHTML = liste.length ? gitter(liste) : tom('Reolen er tom', 'Scan stregkoden bag på en bog, skriv ISBN-nummeret, eller søg på titlen.');
+}
+
+// ---------- ønsker at læse ----------
+function renderVil() {
+  const nu = Store.boeger.filter(b => b.laesestatus === 'laeser');
+  const koe = sorter(Store.boeger.filter(b => b.laesestatus === 'skal_laeses'), tilstand.sort.vil);
+  const ulaeste = Store.boeger.filter(b => b.hylde === 'reol' && b.laesestatus === 'ulaest');
+  $('#vaerktoej').innerHTML = `<div class="filtre"></div>` + sortVaelger('vil', [['nyeste', 'Senest tilføjet'], ['titel', 'Titel A–Å'], ['forfatter', 'Forfatter']]);
+  let html = '';
+  if (nu.length) {
+    html += `<div class="sektion-titel"><h2>Læser nu</h2><span>${nu.length}</span></div><div class="nu-liste">${nu.map(b => `
+      <div class="nu" data-id="${esc(b.id)}" role="button" tabindex="0">${cover(b)}
+        <div class="nu-tekst"><b class="bog-titel">${esc(b.titel)}</b><span class="bog-forf">${esc(forf(b))}</span>
+        <button class="knap lille" data-faerdig="${esc(b.id)}">✓ Færdig med den</button></div></div>`).join('')}</div>`;
+  }
+  html += `<div class="sektion-titel"><h2>Ønsker at læse</h2><span>${koe.length}</span></div>`;
+  html += koe.length ? gitter(koe, b => b.hylde === 'oensket' ? '<span class="hint" style="margin:0">Ikke købt endnu</span>' : '')
+    : '<p class="hint">Ingen bøger i køen. Åbn en bog og vælg “Ønsker at læse”.</p>';
+  if (ulaeste.length) {
+    html += `<div class="vaelg-for-mig"><p>${ulaeste.length} ulæste bøger står på reolen. Kan du ikke vælge?</p><button class="knap" id="btn-vaelg">🎲 Vælg for mig</button></div>`;
+  }
+  $('#liste').innerHTML = html;
+}
+
+// ---------- ønskes købt ----------
+function renderKoeb() {
+  const alle = Store.boeger.filter(b => b.hylde === 'oensket');
+  const kan = sorter(alle.filter(b => !kommende(b.udgivet)), tilstand.sort.koeb);
+  const kommer = sorter(alle.filter(b => kommende(b.udgivet)), 'udgivet');
+  $('#vaerktoej').innerHTML = `<div class="filtre"><button id="btn-del-genvej">💌 Del ønskelisten</button></div>`
+    + sortVaelger('koeb', [['udgivet', 'Udgivet'], ['nyeste', 'Senest tilføjet'], ['titel', 'Titel A–Å'], ['forfatter', 'Forfatter']]);
+  if (!alle.length) { $('#liste').innerHTML = tom('Ønskelisten er tom', 'Søg efter en bog – også en der ikke er udkommet endnu – og læg den på “Ønskes købt”.'); return; }
+  let html = '';
+  if (kommer.length) {
+    html += `<div class="sektion-titel"><h2>Kommer snart</h2><span>${kommer.length}</span></div>`
+      + gitter(kommer, b => `<span class="hint" style="margin:0">Udkommer ${esc(visDato(b.udgivet))}</span>`);
+  }
+  html += `<div class="sektion-titel"><h2>Kan købes nu</h2><span>${kan.length}</span></div>`;
+  html += kan.length ? gitter(kan) : '<p class="hint">Ingen endnu.</p>';
+  $('#liste').innerHTML = html;
+}
+
+// ---------- læst ----------
+function renderLaest() {
+  const alle = Store.boeger.filter(erLaest);
+  const aarListe = [...new Set(alle.map(b => (b.laest_dato || '').slice(0, 4) || 'ukendt'))].sort().reverse();
+  if (tilstand.filter.laest !== 'alle' && !aarListe.includes(tilstand.filter.laest)) tilstand.filter.laest = 'alle';
+  $('#vaerktoej').innerHTML = filterKnapper('laest', [['alle', 'Alle', alle.length], ...aarListe.map(a => [a, a === 'ukendt' ? 'Uden dato' : a, alle.filter(b => ((b.laest_dato || '').slice(0, 4) || 'ukendt') === a).length])])
+    + sortVaelger('laest', [['laest', 'Senest læst'], ['bedoemmelse', 'Bedst bedømt'], ['titel', 'Titel A–Å'], ['forfatter', 'Forfatter']]);
+  if (!alle.length) { $('#liste').innerHTML = tom('Ingen læste bøger endnu', 'Når du markerer en bog som “Læst”, kommer den her – med dato og stjerner.', false); return; }
+  const grupper = tilstand.filter.laest === 'alle' ? aarListe : [tilstand.filter.laest];
+  $('#liste').innerHTML = grupper.map(a => {
+    const l = sorter(alle.filter(b => ((b.laest_dato || '').slice(0, 4) || 'ukendt') === a), tilstand.sort.laest);
+    const sider = l.reduce((s, b) => s + (Number(b.sider) || 0), 0);
+    const med = l.filter(b => b.bedoemmelse);
+    const snit = med.length ? (med.reduce((s, b) => s + b.bedoemmelse, 0) / med.length).toFixed(1).replace('.', ',') : '–';
+    return `<div class="sektion-titel"><h2>${a === 'ukendt' ? 'Uden dato' : a}</h2></div>
+      <div class="aar-stat"><div class="tal"><b>${l.length}</b><span>bøger</span></div><div class="tal"><b>${sider.toLocaleString('da-DK')}</b><span>sider</span></div><div class="tal"><b>${snit}</b><span>gns. stjerner</span></div></div>
+      <div style="height:14px"></div>${gitter(l, b => b.laest_dato ? `<span class="hint" style="margin:0">${esc(visDato(b.laest_dato))}</span>` : '')}`;
+  }).join('');
+}
+
+// ==================== rapporter ====================
+const RAPPORTER = [
+  { id: 'reol', navn: 'Hele reolen', tekst: 'Alle bøger du ejer – fx til forsikring eller oprydning' },
+  { id: 'laest', navn: 'Læste bøger', tekst: 'Med dato og stjerner – vælg periode' },
+  { id: 'vil', navn: 'Ønsker at læse', tekst: 'Læsekøen og bøger i gang' },
+  { id: 'koeb', navn: 'Ønskes købt', tekst: 'Ønskelisten med udgivelsesdato og ISBN – god at give videre' },
+  { id: 'aar', navn: 'Læsestatistik pr. år', tekst: 'Antal bøger, sider og gennemsnit' },
+  { id: 'forfattere', navn: 'Forfattere', tekst: 'Hvor mange bøger du har og har læst af hver' },
+  { id: 'alle', navn: 'Alle bøger (fuld udtræk)', tekst: 'Alt med alle felter – til sikkerhedskopi' },
+];
+
+function lavRapport(id) {
+  const B = Store.boeger;
+  const navn = Store.profil?.navn ? ` – ${Store.profil.navn}` : '';
+  const dato = `Udtrukket ${visDato(iDag())}`;
+  const linje = b => ({
+    titel: b.titel + (b.undertitel ? ` – ${b.undertitel}` : ''), forfatter: forf(b), isbn: b.isbn || '', forlag: b.forlag || '',
+    udgivet: visDato(b.udgivet), udgave: b.udgave || '', format: b.format || '', sider: b.sider || '', serie: [b.serie, b.serie_nr].filter(Boolean).join(' #'),
+    hylde: HYLDE[b.hylde], status: STATUS[b.laesestatus], laest: visDato(b.laest_dato), stjerner: b.bedoemmelse ? '★'.repeat(b.bedoemmelse) : '',
+    tags: (b.tags || []).join(', '), noter: b.noter || '', tilfoejet: visDato((b.oprettet || '').slice(0, 10)),
+  });
+  const K = {
+    titel: { navn: 'Titel', felt: 'titel' }, forfatter: { navn: 'Forfatter', felt: 'forfatter' }, isbn: { navn: 'ISBN', felt: 'isbn' },
+    forlag: { navn: 'Forlag', felt: 'forlag' }, udgivet: { navn: 'Udgivet', felt: 'udgivet' }, udgave: { navn: 'Udgave', felt: 'udgave' },
+    format: { navn: 'Format', felt: 'format' }, sider: { navn: 'Sider', felt: 'sider', tal: true }, serie: { navn: 'Serie', felt: 'serie' },
+    hylde: { navn: 'Hvor', felt: 'hylde' }, status: { navn: 'Læsning', felt: 'status' }, laest: { navn: 'Læst', felt: 'laest' },
+    stjerner: { navn: 'Stjerner', felt: 'stjerner' }, tags: { navn: 'Tags', felt: 'tags' }, noter: { navn: 'Noter', felt: 'noter' }, tilfoejet: { navn: 'Tilføjet', felt: 'tilfoejet' },
+  };
+  const sum = (l, f) => l.reduce((s, b) => s + (Number(b[f]) || 0), 0);
+
+  if (id === 'reol') {
+    const l = sorter(B.filter(b => b.hylde === 'reol'), 'forfatter');
+    return { titel: `Hele reolen${navn}`, undertitel: `${l.length} bøger · ${dato}`, kolonner: [K.titel, K.forfatter, K.forlag, K.udgivet, K.udgave, K.format, K.isbn, K.status],
+      raekker: l.map(linje), filnavn: `reolen-${iDag()}` };
+  }
+  if (id === 'laest') {
+    const fra = tilstand.rapportFra, til = tilstand.rapportTil;
+    const l = sorter(B.filter(b => erLaest(b) && (!fra || (b.laest_dato && b.laest_dato >= fra)) && (!til || (b.laest_dato && b.laest_dato <= til))), 'laest').reverse();
+    const periode = fra || til ? `${fra ? visDato(fra) : 'start'} – ${til ? visDato(til) : 'i dag'}` : 'Hele perioden';
+    return { titel: `Læste bøger${navn}`, undertitel: `${periode} · ${l.length} bøger · ${sum(l, 'sider').toLocaleString('da-DK')} sider · ${dato}`,
+      kolonner: [K.laest, K.titel, K.forfatter, K.sider, K.stjerner, K.noter], raekker: l.map(linje),
+      fod: l.length ? { laest: 'I alt', titel: `${l.length} bøger`, sider: sum(l, 'sider') } : null, filnavn: `laeste-boeger-${iDag()}` };
+  }
+  if (id === 'vil') {
+    const l = [...B.filter(b => b.laesestatus === 'laeser'), ...sorter(B.filter(b => b.laesestatus === 'skal_laeses'), 'nyeste')];
+    return { titel: `Ønsker at læse${navn}`, undertitel: `${l.length} bøger · ${dato}`, kolonner: [K.titel, K.forfatter, K.status, K.hylde, K.sider, K.tilfoejet],
+      raekker: l.map(linje), filnavn: `oensker-at-laese-${iDag()}` };
+  }
+  if (id === 'koeb') {
+    const l = sorter(B.filter(b => b.hylde === 'oensket'), 'udgivet');
+    return { titel: `Ønskes købt${navn}`, undertitel: `${l.length} bøger · ${dato}`,
+      kolonner: [K.titel, K.forfatter, K.forlag, K.udgivet, { navn: 'Status', felt: 'kommer' }, K.isbn],
+      raekker: l.map(b => ({ ...linje(b), kommer: kommende(b.udgivet) ? `Udkommer ${omDage(dageTil(b.udgivet))}` : 'Kan købes' })), filnavn: `oenskeliste-${iDag()}` };
+  }
+  if (id === 'aar') {
+    const l = B.filter(erLaest);
+    const aar = [...new Set(l.map(b => (b.laest_dato || '').slice(0, 4) || 'Uden dato'))].sort().reverse();
+    const raekker = aar.map(a => {
+      const x = l.filter(b => ((b.laest_dato || '').slice(0, 4) || 'Uden dato') === a);
+      const med = x.filter(b => b.bedoemmelse);
+      const sider = sum(x, 'sider');
+      return { aar: a, antal: x.length, sider, snit: x.length ? Math.round(sider / x.length) : '', stjerner: med.length ? (med.reduce((s, b) => s + b.bedoemmelse, 0) / med.length).toFixed(1).replace('.', ',') : '',
+        bedst: [...med].sort((p, q) => q.bedoemmelse - p.bedoemmelse)[0]?.titel || '' };
+    });
+    return { titel: `Læsestatistik pr. år${navn}`, undertitel: dato,
+      kolonner: [{ navn: 'År', felt: 'aar' }, { navn: 'Bøger', felt: 'antal', tal: true }, { navn: 'Sider', felt: 'sider', tal: true }, { navn: 'Sider pr. bog', felt: 'snit', tal: true }, { navn: 'Gns. stjerner', felt: 'stjerner', tal: true }, { navn: 'Bedst bedømt', felt: 'bedst' }],
+      raekker, fod: raekker.length ? { aar: 'I alt', antal: l.length, sider: sum(l, 'sider') } : null, filnavn: `laesestatistik-${iDag()}` };
+  }
+  if (id === 'forfattere') {
+    const m = new Map();
+    for (const b of B) for (const a of (b.forfattere?.length ? b.forfattere : ['(ukendt)'])) {
+      const r = m.get(a) || { forfatter: a, ejer: 0, laest: 0, vil: 0, koeb: 0 };
+      if (b.hylde === 'reol') r.ejer++;
+      if (erLaest(b)) r.laest++;
+      if (erVil(b)) r.vil++;
+      if (b.hylde === 'oensket') r.koeb++;
+      m.set(a, r);
+    }
+    const raekker = [...m.values()].sort((a, b) => (b.ejer + b.laest) - (a.ejer + a.laest) || a.forfatter.localeCompare(b.forfatter, 'da'));
+    return { titel: `Forfattere${navn}`, undertitel: `${raekker.length} forfattere · ${dato}`,
+      kolonner: [{ navn: 'Forfatter', felt: 'forfatter' }, { navn: 'På reolen', felt: 'ejer', tal: true }, { navn: 'Læst', felt: 'laest', tal: true }, { navn: 'Vil læse', felt: 'vil', tal: true }, { navn: 'Ønskes købt', felt: 'koeb', tal: true }],
+      raekker, filnavn: `forfattere-${iDag()}` };
+  }
+  const l = sorter(B, 'titel');
+  return { titel: `Alle bøger${navn}`, undertitel: `${l.length} bøger · ${dato}`,
+    kolonner: [K.titel, K.forfatter, K.isbn, K.forlag, K.udgivet, K.udgave, K.format, K.sider, K.serie, K.hylde, K.status, K.laest, K.stjerner, K.tags, K.noter, K.tilfoejet],
+    raekker: l.map(linje), filnavn: `ex-libris-alle-${iDag()}` };
+}
+
+function renderRapporter() {
+  if (!RAPPORTER.some(r => r.id === tilstand.rapport)) tilstand.rapport = 'reol';
+  const r = lavRapport(tilstand.rapport);
+  $('#vaerktoej').innerHTML = '';
+  $('#liste').innerHTML = `
+    <div class="rapport-valg">${RAPPORTER.map(x => `<button data-rapport="${x.id}" aria-pressed="${x.id === tilstand.rapport}"><b>${esc(x.navn)}</b><small>${esc(x.tekst)}</small></button>`).join('')}</div>
+    <div class="rapport-filtre">
+      ${tilstand.rapport === 'laest' ? `
+        <label>Fra <input type="date" id="r-fra" value="${esc(tilstand.rapportFra)}"></label>
+        <label>Til <input type="date" id="r-til" value="${esc(tilstand.rapportTil)}"></label>
+        <button class="knap lille" id="r-iaar">I år</button><button class="knap lille" id="r-alt">Hele perioden</button>` : ''}
+      <div class="knapper"><button class="knap" id="r-csv">⬇️ Regneark (CSV)</button><button class="knap primaer" id="r-print">🖨️ Udskriv / PDF</button></div>
+    </div>
+    ${rapportHTML(r)}`;
+}
+
+// ==================== klik i listerne ====================
+$('#indhold').addEventListener('click', async e => {
+  const t = e.target;
+  const faerdig = t.closest('[data-faerdig]');
+  if (faerdig) {
+    e.stopPropagation();
+    const b = findBog(faerdig.dataset.faerdig);
+    await gemStatus(b, { laesestatus: 'laest', laest_dato: b.laest_dato || iDag() });
+    aabnBog(b.id);
+    return;
+  }
+  const bog = t.closest('[data-id]');
+  if (bog) return aabnBog(bog.dataset.id);
+  if (t.closest('[data-tilfoej]')) return aabnTilfoej();
+  const gaa = t.closest('[data-gaa]');
+  if (gaa) return skiftFane(gaa.dataset.gaa);
+  const rg = t.closest('[data-rapport-gaa]');
+  if (rg) { tilstand.rapport = rg.dataset.rapportGaa; return skiftFane('rapporter'); }
+  const f = t.closest('[data-filter]');
+  if (f) { tilstand.filter[f.dataset.filter] = f.dataset.v; gemVisning(); return render(); }
+  const r = t.closest('[data-rapport]');
+  if (r) { tilstand.rapport = r.dataset.rapport; gemVisning(); return render(); }
+  const sn = t.closest('[data-soeg-nyt]');
+  if (sn) { aabnTilfoej(); $('#soeg-input').value = sn.dataset.soegNyt; $('#form-soeg').requestSubmit(); return; }
+  if (t.id === 'btn-vaelg') {
+    const u = Store.boeger.filter(b => b.hylde === 'reol' && b.laesestatus === 'ulaest');
+    const b = u[Math.floor(Math.random() * u.length)];
+    if (b) { aabnBog(b.id); toast(`Hvad med “${b.titel}”?`); }
+    return;
+  }
+  if (t.id === 'btn-del-genvej') return aabnDel();
+  if (t.id === 'r-csv') { const x = lavRapport(tilstand.rapport); return hentCSV(x, x.filnavn); }
+  if (t.id === 'r-print') return udskriv(lavRapport(tilstand.rapport).filnavn);
+  if (t.id === 'r-iaar') { const a = new Date().getFullYear(); tilstand.rapportFra = `${a}-01-01`; tilstand.rapportTil = `${a}-12-31`; gemVisning(); return render(); }
+  if (t.id === 'r-alt') { tilstand.rapportFra = tilstand.rapportTil = ''; gemVisning(); return render(); }
+});
+$('#indhold').addEventListener('change', e => {
+  const s = e.target.closest('[data-sort]');
+  if (s) { tilstand.sort[s.dataset.sort] = s.value; gemVisning(); render(); }
+  if (e.target.id === 'r-fra') { tilstand.rapportFra = e.target.value; gemVisning(); render(); }
+  if (e.target.id === 'r-til') { tilstand.rapportTil = e.target.value; gemVisning(); render(); }
+});
+$('#indhold').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.matches('.nu[data-id]')) aabnBog(e.target.dataset.id);
+});
+
+// ==================== en bog ====================
+async function gemStatus(b, aendring) {
+  try {
+    const ny = await Store.gem({ ...b, ...aendring });
+    return ny;
+  } catch (err) { toast(err.message); return b; }
+}
+
+function segment(navn, vaerdi, valg) {
+  return `<div class="segment" data-felt="${navn}" role="radiogroup">${valg.map(([v, t]) => `<button type="button" role="radio" data-v="${v}" aria-checked="${v === vaerdi}">${t}</button>`).join('')}</div>`;
+}
+function stjerner(v) {
+  return [1, 2, 3, 4, 5].map(i => `<button type="button" data-stjerne="${i}" class="${i <= (v || 0) ? 'til' : ''}" aria-label="${i} stjerner">★</button>`).join('');
+}
+
+function aabnBog(id, besked = '') {
+  const b = findBog(id);
+  if (!b) return;
+  const fakta = [
+    ['Forlag', b.forlag], ['Udgivet', visDato(b.udgivet) + (kommende(b.udgivet) ? ` (${omDage(dageTil(b.udgivet))})` : '')], ['Udgave', b.udgave], ['Format', b.format],
+    ['Sider', b.sider], ['Sprog', b.sprog], ['Serie', [b.serie, b.serie_nr && `#${b.serie_nr}`].filter(Boolean).join(' ')],
+    ['ISBN', b.isbn ? ISBN.vis(b.isbn) : ''], ['Tags', (b.tags || []).join(', ')], ['Tilføjet', visDato((b.oprettet || '').slice(0, 10))],
+  ].filter(([, v]) => v);
+  $('#bog-indhold').innerHTML = `
+    ${besked ? `<p class="besked ok" style="margin:0">${esc(besked)}</p>` : ''}
+    <div class="bogvis">
+      ${cover(b, 'stor')}
+      <div>
+        <h2>${esc(b.titel)}</h2>
+        ${b.undertitel ? `<p class="ut">${esc(b.undertitel)}</p>` : ''}
+        <p class="forf">${esc(forf(b))}</p>
+        <dl class="fakta">${fakta.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      </div>
+    </div>
+    <div class="status-blok"><span>Hvor er bogen?</span>${segment('hylde', b.hylde, [['reol', 'På reolen'], ['oensket', 'Ønskes købt'], ['andet', 'Lånt / andet']])}</div>
+    <div class="status-blok"><span>Læsning</span>${segment('laesestatus', b.laesestatus, [['ulaest', 'Ikke læst'], ['skal_laeses', 'Ønsker at læse'], ['laeser', 'Læser nu'], ['laest', 'Læst']])}</div>
+    ${erLaest(b) ? `<div class="status-blok"><span>Læst den</span><input type="date" data-felt-dato value="${esc(b.laest_dato || '')}" style="max-width:220px"></div>
+      <div class="status-blok"><span>Min bedømmelse</span><div class="stjerner">${stjerner(b.bedoemmelse)}</div></div>` : ''}
+    ${b.noter ? `<div class="status-blok"><span>Mine noter</span><p class="beskrivelse" style="margin:0">${esc(b.noter)}</p></div>` : ''}
+    ${b.beskrivelse ? `<div class="status-blok"><span>Om bogen</span><p class="beskrivelse kort" id="beskr" style="margin:0">${esc(b.beskrivelse)}</p><button class="link" id="beskr-mere" style="align-self:flex-start;padding:0">Læs mere</button></div>` : ''}
+    <div class="knapper">
+      <button class="knap fare" id="bog-slet">Slet</button>
+      <button class="knap" id="bog-ret">Ret oplysninger</button>
+      <button class="knap primaer" id="bog-luk">Færdig</button>
+    </div>`;
+  const dlg = $('#dlg-bog');
+  if (!dlg.open) dlg.showModal();
+
+  const ind = $('#bog-indhold');
+  ind.onclick = async e => {
+    const seg = e.target.closest('.segment button');
+    if (seg) {
+      const felt = seg.parentElement.dataset.felt, v = seg.dataset.v;
+      const aendr = { [felt]: v };
+      if (felt === 'laesestatus' && v === 'laest' && !b.laest_dato) aendr.laest_dato = iDag();
+      let tekst = '';
+      if (felt === 'hylde' && b.hylde === 'oensket' && v === 'reol') tekst = 'Tillykke med bogen! Den står nu på reolen.';
+      const ny = await gemStatus(b, aendr);
+      return aabnBog(ny.id, tekst);
+    }
+    const st = e.target.closest('[data-stjerne]');
+    if (st) { const n = Number(st.dataset.stjerne); const ny = await gemStatus(b, { bedoemmelse: b.bedoemmelse === n ? null : n }); return aabnBog(ny.id); }
+    if (e.target.id === 'beskr-mere') { $('#beskr').classList.remove('kort'); e.target.remove(); }
+    if (e.target.id === 'bog-luk') dlg.close();
+    if (e.target.id === 'bog-ret') { dlg.close(); aabnRet(b); }
+    if (e.target.id === 'bog-slet') {
+      dlg.close();
+      try {
+        await Store.slet(b.id);
+        toast(`“${b.titel}” er slettet`, { tekst: 'Fortryd', fn: () => Store.gem({ ...b, id: undefined }).catch(err => toast(err.message)) });
+      } catch (err) { toast(err.message); }
+    }
+  };
+  ind.onchange = async e => {
+    if (e.target.matches('[data-felt-dato]')) { await gemStatus(b, { laest_dato: e.target.value || null }); }
+  };
+}
+
+// ==================== tilføj ====================
+let tilfoejValg = 'reol';
+function hyldeFraValg(v) {
+  return v === 'koeb' ? { hylde: 'oensket', laesestatus: 'ulaest' } : v === 'vil' ? { hylde: 'reol', laesestatus: 'skal_laeses' } : { hylde: 'reol', laesestatus: 'ulaest' };
+}
+function aabnTilfoej() {
+  tilfoejValg = tilstand.fane === 'koeb' ? 'koeb' : tilstand.fane === 'vil' ? 'vil' : 'reol';
+  visTilfoejValg();
+  $('#soeg-resultat').innerHTML = '';
+  $('#isbn-input').value = '';
+  $('#mange-status').textContent = '';
+  $('#dlg-tilfoej').showModal();
+}
+function visTilfoejValg() {
+  $$('#tilfoej-hylde button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.v === tilfoejValg)));
+}
+$('#btn-tilfoej').addEventListener('click', aabnTilfoej);
+$('#tilfoej-hylde').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (b) { tilfoejValg = b.dataset.v; visTilfoejValg(); }
+});
+
+// Fundet et ISBN (skrevet, scannet eller fra søgning)
+async function haandterIsbn(raa, { fraScan = false, ekstra = null } = {}) {
+  const ren = ISBN.rens(raa);
+  if (!ISBN.gyldig(ren)) { toast('Det ligner ikke et gyldigt ISBN. Tjek tallene.'); return; }
+  const isbn = ISBN.til13(ren);
+  const findes = Store.boeger.find(b => b.isbn && ISBN.til13(b.isbn) === isbn);
+  if (findes) {
+    $('#dlg-tilfoej').close();
+    aabnBog(findes.id, `Du har allerede denne bog (${HYLDE[findes.hylde].toLowerCase()}${erLaest(findes) ? ', læst' : ''}).`);
+    return;
+  }
+  toast('Slår bogen op …');
+  const data = await ISBN.opslag(isbn);
+  $('#dlg-tilfoej').close();
+  const bog = { ...(ekstra || {}), ...(data || {}), isbn, ...hyldeFraValg(tilfoejValg) };
+  if (ekstra) for (const k of Object.keys(ekstra)) if (!bog[k] && ekstra[k]) bog[k] = ekstra[k];
+  aabnRet(bog, { fraScan, kilde: data ? `Data fra ${data.kilde}. Tjek gerne oplysningerne.` : 'Bogen blev ikke fundet i registrene. Udfyld selv – eller tag et billede af forsiden.' });
+}
+
+$('#form-isbn').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = $('#isbn-input').value.trim();
+  if (v) haandterIsbn(v);
+});
+
+let soegeResultater = [];
+$('#form-soeg').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('#soeg-input').value.trim();
+  if (!q) return;
+  const R = $('#soeg-resultat');
+  R.innerHTML = '<p class="hint">Søger …</p>';
+  soegeResultater = await ISBN.soeg(q);
+  R.innerHTML = soegeResultater.length ? soegeResultater.map((b, i) => `<button type="button" class="resultat" data-i="${i}">${cover(b)}
+      <span><b>${esc(b.titel)}</b><small>${esc(forf(b))}${b.udgivet ? ' · ' + esc(visDato(b.udgivet)) : ''}${kommende(b.udgivet) ? ' · <span class="udkommer">kommer ' + esc(omDage(dageTil(b.udgivet))) + '</span>' : ''}${b.forlag ? ' · ' + esc(b.forlag) : ''}</small></span></button>`).join('')
+    : '<p class="hint">Ingen bøger fundet. Prøv andre ord – eller opret bogen manuelt.</p>';
+});
+$('#soeg-resultat').addEventListener('click', e => {
+  const r = e.target.closest('[data-i]');
+  if (!r) return;
+  const b = soegeResultater[Number(r.dataset.i)];
+  if (b.isbn) return haandterIsbn(b.isbn, { ekstra: b });
+  $('#dlg-tilfoej').close();
+  aabnRet({ ...b, ...hyldeFraValg(tilfoejValg) }, { kilde: `Data fra ${b.kilde}.` });
+});
+$('#btn-manuel').addEventListener('click', () => {
+  $('#dlg-tilfoej').close();
+  aabnRet({ ...hyldeFraValg(tilfoejValg), titel: $('#soeg-input').value.trim() });
+});
+
+// Mange ISBN på én gang
+$('#btn-mange').addEventListener('click', async () => {
+  const linjer = $('#isbn-mange').value.split(/[\s,;]+/).map(ISBN.rens).filter(Boolean);
+  const st = $('#mange-status');
+  const gyldige = [...new Set(linjer.filter(ISBN.gyldig).map(ISBN.til13))];
+  const kendte = new Set(Store.boeger.map(b => b.isbn && ISBN.til13(b.isbn)));
+  const nye = gyldige.filter(i => !kendte.has(i));
+  if (!nye.length) { st.textContent = gyldige.length ? 'Du har allerede alle bøgerne.' : 'Ingen gyldige ISBN fundet.'; return; }
+  const liste = [];
+  for (let i = 0; i < nye.length; i++) {
+    st.textContent = `Slår op ${i + 1} af ${nye.length} …`;
+    const d = await ISBN.opslag(nye[i]);
+    liste.push({ titel: `ISBN ${nye[i]}`, ...(d || {}), isbn: nye[i], ...hyldeFraValg(tilfoejValg) });
+  }
+  try {
+    await Store.importer(liste);
+    st.textContent = `${liste.length} bøger tilføjet${linjer.length - gyldige.length ? ` (${linjer.length - gyldige.length} ugyldige sprunget over)` : ''}.`;
+    $('#isbn-mange').value = '';
+  } catch (err) { st.textContent = err.message; }
+});
+
+// ==================== scanner ====================
+let strøm = null, scanner = false;
+async function sikrDetektor() {
+  if ('BarcodeDetector' in window) {
+    try { const f = await BarcodeDetector.getSupportedFormats(); if (f.includes('ean_13')) return true; } catch { /* brug reserve */ }
+    window.BarcodeDetector = undefined; // den indbyggede kan ikke læse bøgernes stregkode – brug reserven
+  }
+  if (window.BarcodeDetectionAPI) return 'BarcodeDetector' in window && !!window.BarcodeDetector;
+  // iPhone og Firefox: hent en stregkodelæser (WASM ligger lokalt i vendor/)
+  await new Promise((ok, fejl) => {
+    const s = document.createElement('script');
+    s.src = 'vendor/barcode-detector-3.2.2.js'; s.onload = ok; s.onerror = fejl;
+    document.head.appendChild(s);
+  });
+  const api = window.BarcodeDetectionAPI;
+  api?.setZXingModuleOverrides?.({ locateFile: (sti, prefix) => sti.endsWith('.wasm') ? new URL('vendor/zxing_reader-3.1.3.wasm', location.href).href : prefix + sti });
+  return !!window.BarcodeDetector;
+}
+
+async function startScan() {
+  let ok = false;
+  try { ok = await sikrDetektor(); } catch { ok = false; }
+  if (!ok) { toast('Scanneren virker ikke i denne browser. Skriv ISBN-tallene under stregkoden i stedet.'); $('#isbn-input').focus(); return; }
+  try {
+    strøm = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+  } catch {
+    toast('Fik ikke lov til at bruge kameraet. Tillad kamera i browserens indstillinger – eller skriv ISBN.');
+    return;
+  }
+  const video = $('#scan-video');
+  video.srcObject = strøm;
+  await video.play().catch(() => {});
+  $('#scan-tekst').textContent = 'Hold stregkoden inden for rammen';
+  $('#dlg-scan').showModal();
+  scanner = true;
+  const det = new BarcodeDetector({ formats: ['ean_13'] });
+  let sidste = '';
+  const tik = async () => {
+    if (!scanner) return;
+    try {
+      const koder = await det.detect(video);
+      for (const k of koder) {
+        const v = ISBN.rens(k.rawValue);
+        if (ISBN.erBogStregkode(v)) {
+          if (navigator.vibrate) navigator.vibrate(80);
+          stopScan();
+          return haandterIsbn(v, { fraScan: true });
+        }
+        if (v && v !== sidste) { sidste = v; $('#scan-tekst').textContent = 'Det er ikke en bogstregkode (ISBN starter med 978/979). Prøv den anden.'; }
+      }
+    } catch { /* prøv igen */ }
+    setTimeout(tik, 120);
+  };
+  tik();
+}
+function stopScan() {
+  scanner = false;
+  strøm?.getTracks().forEach(t => t.stop()); strøm = null;
+  if ($('#dlg-scan').open) $('#dlg-scan').close();
+}
+$('#btn-scan').addEventListener('click', startScan);
+$('#btn-scan-luk').addEventListener('click', stopScan);
+$('#dlg-scan').addEventListener('cancel', stopScan);
+
+// ==================== ret / opret ====================
+const formRet = $('#form-ret');
+let retBog = null, retFraScan = false;
+
+function visCover(url) {
+  formRet.cover.value = url || '';
+  const t = formRet.titel.value || 'Ny bog';
+  $('#ret-cover-vis').outerHTML = cover({ titel: t, forfattere: [formRet.forfattere.value.split(',')[0] || ''], cover: url }, 'stor').replace('class="cover', 'id="ret-cover-vis" class="cover');
+}
+function visStjerner(v) {
+  formRet.bedoemmelse.value = v || '';
+  $('#ret-stjerner').innerHTML = stjerner(v);
+}
+
+function aabnRet(bog, { fraScan = false, kilde = '' } = {}) {
+  retBog = bog; retFraScan = fraScan;
+  $('#ret-titel').textContent = bog.id ? 'Ret bog' : 'Ny bog';
+  const f = formRet;
+  f.reset();
+  for (const k of ['isbn', 'titel', 'undertitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'serie_nr', 'noter', 'beskrivelse', 'laest_dato']) f[k].value = bog[k] ?? '';
+  if (bog.isbn) f.isbn.value = ISBN.vis(bog.isbn);
+  f.forfattere.value = (bog.forfattere || []).join(', ');
+  f.tags.value = (bog.tags || []).join(', ');
+  f.format.value = bog.format || '';
+  f.hylde.value = bog.hylde || 'reol';
+  f.laesestatus.value = bog.laesestatus || 'ulaest';
+  visStjerner(bog.bedoemmelse);
+  visCover(bog.cover);
+  $('#ret-kilde').textContent = kilde;
+  $('#btn-gem-scan').hidden = !fraScan;
+  $('#dlg-ret').showModal();
+  if (!bog.titel) f.titel.focus();
+}
+$('#ret-stjerner').addEventListener('click', e => {
+  const s = e.target.closest('[data-stjerne]');
+  if (s) { const n = Number(s.dataset.stjerne); visStjerner(Number(formRet.bedoemmelse.value) === n ? 0 : n); }
+});
+formRet.titel.addEventListener('change', () => { if (!formRet.cover.value) visCover(''); });
+formRet.laesestatus.addEventListener('change', () => { if (formRet.laesestatus.value === 'laest' && !formRet.laest_dato.value) formRet.laest_dato.value = iDag(); });
+$('#btn-ret-annuller').addEventListener('click', () => $('#dlg-ret').close());
+
+$('#btn-ret-opslag').addEventListener('click', async () => {
+  const v = ISBN.rens(formRet.isbn.value);
+  if (!ISBN.gyldig(v)) { toast('Skriv et gyldigt ISBN først.'); return; }
+  toast('Slår bogen op …');
+  const d = await ISBN.opslag(v);
+  if (!d) { toast('Bogen blev ikke fundet i registrene.'); return; }
+  for (const k of ['titel', 'undertitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'beskrivelse']) if (d[k] && !formRet[k].value) formRet[k].value = d[k];
+  if (d.forfattere?.length && !formRet.forfattere.value) formRet.forfattere.value = d.forfattere.join(', ');
+  if (d.format && !formRet.format.value) formRet.format.value = d.format;
+  if (d.cover && !formRet.cover.value) visCover(d.cover);
+  $('#ret-kilde').textContent = `Data fra ${d.kilde}.`;
+});
+
+// Cover: foto fra telefonen gøres lille (ca. 25 kB) og gemmes sammen med bogen
+async function lilleBillede(fil) {
+  const url = URL.createObjectURL(fil);
+  try {
+    const img = await new Promise((ok, fejl) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fejl; i.src = url; });
+    const h = Math.min(600, img.naturalHeight), w = Math.round(img.naturalWidth * h / img.naturalHeight);
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(img, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.78);
+  } finally { URL.revokeObjectURL(url); }
+}
+for (const id of ['#cover-foto', '#cover-fil']) {
+  $(id).addEventListener('change', async e => {
+    const fil = e.target.files[0];
+    if (!fil) return;
+    try { visCover(await lilleBillede(fil)); } catch { toast('Kunne ikke læse billedet.'); }
+    e.target.value = '';
+  });
+}
+$('#btn-cover-url').addEventListener('click', () => {
+  const u = prompt('Indsæt adressen på et billede af forsiden (https://…)', formRet.cover.value.startsWith('http') ? formRet.cover.value : '');
+  if (u === null) return;
+  if (u && !/^https:\/\//i.test(u.trim())) { toast('Adressen skal starte med https://'); return; }
+  visCover(u.trim());
+});
+$('#btn-cover-fjern').addEventListener('click', () => visCover(''));
+
+formRet.addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = formRet;
+  const isbnRen = ISBN.rens(f.isbn.value);
+  if (isbnRen && !ISBN.gyldig(isbnRen)) { toast('ISBN-nummeret er ikke gyldigt. Ret det eller slet det.'); f.isbn.focus(); return; }
+  const isbn = isbnRen ? ISBN.til13(isbnRen) : null;
+  const dublet = isbn && Store.boeger.find(b => b.id !== retBog?.id && b.isbn && ISBN.til13(b.isbn) === isbn);
+  if (dublet && !confirm(`Du har allerede “${dublet.titel}” med samme ISBN. Gem alligevel?`)) return;
+  const liste = s => s.split(',').map(x => x.trim()).filter(Boolean);
+  const bog = {
+    ...(retBog || {}),
+    isbn, titel: f.titel.value.trim(), undertitel: f.undertitel.value.trim(), forfattere: liste(f.forfattere.value),
+    forlag: f.forlag.value.trim(), udgivet: f.udgivet.value.trim(), udgave: f.udgave.value.trim(), format: f.format.value,
+    sider: f.sider.value, sprog: f.sprog.value.trim(), serie: f.serie.value.trim(), serie_nr: f.serie_nr.value.trim(),
+    hylde: f.hylde.value, laesestatus: f.laesestatus.value, laest_dato: f.laesestatus.value === 'laest' ? (f.laest_dato.value || null) : (f.laest_dato.value || null),
+    bedoemmelse: f.bedoemmelse.value || null, tags: liste(f.tags.value), noter: f.noter.value.trim(), beskrivelse: f.beskrivelse.value.trim(), cover: f.cover.value,
+  };
+  const scanNaeste = e.submitter?.value === 'scan';
+  try {
+    const gemt = await Store.gem(bog);
+    $('#dlg-ret').close();
+    toast(retBog?.id ? 'Gemt' : `“${gemt.titel}” er tilføjet – ${HYLDE[gemt.hylde].toLowerCase()}`);
+    if (scanNaeste) startScan();
+  } catch (err) { toast(err.message); }
+});
+
+// ==================== menu ====================
+$('#btn-menu').addEventListener('click', () => {
+  const p = Store.profil, B = Store.boeger;
+  $('#menu-navn').textContent = p?.navn || 'Menu';
+  $('#menu-email').textContent = Store.demo ? 'Demo: alt gemmes kun i denne browser.' : `${p?.email || ''} · ${p?.rolle === 'admin' ? 'Admin' : 'Bruger'}`;
+  $('#statistik').innerHTML = [[B.filter(b => b.hylde === 'reol').length, 'på reolen'], [B.filter(erLaest).length, 'læst'], [B.filter(erVil).length, 'vil læse'], [B.filter(b => b.hylde === 'oensket').length, 'ønskes']]
+    .map(([n, t]) => `<div class="tal"><b>${n}</b><span>${t}</span></div>`).join('');
+  $('#dlg-menu').showModal();
+});
+$('#m-rapporter').addEventListener('click', () => { $('#dlg-menu').close(); $('#soeg').value = ''; skiftFane('rapporter'); });
+$('#m-navn').addEventListener('click', async () => {
+  const n = prompt('Dit navn', Store.profil?.navn || '');
+  if (n === null || !n.trim()) return;
+  try { await Store.gemNavn(n); $('#menu-navn').textContent = n.trim(); toast('Navnet er gemt'); render(); } catch (err) { toast(err.message); }
+});
+$('#m-kode').addEventListener('click', () => {
+  if (Store.demo) { toast('Ikke i demoen.'); return; }
+  $('#dlg-menu').close();
+  visNyKode();
+  $('#ny-kode h1').textContent = 'Ny adgangskode';
+  $('#ny-kode .undertekst').textContent = 'Skriv din nye adgangskode to gange.';
+  $('#app').hidden = true;
+});
+$('#m-logud').addEventListener('click', async () => {
+  await Store.logud();
+  $('#dlg-menu').close();
+  if (Store.demo) { location.reload(); return; }
+  $('#app').hidden = true;
+  visLogin();
+});
+
+// ==================== del ønskeliste ====================
+$('#m-del').addEventListener('click', () => { $('#dlg-menu').close(); aabnDel(); });
+async function aabnDel() {
+  const D = $('#del-indhold');
+  $('#dlg-del').showModal();
+  if (Store.demo) { D.innerHTML = '<p>Deling virker, når appen er koblet til databasen. I demoen gemmes alt kun i denne browser.</p>'; return; }
+  D.innerHTML = '<p class="hint">Henter …</p>';
+  const visLink = token => {
+    const url = `${location.origin}${location.pathname}?oenskeliste=${token}`;
+    D.innerHTML = `
+      <p>Send linket til familie og venner. De kan se din liste over <b>ønskes købt</b> – intet andet, og de skal ikke logge ind.</p>
+      <div class="del-link"><input readonly value="${esc(url)}" id="del-url"><button class="knap" id="del-kopi">Kopiér</button></div>
+      <div class="knapper venstre">${navigator.share ? '<button class="knap primaer" id="del-del">Del …</button>' : ''}<a class="knap" href="${esc(url)}" target="_blank" rel="noopener">Se siden</a></div>
+      <p class="hint">Vil du lukke for linket, så det ikke virker mere? <button class="link" id="del-stop">Stop deling</button></p>`;
+    $('#del-kopi').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Linket er kopieret'); } catch { $('#del-url').select(); } };
+    if ($('#del-del')) $('#del-del').onclick = () => navigator.share({ title: 'Min ønskeliste', text: 'Her er de bøger, jeg ønsker mig:', url }).catch(() => {});
+    $('#del-stop').onclick = async () => { try { await Store.stopDeling(); toast('Linket virker ikke mere'); aabnDel(); } catch (err) { toast(err.message); } };
+  };
+  try {
+    const token = await Store.deling();
+    if (token) return visLink(token);
+    D.innerHTML = `<p>Lav et hemmeligt link til din ønskeliste, som du kan sende til familien – fx før fødselsdag og jul.</p>
+      <button class="knap primaer" id="del-lav">Lav link</button>`;
+    $('#del-lav').onclick = async () => { try { visLink(await Store.lavDeling()); } catch (err) { toast(err.message); } };
+  } catch (err) { D.innerHTML = `<p class="besked">${esc(err.message)}</p>`; }
+}
+
+// Siden man ser via linket (uden login)
+async function visDelt(token) {
+  $('#delt').hidden = false;
+  try {
+    const d = await Store.delt(token);
+    if (!d) { $('#delt-titel').textContent = 'Linket virker ikke'; $('#delt-tekst').textContent = 'Det er måske blevet lukket. Bed om et nyt.'; return; }
+    document.title = `${d.navn}s ønskeliste – Ex Libris`;
+    $('#delt-titel').textContent = `${d.navn}s ønskeliste`;
+    $('#delt-tekst').textContent = d.boeger.length ? `${d.boeger.length} bøger` : 'Listen er tom lige nu.';
+    $('#delt-liste').innerHTML = d.boeger.map(b => `<div class="bog">${cover(b)}<span class="bog-titel">${esc(b.titel)}</span>
+      <span class="bog-forf">${esc((b.forfattere || []).join(', '))}</span>
+      <span class="hint" style="margin:0">${kommende(b.udgivet) ? `Udkommer ${esc(visDato(b.udgivet))}` : esc(b.forlag || '')}${b.isbn ? `<br>ISBN ${esc(ISBN.vis(b.isbn))}` : ''}</span></div>`).join('');
+  } catch (err) { $('#delt-titel').textContent = 'Kunne ikke hente listen'; $('#delt-tekst').textContent = err.message; }
+}
+
+start();

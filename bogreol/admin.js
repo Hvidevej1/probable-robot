@@ -1,0 +1,252 @@
+// Ex Libris – admin-dashboard: opret (inviter), ret roller, fjern brugere, og rapporter på tværs af brugere.
+// Admin ser tal pr. bruger, men aldrig de andres bogtitler – hver brugers reol er privat.
+import { Store } from './store.js';
+import { $, $$, esc, toast, visDato, iDag, rapportHTML, hentCSV, udskriv } from './faelles.js';
+
+const tilstand = { fane: 'oversigt', rapport: 'brugere' };
+let brugere = [];       // fra admin_oversigt()
+let invitationer = [];  // alle invitationer
+
+const dato = s => (s ? visDato(String(s).slice(0, 10)) : '');
+const dageSiden = s => (s ? Math.floor((Date.now() - new Date(s)) / 864e5) : Infinity);
+const sidst = s => {
+  if (!s) return 'Aldrig';
+  const d = dageSiden(s);
+  return d < 1 ? 'I dag' : d < 2 ? 'I går' : d < 31 ? `${d} dage siden` : dato(s);
+};
+
+async function start() {
+  let profil = null;
+  try { profil = await Store.start(); } catch (e) { toast(e.message); }
+  if (!profil) return ingen('Log ind på Ex Libris først – så kommer du tilbage hertil fra menuen.');
+  if (profil.rolle !== 'admin') return ingen('Denne side er kun for admin. Du har en almindelig brugerkonto.');
+  $('#admin').hidden = false;
+  $('#demo-chip').hidden = !Store.demo;
+  const h = location.hash.slice(1);
+  if (['oversigt', 'brugere', 'rapporter'].includes(h)) tilstand.fane = h;
+  await hent();
+  skift(tilstand.fane);
+}
+function ingen(tekst) {
+  $('#ingen-adgang').hidden = false;
+  $('#ingen-tekst').textContent = tekst;
+}
+
+async function hent() {
+  try {
+    if (Store.demo) await Store.hent();
+    const [o, b] = await Promise.all([Store.adminOversigt(), Store.brugere()]);
+    brugere = o || [];
+    invitationer = b.invitationer || [];
+  } catch (e) { toast(e.message); }
+  const ventende = invitationer.filter(i => !i.brugt).length;
+  $('[data-antal="brugere"]').textContent = brugere.length + (ventende ? ` +${ventende}` : '');
+}
+
+function skift(fane) {
+  tilstand.fane = fane;
+  $$('#faner button').forEach(b => b.toggleAttribute('aria-current', b.dataset.fane === fane));
+  history.replaceState(null, '', '#' + fane);
+  render();
+}
+$('#faner').addEventListener('click', e => { const b = e.target.closest('[data-fane]'); if (b) skift(b.dataset.fane); });
+
+function render() {
+  ({ oversigt: renderOversigt, brugere: renderBrugere, rapporter: renderRapporter })[tilstand.fane]();
+}
+
+// ---------- oversigt ----------
+function renderOversigt() {
+  const sum = f => brugere.reduce((s, b) => s + Number(b[f] || 0), 0);
+  const aktive = brugere.filter(b => dageSiden(b.sidst_logget_ind) <= 30).length;
+  const ventende = invitationer.filter(i => !i.brugt);
+  const aar = new Date().getFullYear();
+  $('#indhold').innerHTML = `
+    <h1 class="hilsen">Admin-dashboard</h1>
+    <p class="hint">Brugere, adgang og tal for hele Ex Libris.</p>
+    <div class="kort-tal">
+      <button data-gaa="brugere" style="--f: var(--blaek)"><b>${brugere.length}</b><span>Brugere</span><small>${brugere.filter(b => b.rolle === 'admin').length} admin</small></button>
+      <button data-gaa="brugere" style="--f: var(--groen)"><b>${aktive}</b><span>Aktive</span><small>logget ind seneste 30 dage</small></button>
+      <button data-gaa="brugere" style="--f: var(--guld)"><b>${ventende.length}</b><span>Ventende invitationer</span><small>har ikke logget ind endnu</small></button>
+      <button data-gaa="rapporter" style="--f: var(--accent)"><b>${sum('boeger')}</b><span>Bøger i alt</span><small>${sum('laest_i_aar')} læst i ${aar}</small></button>
+    </div>
+    <div class="paneler">
+      <section class="panel">
+        <div class="sektion-titel"><h2>Brugere</h2><button class="link" data-gaa="brugere">Styr brugere</button></div>
+        <div class="mini-liste">${brugere.map(b => `<div class="mini" style="cursor:default"><span class="mini-tekst"><b>${esc(b.navn || b.email)}</b><small>${esc(b.email || '')} · ${b.rolle === 'admin' ? 'Admin' : 'Bruger'}</small></span>
+          <span class="mini-hoejre">${b.boeger} bøger<br>${esc(sidst(b.sidst_logget_ind))}</span></div>`).join('') || '<p class="tom-lille">Ingen brugere.</p>'}</div>
+      </section>
+      <section class="panel">
+        <div class="sektion-titel"><h2>Ventende invitationer</h2></div>
+        <div class="mini-liste">${ventende.map(i => `<div class="mini" style="cursor:default"><span class="mini-tekst"><b>${esc(i.navn || i.email)}</b><small>${esc(i.email)}</small></span>
+          <span class="mini-hoejre">Inviteret ${esc(dato(i.oprettet))}</span></div>`).join('') || '<p class="tom-lille">Ingen ventende invitationer.</p>'}</div>
+        <div class="sektion-titel" style="margin-top:14px"><h2>Rapporter</h2><button class="link" data-gaa="rapporter">Åbn</button></div>
+        <div class="mini-liste">${RAPPORTER.map(r => `<button class="mini" data-rapport-gaa="${r.id}"><span class="mini-tekst"><b>${esc(r.navn)}</b><small>${esc(r.tekst)}</small></span><span class="mini-hoejre">›</span></button>`).join('')}</div>
+      </section>
+    </div>`;
+}
+
+// ---------- brugere ----------
+function renderBrugere() {
+  const mig = Store.profil.id;
+  const ventende = invitationer.filter(i => !i.brugt);
+  $('#indhold').innerHTML = `
+    <form id="form-inviter" class="inviter">
+      <h3>Opret ny bruger</h3>
+      <p class="hint" style="margin:0">Den nye får en mail med et link, logger ind og vælger selv sin adgangskode.</p>
+      <div class="felter">
+        <label>Navn <input name="navn" maxlength="100" autocomplete="off"></label>
+        <label>E-mail <input name="email" type="email" required autocomplete="off"></label>
+        <label>Rolle <select name="rolle"><option value="bruger">Bruger – egen reol</option><option value="admin">Admin – kan også styre brugere</option></select></label>
+      </div>
+      <div class="knapper venstre"><button class="knap primaer">Opret og send invitation</button></div>
+      <div id="inviter-msg" role="status"></div>
+    </form>
+
+    <div class="sektion-titel"><h2>Brugere</h2><span>${brugere.length}</span></div>
+    <p class="hint">Hver bruger ser kun sine egne bøger – også admin. Fjernes en bruger, slettes vedkommendes bøger også.</p>
+    <div class="bruger-liste">${brugere.map(b => `
+      <div class="bruger" data-id="${esc(b.id)}">
+        <div class="bruger-navn"><b>${esc(b.navn || '(uden navn)')}${b.id === mig ? ' <span class="chip">dig</span>' : ''}</b>
+          <small>${esc(b.email || '')}<br>Oprettet ${esc(dato(b.oprettet))} · Sidst logget ind: ${esc(sidst(b.sidst_logget_ind))} · ${b.boeger} bøger</small></div>
+        <select data-rolle aria-label="Rolle for ${esc(b.navn)}"><option value="bruger"${b.rolle === 'bruger' ? ' selected' : ''}>Bruger</option><option value="admin"${b.rolle === 'admin' ? ' selected' : ''}>Admin</option></select>
+        <button class="knap lille" data-omdoeb>Omdøb</button>
+        ${b.id === mig ? '' : '<button class="knap lille fare" data-fjern>Fjern</button>'}
+      </div>`).join('')}</div>
+
+    <div class="sektion-titel"><h2>Ventende invitationer</h2><span>${ventende.length}</span></div>
+    ${ventende.length ? `<div class="bruger-liste">${ventende.map(i => `
+      <div class="bruger" data-email="${esc(i.email)}">
+        <div class="bruger-navn"><b>${esc(i.navn || i.email)}</b><small>${esc(i.email)} · ${i.rolle === 'admin' ? 'Admin' : 'Bruger'} · inviteret ${esc(dato(i.oprettet))}</small></div>
+        <button class="knap lille" data-igen>Send igen</button>
+        <button class="knap lille fare" data-slet-inv>Slet</button>
+      </div>`).join('')}</div>` : '<p class="hint">Ingen.</p>'}`;
+}
+
+$('#indhold').addEventListener('submit', async e => {
+  if (e.target.id !== 'form-inviter') return;
+  e.preventDefault();
+  const f = e.target, msg = $('#inviter-msg'), knap = f.querySelector('button');
+  knap.disabled = true;
+  msg.innerHTML = '<p class="hint">Opretter …</p>';
+  try {
+    const r = await Store.inviter({ navn: f.navn.value, email: f.email.value, rolle: f.rolle.value });
+    visInviteSvar(msg, r, f.email.value);
+    f.reset();
+    await hent();
+    const gem = msg.innerHTML;
+    renderBrugere();
+    $('#inviter-msg').innerHTML = gem;
+    bindKopi();
+  } catch (err) { msg.innerHTML = `<p class="besked">${esc(err.message)}</p>`; }
+  knap.disabled = false;
+});
+function visInviteSvar(el, r, email) {
+  if (r.mail) { el.innerHTML = `<p class="besked ok">Invitationen er sendt til ${esc(email)}.</p>`; return; }
+  el.innerHTML = `<p class="besked">Brugeren er oprettet, men mailen kunne ikke sendes: ${esc(r.fejl || '')}</p>
+    ${r.link ? `<p class="hint">Send dette link selv (sms/mail). Det virker én gang:</p><div class="del-link"><input readonly value="${esc(r.link)}"><button type="button" class="knap lille" data-kopi>Kopiér</button></div>` : ''}`;
+  bindKopi();
+}
+function bindKopi() {
+  $$('[data-kopi]').forEach(k => { k.onclick = async () => { const i = k.previousElementSibling; try { await navigator.clipboard.writeText(i.value); toast('Kopieret'); } catch { i.select(); } }; });
+}
+
+$('#indhold').addEventListener('change', async e => {
+  if (!e.target.matches('[data-rolle]')) return;
+  const id = e.target.closest('[data-id]').dataset.id, b = brugere.find(x => x.id === id);
+  try {
+    await Store.saetRolle(id, e.target.value);
+    toast(`${b.navn || b.email} er nu ${e.target.value === 'admin' ? 'admin' : 'bruger'}`);
+    await hent();
+  } catch (err) { toast(err.message); e.target.value = b.rolle; }
+});
+
+$('#indhold').addEventListener('click', async e => {
+  const t = e.target;
+  const gaa = t.closest('[data-gaa]');
+  if (gaa) return skift(gaa.dataset.gaa);
+  const rg = t.closest('[data-rapport-gaa]');
+  if (rg) { tilstand.rapport = rg.dataset.rapportGaa; return skift('rapporter'); }
+  const r = t.closest('[data-rapport]');
+  if (r) { tilstand.rapport = r.dataset.rapport; return render(); }
+  if (t.id === 'r-csv') { const x = lavRapport(); return hentCSV(x, x.filnavn); }
+  if (t.id === 'r-print') return udskriv(lavRapport().filnavn);
+
+  const rk = t.closest('[data-id]');
+  if (rk && t.matches('[data-fjern]')) {
+    const b = brugere.find(x => x.id === rk.dataset.id);
+    if (!confirm(`Fjern ${b.navn || b.email}?\n\nBrugeren mister adgangen, og alle ${b.boeger} bøger på brugerens reol slettes. Det kan ikke fortrydes.`)) return;
+    try { await Store.fjern({ id: b.id, email: b.email }); toast(`${b.navn || b.email} er fjernet`); await hent(); render(); } catch (err) { toast(err.message); }
+    return;
+  }
+  if (rk && t.matches('[data-omdoeb]')) {
+    const b = brugere.find(x => x.id === rk.dataset.id);
+    const n = prompt('Navn', b.navn || '');
+    if (n === null || !n.trim()) return;
+    try {
+      if (b.id === Store.profil.id) await Store.gemNavn(n); else await Store.saetNavn(b.id, n);
+      await hent(); render();
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const inv = t.closest('[data-email]');
+  if (inv && t.matches('[data-igen]')) {
+    const i = invitationer.find(x => x.email === inv.dataset.email);
+    try {
+      const r = await Store.inviter({ email: i.email, navn: i.navn, rolle: i.rolle }, true);
+      if (r.mail) toast(`Sendt igen til ${i.email}`);
+      else { const box = document.createElement('div'); inv.after(box); visInviteSvar(box, r, i.email); }
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  if (inv && t.matches('[data-slet-inv]')) {
+    if (!confirm(`Slet invitationen til ${inv.dataset.email}?`)) return;
+    try { await Store.fjern({ email: inv.dataset.email }); await hent(); render(); } catch (err) { toast(err.message); }
+  }
+});
+
+// ---------- rapporter ----------
+const RAPPORTER = [
+  { id: 'brugere', navn: 'Brugeroversigt', tekst: 'Alle brugere med rolle, bøger, læst og ønsker' },
+  { id: 'aktivitet', navn: 'Aktivitet', tekst: 'Hvornår hver bruger sidst loggede ind og rettede noget' },
+  { id: 'invitationer', navn: 'Invitationer', tekst: 'Alle invitationer – brugt og ventende' },
+];
+function lavRapport() {
+  const udtrukket = `Udtrukket ${visDato(iDag())}`;
+  const sum = f => brugere.reduce((s, b) => s + Number(b[f] || 0), 0);
+  if (tilstand.rapport === 'aktivitet') {
+    const r = [...brugere].sort((a, b) => String(b.sidst_logget_ind || '').localeCompare(String(a.sidst_logget_ind || '')));
+    return {
+      titel: 'Aktivitet', undertitel: `${brugere.length} brugere · ${udtrukket}`, filnavn: `ex-libris-aktivitet-${iDag()}`,
+      kolonner: [{ navn: 'Navn', felt: 'navn' }, { navn: 'E-mail', felt: 'email' }, { navn: 'Oprettet', felt: 'opr' }, { navn: 'Sidst logget ind', felt: 'login' }, { navn: 'Sidst rettet en bog', felt: 'aktiv' }, { navn: 'Status', felt: 'status' }],
+      raekker: r.map(b => ({ navn: b.navn, email: b.email, opr: dato(b.oprettet), login: sidst(b.sidst_logget_ind), aktiv: b.sidst_aktiv ? sidst(b.sidst_aktiv) : '–',
+        status: dageSiden(b.sidst_logget_ind) <= 30 ? 'Aktiv' : b.sidst_logget_ind ? 'Inaktiv' : 'Aldrig logget ind' })),
+    };
+  }
+  if (tilstand.rapport === 'invitationer') {
+    return {
+      titel: 'Invitationer', undertitel: `${invitationer.length} invitationer · ${invitationer.filter(i => !i.brugt).length} ventende · ${udtrukket}`, filnavn: `ex-libris-invitationer-${iDag()}`,
+      kolonner: [{ navn: 'E-mail', felt: 'email' }, { navn: 'Navn', felt: 'navn' }, { navn: 'Rolle', felt: 'rolle' }, { navn: 'Inviteret', felt: 'inv' }, { navn: 'Brugt', felt: 'brugt' }],
+      raekker: invitationer.map(i => ({ email: i.email, navn: i.navn || '', rolle: i.rolle === 'admin' ? 'Admin' : 'Bruger', inv: dato(i.oprettet), brugt: i.brugt ? dato(i.brugt) : 'Venter' })),
+    };
+  }
+  return {
+    titel: 'Brugeroversigt', undertitel: `${brugere.length} brugere · ${udtrukket}`, filnavn: `ex-libris-brugere-${iDag()}`,
+    kolonner: [{ navn: 'Navn', felt: 'navn' }, { navn: 'E-mail', felt: 'email' }, { navn: 'Rolle', felt: 'rolle' }, { navn: 'Bøger', felt: 'boeger', tal: true },
+      { navn: 'På reolen', felt: 'paa_reolen', tal: true }, { navn: 'Læst', felt: 'laest', tal: true }, { navn: `Læst i ${new Date().getFullYear()}`, felt: 'laest_i_aar', tal: true },
+      { navn: 'Ønsker at læse', felt: 'vil_laese', tal: true }, { navn: 'Ønskes købt', felt: 'oenskes_koebt', tal: true }, { navn: 'Sider læst', felt: 'sider_laest', tal: true }],
+    raekker: brugere.map(b => ({ ...b, rolle: b.rolle === 'admin' ? 'Admin' : 'Bruger' })),
+    fod: { navn: 'I alt', boeger: sum('boeger'), paa_reolen: sum('paa_reolen'), laest: sum('laest'), laest_i_aar: sum('laest_i_aar'), vil_laese: sum('vil_laese'), oenskes_koebt: sum('oenskes_koebt'), sider_laest: sum('sider_laest') },
+  };
+}
+function renderRapporter() {
+  $('#indhold').innerHTML = `
+    <div class="rapport-valg">${RAPPORTER.map(x => `<button data-rapport="${x.id}" aria-pressed="${x.id === tilstand.rapport}"><b>${esc(x.navn)}</b><small>${esc(x.tekst)}</small></button>`).join('')}</div>
+    <div class="rapport-filtre"><p class="hint" style="margin:0">Rapporterne viser tal – aldrig brugernes bogtitler.</p>
+      <div class="knapper"><button class="knap" id="r-csv">⬇️ Regneark (CSV)</button><button class="knap primaer" id="r-print">🖨️ Udskriv / PDF</button></div></div>
+    ${rapportHTML(lavRapport())}`;
+}
+
+$('#btn-logud').addEventListener('click', async () => { await Store.logud(); location.href = './'; });
+
+start();

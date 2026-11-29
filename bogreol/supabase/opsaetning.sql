@@ -1,0 +1,198 @@
+-- Ex Libris – databasen. Kør hele filen i Supabase → SQL Editor i Ex Libris' EGET projekt.
+-- Filen kan køres igen uden at miste data.
+--
+-- Brugerstyring:
+--   admin  – kan invitere nye brugere, ændre roller og fjerne adgang (Brugere i appen)
+--   bruger – har sin egen reol, læseliste og ønskeliste
+-- Hver bruger ser KUN sine egne bøger. En admin kan heller ikke se andres bøger.
+-- Kun inviterede e-mailadresser kan få en konto.
+
+create extension if not exists pgcrypto;
+
+-- ---------- profiler ----------
+create table if not exists profiles (
+  id uuid primary key references auth.users on delete cascade,
+  navn text not null default '',
+  rolle text not null default 'bruger' check (rolle in ('admin', 'bruger')),
+  email text,
+  oprettet timestamptz not null default now()
+);
+alter table profiles add column if not exists email text;
+alter table profiles enable row level security;
+
+create or replace function er_admin() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from profiles where id = auth.uid() and rolle = 'admin');
+$$;
+revoke execute on function er_admin() from public, anon;
+grant execute on function er_admin() to authenticated;
+
+drop policy if exists "se" on profiles;
+create policy "se" on profiles for select to authenticated using (id = auth.uid() or er_admin());
+drop policy if exists "ret egen" on profiles;
+create policy "ret egen" on profiles for update to authenticated using (id = auth.uid() or er_admin()) with check (id = auth.uid() or er_admin());
+
+-- Man kan ikke selv gøre sig til admin; kun en admin kan ændre roller. Den sidste admin kan ikke fjernes.
+create or replace function beskyt_rolle() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if new.email is distinct from old.email and auth.uid() is not null then
+    new.email = old.email;   -- e-mailen styres af login-systemet
+  end if;
+  if new.rolle is distinct from old.rolle then
+    if auth.uid() is not null and not er_admin() then
+      raise exception 'Kun en admin kan ændre roller.' using errcode = '42501';
+    end if;
+    if old.rolle = 'admin' and (select count(*) from profiles where rolle = 'admin') <= 1 then
+      raise exception 'Der skal være mindst én admin.' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists beskyt_rolle on profiles;
+create trigger beskyt_rolle before update on profiles for each row execute function beskyt_rolle();
+
+-- ---------- invitationer: kun inviterede kan oprette en konto ----------
+create table if not exists invitationer (
+  email text primary key check (email = lower(trim(email)) and email like '%@%'),
+  navn text,
+  rolle text not null default 'bruger' check (rolle in ('admin', 'bruger')),
+  inviteret_af uuid references profiles on delete set null,
+  oprettet timestamptz not null default now(),
+  brugt timestamptz
+);
+alter table invitationer enable row level security;
+drop policy if exists "admin" on invitationer;
+create policy "admin" on invitationer for all to authenticated using (er_admin()) with check (er_admin());
+
+create or replace function ny_bruger() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare inv invitationer;
+begin
+  select * into inv from invitationer where email = lower(trim(new.email));
+  if not found then
+    raise exception 'Denne e-mail er ikke inviteret til Ex Libris.' using errcode = '42501';
+  end if;
+  insert into profiles (id, navn, rolle, email)
+  values (new.id, coalesce(nullif(trim(inv.navn), ''), new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)), inv.rolle, lower(new.email))
+  on conflict (id) do nothing;
+  update invitationer set brugt = now() where email = inv.email;
+  return new;
+end $$;
+revoke execute on function ny_bruger() from public, anon, authenticated;
+drop trigger if exists ny_bruger on auth.users;
+create trigger ny_bruger after insert on auth.users for each row execute function ny_bruger();
+
+-- ---------- bøger ----------
+create table if not exists boeger (
+  id uuid primary key default gen_random_uuid(),
+  ejer uuid not null default auth.uid() references profiles on delete cascade,
+  isbn text check (isbn is null or isbn ~ '^[0-9]{9}[0-9X]$|^[0-9]{13}$'),
+  titel text not null check (length(titel) between 1 and 500),
+  undertitel text,
+  forfattere text[] not null default '{}',
+  forlag text,
+  udgivet text,               -- ÅÅÅÅ, ÅÅÅÅ-MM eller ÅÅÅÅ-MM-DD (som kilderne giver det)
+  udgave text,
+  format text,                -- indbundet, paperback, e-bog, lydbog …
+  sider int check (sider is null or sider between 1 and 100000),
+  sprog text,
+  serie text,
+  serie_nr text,
+  beskrivelse text,
+  cover text,                 -- https-adresse eller et lille billede (data:image/jpeg) taget med telefonen
+  hylde text not null default 'reol' check (hylde in ('reol', 'oensket', 'andet')),
+  laesestatus text not null default 'ulaest' check (laesestatus in ('ulaest', 'skal_laeses', 'laeser', 'laest')),
+  laest_dato date,
+  bedoemmelse smallint check (bedoemmelse between 1 and 5),
+  noter text,
+  tags text[] not null default '{}',
+  kilde text,
+  oprettet timestamptz not null default now(),
+  opdateret timestamptz not null default now()
+);
+create index if not exists boeger_ejer on boeger (ejer);
+create index if not exists boeger_isbn on boeger (ejer, isbn);
+alter table boeger enable row level security;
+drop policy if exists "egne" on boeger;
+create policy "egne" on boeger for all to authenticated using (ejer = auth.uid()) with check (ejer = auth.uid());
+
+create or replace function opdateret_nu() returns trigger language plpgsql as $$
+begin new.opdateret = now(); return new; end $$;
+drop trigger if exists opdateret on boeger;
+create trigger opdateret before update on boeger for each row execute function opdateret_nu();
+
+-- ---------- delt ønskeliste (fx til familien før fødselsdag og jul) ----------
+-- Brugeren laver et hemmeligt link i appen. Den, der har linket, kan se ønskelisten – intet andet.
+create table if not exists deling (
+  ejer uuid primary key default auth.uid() references profiles on delete cascade,
+  token text not null unique default encode(gen_random_bytes(18), 'hex'),
+  oprettet timestamptz not null default now()
+);
+alter table deling enable row level security;
+drop policy if exists "egen" on deling;
+create policy "egen" on deling for all to authenticated using (ejer = auth.uid()) with check (ejer = auth.uid());
+
+create or replace function delt_oenskeliste(t text) returns json
+language sql stable security definer set search_path = public as $$
+  select json_build_object(
+    'navn', p.navn,
+    'boeger', coalesce((
+      select json_agg(json_build_object(
+        'titel', b.titel, 'undertitel', b.undertitel, 'forfattere', b.forfattere, 'isbn', b.isbn,
+        'udgivet', b.udgivet, 'forlag', b.forlag, 'cover', b.cover, 'serie', b.serie, 'serie_nr', b.serie_nr
+      ) order by b.udgivet nulls last, b.titel)
+      from boeger b where b.ejer = d.ejer and b.hylde = 'oensket'), '[]'::json))
+  from deling d join profiles p on p.id = d.ejer
+  where length(t) >= 32 and d.token = t;
+$$;
+revoke execute on function delt_oenskeliste(text) from public;
+grant execute on function delt_oenskeliste(text) to anon, authenticated;
+
+
+-- ---------- admin-rapport: tal pr. bruger (ingen bogtitler – hver brugers bøger er private) ----------
+create or replace function admin_oversigt() returns table (
+  id uuid, navn text, email text, rolle text, oprettet timestamptz, sidst_logget_ind timestamptz,
+  boeger bigint, paa_reolen bigint, laest bigint, laest_i_aar bigint, vil_laese bigint, oenskes_koebt bigint,
+  sider_laest bigint, sidst_aktiv timestamptz
+)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+begin
+  if not er_admin() then
+    raise exception 'Kun for admin.' using errcode = '42501';
+  end if;
+  return query
+  select p.id, p.navn, coalesce(p.email, u.email::text), p.rolle, p.oprettet, u.last_sign_in_at,
+    count(b.id),
+    count(b.id) filter (where b.hylde = 'reol'),
+    count(b.id) filter (where b.laesestatus = 'laest'),
+    count(b.id) filter (where b.laesestatus = 'laest' and extract(year from b.laest_dato) = extract(year from now())),
+    count(b.id) filter (where b.laesestatus in ('skal_laeses', 'laeser')),
+    count(b.id) filter (where b.hylde = 'oensket'),
+    coalesce(sum(b.sider) filter (where b.laesestatus = 'laest'), 0)::bigint,
+    max(b.opdateret)
+  from profiles p
+  left join auth.users u on u.id = p.id
+  left join boeger b on b.ejer = p.id
+  group by p.id, u.email, u.last_sign_in_at
+  order by p.navn;
+end $$;
+revoke execute on function admin_oversigt() from public, anon;
+grant execute on function admin_oversigt() to authenticated;
+
+-- Udfyld e-mail på profiler oprettet før kolonnen fandtes
+update profiles p set email = lower(u.email) from auth.users u where u.id = p.id and p.email is null;
+
+-- Uden login kan man ikke røre tabellerne (adgangsreglerne afviser det også – to låse)
+do $$ declare t text; begin
+  foreach t in array array['profiles', 'invitationer', 'boeger', 'deling'] loop
+    execute format('revoke all on table public.%I from anon', t);
+  end loop;
+end $$;
+
+-- ---------- første admin ----------
+-- Ret e-mailen herunder og kør filen. Opret derefter brugeren under Authentication → Users → Add user
+-- (eller "Send invitation"). Derefter inviteres alle andre inde fra appen (☰ → Brugere).
+insert into invitationer (email, navn, rolle) values ('RET_MIG@eksempel.dk', 'Marlene', 'admin')
+on conflict (email) do nothing;
