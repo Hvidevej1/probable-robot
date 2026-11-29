@@ -117,6 +117,7 @@
             <span class="mærke ${h.status === 'aktiv' ? 'aktiv' : ''}">${h.status === 'aktiv' ? 'I gang' : 'Afsluttet'}</span>
             ${h.paa_stedet ? '<span class="mærke foto">📷 HRC-Fotos på stedet</span>' : ''}
           </div>
+          ${/^https:\/\//i.test(h.galleri?.url || '') ? `<p class="galleri"><a href="${esc(h.galleri.url)}" target="_blank" rel="noopener">📸 Se billederne fra stedet<span>${esc(h.galleri.titel || 'HRC-Fotos')}</span></a></p>` : ''}
           ${h.vejr ? `<p class="vejr" title="Vejret på stedet ved alarmen (met.no)">${vejrIkon(h.vejr.symbol)} ${esc(vejrLinje(h.vejr))}</p>` : ''}
           ${h.nyheder?.length ? `<p class="nyheder">📰 Læs mere: ${h.nyheder.filter(n => /^https?:\/\//i.test(n.url)).map(n => `<a href="${esc(n.url)}" target="_blank" rel="noopener">${esc(n.kilde || 'nyhed')}</a>`).join(' · ')}</p>` : ''}
           ${h.kommentarer?.length ? `<ul class="kommentarer">${h.kommentarer.map(k => `<li><time>${kl(k.tid)}</time>${esc(k.tekst)}</li>`).join('')}</ul>` : ''}

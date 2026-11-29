@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.48 | Billederne fra stedet: indlæg i kategorien 112 på hrc-fotos.dk kobles automatisk til den rigtige hændelse (sted, slags hændelse, fotograf på stedet, tid) og vises som "📸 Se billederne fra stedet" i døgnrapporten – både dagssiderne på hrc-fotos.dk/doegnrapport/ og vagt.hrc-fotos.dk/doegn.html – samt på hændelsen hos kontoret og i Marken. Kontoret kan sætte eller rette linket i Ret hændelse. |
 | 15.47 | Noten ved afslutning læses som antal indsendte billeder: "20 stk" vises som "📷 20 billeder indsendt" på kontoret og i Marken. |
 | 15.46 | Styrke-analysen: autosprøjte + tankvogn fra samme station regnes som standardudrykningen på landet (ikke "mere end typisk"). Enheder fra en anden station end førsteudrykningen (fx stige og indsatsleder fra Viborg) vises som længere væk – på landet ofte 20 min eller mere – så den lokale station starter alene. |
 | 15.45 | Assistenten analyserer "Styrker sendt" (fx fra 112Meldinger): hvilke enheder, hvor mange personer og fra hvilke stationer, sammenlignet med den typiske udrykning, hvad udrykningen fortæller (fx tankvogn = landområde uden brandhaner, stige ved skorstensbrand på hårdt tag), hvordan hændelsen kan udvikle sig, og tip til fotografen. Listen tæller nu også som enheder, så stor-hændelse-tjekket virker. |

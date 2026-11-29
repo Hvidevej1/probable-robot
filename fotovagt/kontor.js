@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -205,6 +205,7 @@ function haendelseKort(h) {
         ${nyhederHtml(h)}
         <p class="lille doegn-linje">${h.offentlig === false ? '🚫 Ikke på døgnrapporten' : `🌐 Døgnrapport: <b>${esc(h.offentlig_titel || (h.kategori === 'Andet' || !h.kategori ? 'Hændelse' : h.kategori))}</b>${offentligSted(h) ? ` · ${esc(offentligSted(h))}` : ''}`}</p>
         ${noteHtml(h, 'lille note')}
+        ${galleriHtml(h, 'lille')}
         ${h.auto_lukket && !aktiv(h) ? `<p class="lille auto-lukket">⏱ Lukket automatisk kl. ${klokken(h.afsluttet_tid)} – ingen opdateringer i ${String((S().indst?.luk_efter_min || 90) / 60).replace('.', ',')} time. Tryk <b>Genåbn</b> for at åbne den igen.</p>` : ''}
         <div class="h-knapper">
           ${aktiv(h) ? `<button data-tildel="${h.id}">${h.taget_af ? 'Skift fotograf' : 'Tildel'}</button>
@@ -564,6 +565,7 @@ function åbnRet(id = null) {
   $('#ret-titel').textContent = h ? 'Ret hændelse' : 'Ny hændelse';
   $('#indsaet-besked').hidden = !!h;
   for (const k of ['titel', 'tekst', 'adresse', 'url', 'lat', 'lon']) f[k].value = h?.[k] ?? '';
+  f.galleri.value = h?.galleri?.url || '';
   f.kategori.value = h?.kategori || 'Andet';
   f.offentlig.checked = h ? h.offentlig !== false : true;
   f.offentlig_titel.value = h?.offentlig_titel || '';
@@ -591,6 +593,9 @@ function åbnRet(id = null) {
       lat: f.lat.value ? +f.lat.value : null, lon: f.lon.value ? +f.lon.value : null,
       offentlig: f.offentlig.checked, offentlig_titel: f.offentlig_titel.value.trim() || null,
     };
+    // Billedlink: kun https; rettes det i hånden, huskes det (den automatiske kobling rører det ikke)
+    const g = f.galleri.value.trim();
+    if (g !== (h?.galleri?.url || '')) felter.galleri = /^https:\/\//i.test(g) ? { url: g, titel: h?.galleri?.url === g ? h.galleri.titel : null, manuel: true } : null;
     if (felter.lat != null && (!h || felter.lat !== h.lat || felter.lon !== h.lon || felter.adresse !== h.adresse)) felter.cirka = false;
     if (h) await prøv(() => store.ret(h.id, felter), 'Hændelsen er rettet.');
     else await prøv(() => store.opret(felter), 'Hændelsen er oprettet.');

@@ -1124,6 +1124,11 @@ function vejrHtml(h, d) {
   return `<p><b>Vejret:</b> ${esc(vejrTekst(v))} <small>(met.no)</small></p>
     ${fare.map(f => `<p class="vejr-fare">⚠️ ${esc(f)}</p>`).join('')}`;
 }
+// Billederne fra stedet (indlæg på hrc-fotos.dk, kobles automatisk – se supabase/galleri.sql)
+export function galleriHtml(h, klasse = '') {
+  const u = sikkerUrl(h?.galleri?.url);
+  return u ? `<p class="${klasse}">📸 <a href="${esc(u)}" target="_blank" rel="noopener">${esc(h.galleri.titel || 'Se billederne fra stedet')}</a></p>` : '';
+}
 // Noten ved afslutning er antal indsendte billeder: "20 stk" -> "📷 20 billeder indsendt"
 export function noteHtml(h, klasse = 'note') {
   if (!h?.note) return '';

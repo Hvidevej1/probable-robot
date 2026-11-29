@@ -90,13 +90,15 @@ function række(h: any) {
     // deno-lint-ignore no-explicit-any
     nyheder.length ? `📰 ${nyheder.map((n: any) => `<a href="${esc(n.url)}" target="_blank" rel="noopener nofollow">${esc(n.kilde || "nyhed")}</a>`).join(" · ")}` : "",
   ].filter(Boolean);
+  const galleri = /^https:\/\//i.test(h.galleri?.url || '')
+    ? `<div style="margin-top:6px;"><a href="${esc(h.galleri.url)}" style="display:inline-block;background:#2f80ff;color:#fff;font-weight:700;text-decoration:none;padding:6px 12px;border-radius:9px;font-size:.9rem;">📸 Se billederne fra stedet</a></div>` : "";
   // deno-lint-ignore no-explicit-any
   const kommentarer = (h.kommentarer || []).map((k: any) => `<div style="${S.lille}margin-top:4px;"><em>kl. ${kl(k.tid)}:</em> ${esc(k.tekst)}</div>`).join("");
   return `<div style="display:flex;gap:12px;align-items:flex-start;padding:10px 0;border-top:1px solid rgba(127,127,127,.2);">
 <div style="flex:none;width:58px;font-weight:800;font-variant-numeric:tabular-nums;padding-top:2px;">${kl(h.tid)}</div>
 <div style="flex:none;width:34px;height:34px;border-radius:10px;text-align:center;line-height:34px;font-size:18px;background:rgba(127,127,127,.12);border-left:3px solid ${f};">${IKON[g] || "📍"}</div>
 <div style="flex:1;min-width:0;"><div style="font-weight:700;">${esc(overskrift(h))}${h.sted ? ` <span style="font-weight:400;opacity:.8;">– ${esc(by(h.sted))}</span>` : ""}</div>
-${detaljer.length ? `<div style="${S.lille}">${detaljer.join(" &nbsp;·&nbsp; ")}</div>` : ""}${kommentarer}</div></div>`;
+${detaljer.length ? `<div style="${S.lille}">${detaljer.join(" &nbsp;·&nbsp; ")}</div>` : ""}${kommentarer}${galleri}</div></div>`;
 }
 
 // deno-lint-ignore no-explicit-any
@@ -110,11 +112,12 @@ function sideIndhold(dag: string, data: any) {
   // deno-lint-ignore no-explicit-any
   const byer = [...new Set(hs.map((h: any) => by(h.sted)).filter(Boolean))] as string[];
   const fotoPåStedet = hs.filter((h) => h.paa_stedet).length;
+  const medBilleder = hs.filter((h) => /^https:\/\//i.test(h.galleri?.url || ""));
   const dt = dagTekst(dag), Dt = dt[0].toUpperCase() + dt.slice(1);
   const kortLink = `${APP}/doegn.html?dag=${dag}`;
 
   // 1. Indledning (til Google og læsere) + nøgletal
-  const intro = `<p><strong>${esc(Dt)}</strong> registrerede HRC-Fotos ${hs.length} hændelser fra beredskab, politi og trafik i Danmark: ${esc(fordeling.join(", "))}.${fotoPåStedet ? ` HRC-Fotos var på stedet ved ${fotoPåStedet} af dem.` : ""}</p>`;
+  const intro = `<p><strong>${esc(Dt)}</strong> registrerede HRC-Fotos ${hs.length} hændelser fra beredskab, politi og trafik i Danmark: ${esc(fordeling.join(", "))}.${fotoPåStedet ? ` HRC-Fotos var på stedet ved ${fotoPåStedet} af dem.` : ""}${medBilleder.length ? ` Se billederne: ${medBilleder.map((h) => `<a href="${esc(h.galleri.url)}">${esc(h.galleri.titel || overskrift(h))}</a>`).join(", ")}.` : ""}</p>`;
   const tal = `<div style="display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;">
 <div style="${S.kort}flex:1 1 130px;"><div style="font-size:2rem;font-weight:800;line-height:1;">${hs.length}</div><div style="${S.lille}">hændelser i alt</div></div>
 ${sorteret.slice(0, 4).map(([k, n]) => `<div style="${S.kort}flex:1 1 130px;border-top:3px solid ${FARVE[k] || FARVE.Andet};"><div style="font-size:1.6rem;font-weight:800;line-height:1;">${IKON[k] || "📍"} ${n}</div><div style="${S.lille}">${esc(n === 1 ? k.toLowerCase() : (GRUPPE_FLERTAL[k] || k.toLowerCase()))}</div></div>`).join("")}
