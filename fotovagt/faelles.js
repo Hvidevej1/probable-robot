@@ -1169,7 +1169,9 @@ export function styrkeAnalyseHtml(h, d) {
     [/vandtankvogn/.test(prof), 'tank', 'tankvogn'], [/indsatsleder/.test(prof), 'isl', 'indsatsleder'],
   ].filter(x => x[0]);
   const mangler = forventet.filter(([, k]) => !har(k)).map(x => x[2]);
-  const ekstra = s.filter(x => !forventet.some(([, k]) => k === x.type) && x.type !== 'andet').map(x => x.navn.toLowerCase());
+  // Tankvogn sammen med sprøjten er standard på landet (langt til brandhaner) – ikke en ekstra ressource
+  const landStandard = har('tank') && har('sprøjte');
+  const ekstra = s.filter(x => !forventet.some(([, k]) => k === x.type) && x.type !== 'andet' && !(x.type === 'tank' && landStandard)).map(x => x.navn.toLowerCase());
   const sammenlign = !prof ? '' : !mangler.length && !ekstra.length ? 'Svarer til den typiske udrykning for meldingen.'
     : [ekstra.length ? `Mere end typisk: ${[...new Set(ekstra)].join(', ')}` : '', mangler.length ? `ikke sendt (endnu): ${mangler.join(', ')}` : ''].filter(Boolean).join(' · ') + '.';
   const størrelse = har('oc') || folk >= 20 || antal('sprøjte') >= 3 ? ['stor', 'Stor udrykning – kan blive en længerevarende hændelse']
@@ -1178,12 +1180,18 @@ export function styrkeAnalyseHtml(h, d) {
   // Hvad udrykningen fortæller
   const tolk = [];
   const hoved = s.find(x => x.type === 'sprøjte')?.station;
-  if (har('tank')) tolk.push('Tankvogn med: stedet ligger sandsynligvis på landet uden brandhaner tæt på – vandet køres til.');
+  if (landStandard) tolk.push(`Autosprøjte + tankvogn${hoved ? ` fra ${hoved}` : ''} er standardudrykningen på landet: der er langt til brandhaner, så vandet køres med.`);
+  else if (har('tank')) tolk.push('Tankvogn med: der er sandsynligvis langt til brandhaner – vandet køres til.');
   if (har('stige')) {
     const st = s.find(x => x.type === 'stige');
     tolk.push(/skorst/.test(t) ? `Stigen skal bruges ved skorstenen: brandfolk arbejder på taget/ved skorstenspiben (inspicere, køle, fjerne sod).${/hårdt tag/.test(t) ? ' Hårdt tag (tegl/eternit) er svært at gå på, så stigen er nødvendig.' : ''}`
       : 'Stige/lift med: der skal arbejdes i højden (tag, etage eller redning fra vindue).');
-    if (st?.station && hoved && st.station !== hoved) tolk.push(`Stigen kommer fra ${st.station}, sprøjten fra ${hoved} – stigen når typisk frem senere end førsteudrykningen.`);
+  }
+  // Enheder fra en anden station end førsteudrykningen har længere vej (på landet ofte 20 min eller mere)
+  const langvejs = hoved ? s.filter(x => x.station && x.station !== hoved) : [];
+  if (langvejs.length) {
+    const fra = [...new Set(langvejs.map(x => x.station))];
+    tolk.push(`${langvejs.map(x => x.navn).join(' og ')} kommer fra ${fra.join(' og ')} – længere væk end ${hoved}, så de når typisk frem et godt stykke efter førsteudrykningen (på landet ofte 20 min eller mere). ${hoved} starter indsatsen alene.`);
   }
   if (har('isl')) tolk.push(`Indsatsleder${antal('isl') > 1 ? 'e (flere)' : ''} sendt${s.find(x => x.type === 'isl')?.station ? ` fra ${s.find(x => x.type === 'isl').station}` : ''}: indsatsen ledes på stedet.${antal('isl') > 1 ? ' To indsatsledere betyder en større hændelse.' : ''}`);
   if (antal('sprøjte') >= 2) tolk.push(`${antal('sprøjte')} sprøjter: flere hold røgdykkere/slukning – større brand eller risiko for spredning.`);
@@ -1198,6 +1206,7 @@ export function styrkeAnalyseHtml(h, d) {
   const foto = [];
   if (har('stige')) foto.push('Stigen rejst ved bygningen giver det stærkeste motiv – især i mørke med projektører og blink.');
   if (har('tank')) foto.push('Tankvognen holder ofte på vejen med slanger ind til stedet – vis vandforsyningen i oversigtsbilledet.');
+  if (langvejs.some(x => x.type === 'stige')) foto.push('Stigen kommer sent: når du ankommer tidligt, får du både førsteindsatsen og senere stigen rejst.');
   if (størrelse[0] === 'lille') foto.push('Kort hændelse: kør kun, hvis du er tæt på.');
   return `<div class="styrke-boks">
     <p><b>🚒 Styrker sendt</b> <small>– ${s.length} enhed${s.length === 1 ? '' : 'er'} · ${folk} personer${stationer.length ? ` · ${esc(stationer.join(', '))}` : ''}</small></p>
