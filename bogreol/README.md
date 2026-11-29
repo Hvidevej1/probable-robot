@@ -7,6 +7,11 @@ Appen er almindelige websider uden byggetrin og ligger i sin egen mappe (`bogreo
 
 **Adresse (når den er lagt op):** https://exlibris.hrc-fotos.dk · admin: https://exlibris.hrc-fotos.dk/admin.html
 
+## Status for opsætningen
+- **Vercel:** projektet `exlibris` (Root Directory `bogreol`). Domænet `exlibris.hrc-fotos.dk` følger grenen `claude/bogreol-app-user-management-8tbcju`.
+- **DNS (Simply):** CNAME `exlibris` → `cname.vercel-dns.com`.
+- **Database:** mangler. Supabase-kontoen har allerede 2 gratis projekter (grænsen). Indtil databasen er klar, kører siden i **demo**: alt gemmes kun i browseren.
+
 ## Bruger-dashboard (`index.html`)
 - **Oversigt:** tal for reolen, læste, ønsker at læse og ønskes købt. Viser også bøger i gang, næste i køen, kommende udgivelser, senest tilføjet og genveje til rapporter.
 - **Søgning** i toppen: titel, forfatter, serie, forlag, tags, noter eller ISBN – på tværs af alt. Findes bogen ikke, kan man søge den frem og tilføje den.
