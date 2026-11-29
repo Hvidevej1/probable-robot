@@ -87,16 +87,25 @@ const passerPaa = (q: string) => {
     }));
   };
 };
+// Serier ("Afdeling Q"): står ikke i titlen, men i beskrivelse/kategori. Kræver hele frasen (mindst 2 ord), så det ikke bliver løst.
+const fraseIPaa = (q: string) => {
+  const frase = norm(q);
+  const ok = frase.includes(" ") && frase.length >= 6;
+  return (tekst: string) => ok && norm(tekst).includes(frase);
+};
+const bindEkstra = (v: Bind) => { const i = v.volumeInfo as any; return `${i.description || ""} ${(i.categories || []).join(" ")} ${i.seriesInfo ? JSON.stringify(i.seriesInfo) : ""}`; };
 const bindTekst = (v: Bind) => { const i = v.volumeInfo as any; return `${i.title || ""} ${i.subtitle || ""} ${(i.authors || []).join(" ")}`; };
 async function googleDanskFoerst(q: string, max: number) {
   if (/^isbn:/i.test(q)) return google(q, max);
   const ord = q.replace(/\b(intitle|inauthor|inpublisher|subject):/gi, " ").replace(/\s+/g, " ").trim();
   const passer = passerPaa(ord);
+  const frase = fraseIPaa(ord);
+  const relevantBind = (v: Bind) => passer(bindTekst(v)) || frase(bindEkstra(v));
   const da = await google(q, Math.max(max, 20), "da");
-  const items: Bind[] = (da.data?.items || []).filter((v: Bind) => passer(bindTekst(v))).slice(0, max);
+  const items: Bind[] = (da.data?.items || []).filter(relevantBind).slice(0, max);
   if (items.length >= Math.ceil(max / 2)) return { status: 200, data: { kind: "books#volumes", totalItems: items.length, items } };
-  const sidste = norm(ord).split(" ").pop() || "";
-  const butik = sidste.length >= 3 ? await butikSoeg(ord, max).catch(() => [] as Bind[]) : [];
+  // Butikkerne spørges ikke på meget korte søgninger (søgningerne huskes i 15 min, så de ikke belastes)
+  const butik = norm(ord).length >= 4 ? await butikSoeg(ord, max).catch(() => [] as Bind[]) : [];
   const set = items.map(noegle);
   const samlet = [...items];
   for (const b of butik) {
@@ -110,7 +119,7 @@ async function googleDanskFoerst(q: string, max: number) {
   // intet på dansk nogen steder – så andre sprog, men stadig kun relevante træf
   const alle = await google(q, Math.max(max, 20));
   if (!alle.data) return da.status === 429 ? da : alle;
-  const rel = (alle.data.items || []).filter((v: Bind) => passer(bindTekst(v))).slice(0, max);
+  const rel = (alle.data.items || []).filter(relevantBind).slice(0, max);
   return { status: 200, data: { kind: "books#volumes", totalItems: rel.length, items: rel } };
 }
 
@@ -141,7 +150,9 @@ async function butikSoegFrisk(q: string, max: number): Promise<Bind[]> {
   const ud: Bind[] = [];
   // Kun relevante træf: alle søgeord skal passe på titel eller forfatter
   const passer = passerPaa(q);
-  const relevant = (titel: string, forf: string[]) => passer(`${titel} ${forf.join(" ")}`);
+  const frase = fraseIPaa(q);
+  const relevant = (titel: string, forf: string[], ekstra = "") => passer(`${titel} ${forf.join(" ")}`) || frase(ekstra);
+  const ekstraAf = (p: { body?: string; tags?: string[] }) => `${String(p.body || "").replace(/<[^>]+>/g, " ")} ${(p.tags || []).join(" ")}`;
   const bind = (id: string, titel: string, forfattere: string[], billede: string, isbn: string, kilde: string): Bind => ({
     id, kilde,
     volumeInfo: {
@@ -157,7 +168,7 @@ async function butikSoegFrisk(q: string, max: number): Promise<Bind[]> {
     const img = String(p.image || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
     const isbn = (img.match(/\/files\/(97[89]\d{10})[_.]/) || [])[1] || "";
     const forf = dbhForfattere(p.tags);
-    if (!forf.length || !relevant(titel, forf)) continue; // uden forfatter er det typisk spil/puslespil
+    if (!forf.length || !relevant(titel, forf, ekstraAf(p))) continue; // uden forfatter er det typisk spil/puslespil
     ud.push(bind(`dbh-${p.id}`, titel, forf, img ? `${img.split("?")[0]}?width=300` : "", isbn, "Din Boghandel"));
   }
   // Bog & idé: forfatter og format står i varens adresse (titel-forfatter-format-nummer); lyd- og e-bøger springes over
@@ -169,7 +180,7 @@ async function butikSoegFrisk(q: string, max: number): Promise<Bind[]> {
     const t = slug(titel);
     const m = h.startsWith(t + "-") ? h.slice(t.length + 1).match(/^(.+?)-(paperback|indbundet|hardback|haeftet|hardcover|bog|board-book|spiralryg|kartonneret)(-.+)?-\d+$/) : null;
     if (m) forf = [m[1].split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")];
-    if (!relevant(titel, forf)) continue;
+    if (!relevant(titel, forf, ekstraAf(p))) continue;
     const img = String(p.image || p.featured_image?.url || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
     ud.push(bind(`bi-${p.id}`, titel, forf, img ? `${img.split("?")[0]}?width=300` : "", "", "Bog & idé"));
   }
