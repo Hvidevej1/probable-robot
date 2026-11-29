@@ -126,6 +126,7 @@ alter table boeger add constraint boeger_graenser check (
   and coalesce(length(beskrivelse), 0) <= 20000 and coalesce(length(noter), 0) <= 20000
   and cardinality(forfattere) <= 30 and cardinality(tags) <= 50
 );
+alter table boeger add column if not exists originaltitel text check (originaltitel is null or length(originaltitel) <= 500);
 create index if not exists boeger_ejer on boeger (ejer);
 create index if not exists boeger_isbn on boeger (ejer, isbn);
 alter table boeger enable row level security;

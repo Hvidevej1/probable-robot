@@ -155,31 +155,40 @@ function olCover(isbn) {
 }
 
 // Slår et ISBN op i begge kilder og fletter: det bedste fra hver
+// Dansk kilde (Bog & idé via serveropslaget): udgave, format, sider, forlag, originaltitel og stort cover
+let dkProxy = null;
+export function brugDansk(fn) { dkProxy = fn; }
+async function dansk(isbn) {
+  if (!dkProxy) return null;
+  try { const r = await dkProxy(isbn); return r && r.titel ? r : null; } catch { return null; }
+}
+
 export async function opslag(input) {
   const isbn = til13(input);
-  const [g, o] = await Promise.all([google(isbn), openLibrary(isbn)]);
-  if (!g && !o) {
+  const [d, g, o] = await Promise.all([dansk(isbn), google(isbn), openLibrary(isbn)]);
+  if (!d && !g && !o) {
     const cover = await olCover(isbn);
     return cover ? { isbn, cover, kilde: 'Open Library' } : null;
   }
-  const a = g || {}, b = o || {};
-  const v = (k) => a[k] || b[k] || '';
+  // Rækkefølge: dansk boghandel → Google → Open Library (første kilde med en værdi vinder)
+  const k = [d, g, o].filter(Boolean);
+  const v = (felt) => k.map(x => x[felt]).find(x => x && (!Array.isArray(x) || x.length)) || '';
+  // Beskrivelse: Googles er hel; boghandlens er en forkortet smagsprøve
+  let beskrivelse = g?.beskrivelse || '';
+  if (!beskrivelse && d?.beskrivelse) beskrivelse = d.beskrivelse + (/[.!?]$/.test(d.beskrivelse) ? '' : ' …');
   const res = {
     isbn,
-    titel: v('titel'), undertitel: v('undertitel'),
-    forfattere: a.forfattere?.length ? a.forfattere : (b.forfattere || []),
+    titel: v('titel'), undertitel: v('undertitel'), forfattere: v('forfattere') || [],
     forlag: v('forlag'),
-    // Google har oftest den præcise dato for kommende bøger
-    udgivet: (a.udgivet || '').length >= (b.udgivet || '').length ? (a.udgivet || b.udgivet || '') : b.udgivet,
-    sider: a.sider || b.sider || null,
-    sprog: v('sprog'),
-    udgave: b.udgave || '', format: b.format || '', serie: b.serie || '',
-    beskrivelse: a.beskrivelse || '',
-    // Open Library har store covers; Googles er små, men findes oftere for danske bøger
-    cover: b.cover || '',
-    kilde: [g && 'Google Books', o && 'Open Library'].filter(Boolean).join(' + '),
+    udgivet: [d, g, o].map(x => x?.udgivet || '').sort((a, b) => b.length - a.length)[0] || '',
+    sider: v('sider') || null, sprog: v('sprog'),
+    udgave: v('udgave'), format: v('format'), serie: v('serie'), originaltitel: v('originaltitel'),
+    beskrivelse,
+    cover: v('cover'),
+    kilde: [d && 'Bog & idé', g && 'Google Books', o && 'Open Library'].filter(Boolean).join(' + '),
   };
-  if (!res.cover) res.cover = (await olCover(isbn)) || (a.cover ? a.cover.replace('zoom=1', 'zoom=2') : '');
+  // Googles små billeder bruges kun som sidste udvej
+  if (!d?.cover && !o?.cover) res.cover = (await olCover(isbn)) || (g?.cover ? g.cover.replace('zoom=1', 'zoom=2') : '');
   return res;
 }
 

@@ -83,7 +83,10 @@ async function visApp() {
   $('#app').hidden = false;
   $('#demo-chip').hidden = !Store.demo;
   $('#m-admin').hidden = Store.profil?.rolle !== 'admin';
-  if (!Store.demo) ISBN.brugProxy((q, max) => Store.googleBooks(q, max));
+  if (!Store.demo) {
+    ISBN.brugProxy((q, max) => Store.googleBooks(q, max));
+    ISBN.brugDansk(isbn => Store.danskOpslag(isbn));
+  }
   const hash = location.hash.slice(1);
   if (FANER.includes(hash)) tilstand.fane = hash;
   skiftFane(tilstand.fane, false);
@@ -155,7 +158,7 @@ function soeg(tekst) {
   const rent = ISBN.rens(tekst);
   return Store.boeger.filter(b => {
     if (rent.length >= 6 && b.isbn && b.isbn.includes(rent)) return true;
-    const hay = [b.titel, b.undertitel, forf(b), b.serie, b.forlag, (b.tags || []).join(' '), b.noter].join(' ').toLowerCase();
+    const hay = [b.titel, b.undertitel, b.originaltitel, forf(b), b.serie, b.forlag, (b.tags || []).join(' '), b.noter].join(' ').toLowerCase();
     return ord.every(o => hay.includes(o));
   });
 }
@@ -323,14 +326,14 @@ function lavRapport(id) {
     titel: b.titel + (b.undertitel ? ` – ${b.undertitel}` : ''), forfatter: forf(b), isbn: b.isbn || '', forlag: b.forlag || '',
     udgivet: visDato(b.udgivet), udgave: b.udgave || '', format: b.format || '', sider: b.sider || '', serie: [b.serie, b.serie_nr].filter(Boolean).join(' #'),
     hylde: HYLDE[b.hylde], status: STATUS[b.laesestatus], laest: visDato(b.laest_dato), stjerner: b.bedoemmelse ? '★'.repeat(b.bedoemmelse) : '',
-    tags: (b.tags || []).join(', '), noter: b.noter || '', tilfoejet: visDato((b.oprettet || '').slice(0, 10)),
+    tags: (b.tags || []).join(', '), noter: b.noter || '', originaltitel: b.originaltitel || '', tilfoejet: visDato((b.oprettet || '').slice(0, 10)),
   });
   const K = {
     titel: { navn: 'Titel', felt: 'titel' }, forfatter: { navn: 'Forfatter', felt: 'forfatter' }, isbn: { navn: 'ISBN', felt: 'isbn' },
     forlag: { navn: 'Forlag', felt: 'forlag' }, udgivet: { navn: 'Udgivet', felt: 'udgivet' }, udgave: { navn: 'Udgave', felt: 'udgave' },
     format: { navn: 'Format', felt: 'format' }, sider: { navn: 'Sider', felt: 'sider', tal: true }, serie: { navn: 'Serie', felt: 'serie' },
     hylde: { navn: 'Hvor', felt: 'hylde' }, status: { navn: 'Læsning', felt: 'status' }, laest: { navn: 'Læst', felt: 'laest' },
-    stjerner: { navn: 'Stjerner', felt: 'stjerner' }, tags: { navn: 'Tags', felt: 'tags' }, noter: { navn: 'Noter', felt: 'noter' }, tilfoejet: { navn: 'Tilføjet', felt: 'tilfoejet' },
+    stjerner: { navn: 'Stjerner', felt: 'stjerner' }, originaltitel: { navn: 'Originaltitel', felt: 'originaltitel' }, tags: { navn: 'Tags', felt: 'tags' }, noter: { navn: 'Noter', felt: 'noter' }, tilfoejet: { navn: 'Tilføjet', felt: 'tilfoejet' },
   };
   const sum = (l, f) => l.reduce((s, b) => s + (Number(b[f]) || 0), 0);
 
@@ -389,7 +392,7 @@ function lavRapport(id) {
   }
   const l = sorter(B, 'titel');
   return { titel: `Alle bøger${navn}`, undertitel: `${l.length} bøger · ${dato}`,
-    kolonner: [K.titel, K.forfatter, K.isbn, K.forlag, K.udgivet, K.udgave, K.format, K.sider, K.serie, K.hylde, K.status, K.laest, K.stjerner, K.tags, K.noter, K.tilfoejet],
+    kolonner: [K.titel, K.originaltitel, K.forfatter, K.isbn, K.forlag, K.udgivet, K.udgave, K.format, K.sider, K.serie, K.hylde, K.status, K.laest, K.stjerner, K.tags, K.noter, K.tilfoejet],
     raekker: l.map(linje), filnavn: `hyldest-alle-${iDag()}` };
 }
 
@@ -474,7 +477,7 @@ function aabnBog(id, besked = '') {
   const b = findBog(id);
   if (!b) return;
   const fakta = [
-    ['Forlag', b.forlag], ['Udgivet', visDato(b.udgivet) + (kommende(b.udgivet) ? ` (${omDage(dageTil(b.udgivet))})` : '')], ['Udgave', b.udgave], ['Format', b.format],
+    ['Originaltitel', b.originaltitel], ['Forlag', b.forlag], ['Udgivet', visDato(b.udgivet) + (kommende(b.udgivet) ? ` (${omDage(dageTil(b.udgivet))})` : '')], ['Udgave', b.udgave], ['Format', b.format],
     ['Sider', b.sider], ['Sprog', b.sprog], ['Serie', [b.serie, b.serie_nr && `#${b.serie_nr}`].filter(Boolean).join(' ')],
     ['ISBN', b.isbn ? ISBN.vis(b.isbn) : ''], ['Tags', (b.tags || []).join(', ')], ['Tilføjet', visDato((b.oprettet || '').slice(0, 10))],
   ].filter(([, v]) => v);
@@ -708,10 +711,11 @@ function aabnRet(bog, { fraScan = false, kilde = '' } = {}) {
   $('#ret-titel').textContent = bog.id ? 'Ret bog' : 'Ny bog';
   const f = formRet;
   f.reset();
-  for (const k of ['isbn', 'titel', 'undertitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'serie_nr', 'noter', 'beskrivelse', 'laest_dato']) f[k].value = bog[k] ?? '';
+  for (const k of ['isbn', 'titel', 'undertitel', 'originaltitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'serie_nr', 'noter', 'beskrivelse', 'laest_dato']) f[k].value = bog[k] ?? '';
   if (bog.isbn) f.isbn.value = ISBN.vis(bog.isbn);
   f.forfattere.value = (bog.forfattere || []).join(', ');
   f.tags.value = (bog.tags || []).join(', ');
+  if (bog.format && ![...f.format.options].some(o => o.value === bog.format)) f.format.add(new Option(bog.format, bog.format));
   f.format.value = bog.format || '';
   f.hylde.value = bog.hylde || 'reol';
   f.laesestatus.value = bog.laesestatus || 'ulaest';
@@ -736,9 +740,12 @@ $('#btn-ret-opslag').addEventListener('click', async () => {
   toast('Slår bogen op …');
   const d = await ISBN.opslag(v);
   if (!d || !d.titel) { toast(ikkeFundet()); $('#ret-kilde').textContent = ikkeFundet(); if (d?.cover && !formRet.cover.value) visCover(d.cover); return; }
-  for (const k of ['titel', 'undertitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'beskrivelse']) if (d[k] && !formRet[k].value) formRet[k].value = d[k];
+  for (const k of ['titel', 'undertitel', 'originaltitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'beskrivelse']) if (d[k] && !formRet[k].value) formRet[k].value = d[k];
   if (d.forfattere?.length && !formRet.forfattere.value) formRet.forfattere.value = d.forfattere.join(', ');
-  if (d.format && !formRet.format.value) formRet.format.value = d.format;
+  if (d.format && !formRet.format.value) {
+    if (![...formRet.format.options].some(o => o.value === d.format)) formRet.format.add(new Option(d.format, d.format));
+    formRet.format.value = d.format;
+  }
   if (d.cover && !formRet.cover.value) visCover(d.cover);
   $('#ret-kilde').textContent = `Data fra ${d.kilde}.`;
 });
@@ -781,7 +788,7 @@ formRet.addEventListener('submit', async e => {
   const liste = s => s.split(',').map(x => x.trim()).filter(Boolean);
   const bog = {
     ...(retBog || {}),
-    isbn, titel: f.titel.value.trim(), undertitel: f.undertitel.value.trim(), forfattere: liste(f.forfattere.value),
+    isbn, titel: f.titel.value.trim(), undertitel: f.undertitel.value.trim(), originaltitel: f.originaltitel.value.trim(), forfattere: liste(f.forfattere.value),
     forlag: f.forlag.value.trim(), udgivet: f.udgivet.value.trim(), udgave: f.udgave.value.trim(), format: f.format.value,
     sider: f.sider.value, sprog: f.sprog.value.trim(), serie: f.serie.value.trim(), serie_nr: f.serie_nr.value.trim(),
     hylde: f.hylde.value, laesestatus: f.laesestatus.value, laest_dato: f.laesestatus.value === 'laest' ? (f.laest_dato.value || null) : (f.laest_dato.value || null),

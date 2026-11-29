@@ -28,7 +28,7 @@ const fejlTekst = e => {
   return m;
 };
 
-const FELTER = ['isbn', 'titel', 'undertitel', 'forfattere', 'forlag', 'udgivet', 'udgave', 'format', 'sider', 'sprog',
+const FELTER = ['isbn', 'titel', 'undertitel', 'originaltitel', 'forfattere', 'forlag', 'udgivet', 'udgave', 'format', 'sider', 'sprog',
   'serie', 'serie_nr', 'beskrivelse', 'cover', 'hylde', 'laesestatus', 'laest_dato', 'bedoemmelse', 'noter', 'tags', 'kilde'];
 function tilRaekke(b) {
   const r = {};
@@ -169,6 +169,13 @@ export const Store = {
     const { data, error } = await sb.functions.invoke('bogopslag', { body: { q, max } });
     if (error) return { status: error.context?.status || 500, data: null };
     return { status: data?.status || 200, data: data?.data ?? null };
+  },
+
+  // Dansk opslag (Bog & idé) via serveropslaget – kun for indloggede
+  async danskOpslag(isbn) {
+    if (demo) return null;
+    const { data, error } = await sb.functions.invoke('bogopslag', { body: { isbn } });
+    return error ? null : (data?.data || null);
   },
 
   // ---------- delt ønskeliste ----------
