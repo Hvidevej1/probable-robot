@@ -67,6 +67,7 @@
       <div class="soeg">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="soeg" type="search" placeholder="Søg i dit arkiv …" aria-label="Søg i dit bogarkiv" autocomplete="off" enterkeyhint="search">
+        <button type="button" class="ryd-felt" data-ryd="soeg" aria-label="Ryd søgning" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
       <button id="btn-menu" class="ikon-knap" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
     </header>
@@ -114,7 +115,10 @@
       </form>
       <div class="skille"><span>eller søg på titel / forfatter</span></div>
       <form id="form-soeg" class="raekke">
-        <input id="soeg-input" type="search" placeholder="Titel, forfatter – eller beskriv bogen" aria-label="Søg efter bog" autocomplete="off">
+        <span class="felt-med-ryd">
+          <input id="soeg-input" type="search" placeholder="Titel, forfatter – eller beskriv bogen" aria-label="Søg efter bog" autocomplete="off" enterkeyhint="search">
+          <button type="button" class="ryd-felt" data-ryd="soeg-input" aria-label="Ryd søgefeltet" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+        </span>
         <button class="knap">Søg</button>
       </form>
       <div id="soeg-resultat" class="resultater" aria-live="polite"></div>

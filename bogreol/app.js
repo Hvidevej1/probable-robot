@@ -130,9 +130,30 @@ function skiftFane(fane, rul = true) {
 }
 $('#faner').addEventListener('click', e => {
   const b = e.target.closest('button[data-fane]');
-  if (b) { $('#soeg').value = ''; skiftFane(b.dataset.fane); }
+  if (b) { $('#soeg').value = ''; visRydKnap('soeg'); skiftFane(b.dataset.fane); }
 });
 $('#soeg').addEventListener('input', () => render());
+
+// ✕ i søgefelterne: vises når der står noget; ét tryk (eller Esc) tømmer feltet og resultaterne
+function visRydKnap(id) {
+  const k = document.querySelector(`[data-ryd="${id}"]`);
+  if (k) k.hidden = !document.getElementById(id).value;
+}
+function rydFelt(id) {
+  const f = document.getElementById(id);
+  if (!f.value) return false;
+  f.value = '';
+  f.dispatchEvent(new Event('input', { bubbles: true }));
+  f.focus();
+  return true;
+}
+for (const k of $$('[data-ryd]')) {
+  const id = k.dataset.ryd, f = document.getElementById(id);
+  f.addEventListener('input', () => visRydKnap(id));
+  k.addEventListener('click', () => rydFelt(id));
+  // Esc tømmer feltet (er feltet allerede tomt, lukker Esc dialogen som normalt)
+  f.addEventListener('keydown', e => { if (e.key === 'Escape' && rydFelt(id)) e.preventDefault(); });
+}
 
 // ==================== visning ====================
 function bogKort(b, ekstra = '') {
@@ -525,7 +546,7 @@ $('#indhold').addEventListener('click', async e => {
   const r = t.closest('[data-rapport]');
   if (r) { tilstand.rapport = r.dataset.rapport; gemVisning(); return render(); }
   const sn = t.closest('[data-soeg-nyt]');
-  if (sn) { aabnTilfoej(); $('#soeg-input').value = sn.dataset.soegNyt; $('#form-soeg').requestSubmit(); return; }
+  if (sn) { aabnTilfoej(); $('#soeg-input').value = sn.dataset.soegNyt; visRydKnap('soeg-input'); $('#form-soeg').requestSubmit(); return; }
   if (t.id === 'btn-vaelg') {
     const u = Store.boeger.filter(b => b.hylde === 'reol' && b.laesestatus === 'ulaest');
     const b = u[Math.floor(Math.random() * u.length)];
@@ -533,7 +554,7 @@ $('#indhold').addEventListener('click', async e => {
     return;
   }
   if (t.id === 'btn-del-genvej') return aabnDel();
-  if (t.id === 'btn-ryd-soeg') { $('#soeg').value = ''; return render(); }
+  if (t.id === 'btn-ryd-soeg') { $('#soeg').value = ''; visRydKnap('soeg'); return render(); }
   if (t.id === 'r-csv') { const x = lavRapport(tilstand.rapport); return hentCSV(x, x.filnavn); }
   if (t.id === 'r-print') return udskriv(lavRapport(tilstand.rapport).filnavn);
   if (t.id === 'r-iaar') { const a = new Date().getFullYear(); tilstand.rapportFra = `${a}-01-01`; tilstand.rapportTil = `${a}-12-31`; gemVisning(); return render(); }
@@ -663,6 +684,10 @@ function hyldeFraValg(v) {
 function aabnTilfoej() {
   tilfoejValg = tilstand.fane === 'koeb' ? 'koeb' : tilstand.fane === 'vil' ? 'vil' : 'reol';
   visTilfoejValg();
+  // Start altid med et tomt søgefelt – ikke den forrige søgning
+  $('#soeg-input').value = '';
+  soegForslag.skjul();
+  visRydKnap('soeg-input');
   $('#soeg-resultat').innerHTML = '';
   $('#isbn-input').value = '';
   $('#mange-status').textContent = '';
@@ -1036,7 +1061,7 @@ $('#btn-menu').addEventListener('click', () => {
     .map(([n, t]) => `<div class="tal"><b>${n}</b><span>${t}</span></div>`).join('');
   $('#dlg-menu').showModal();
 });
-$('#m-rapporter').addEventListener('click', () => { $('#dlg-menu').close(); $('#soeg').value = ''; skiftFane('rapporter'); });
+$('#m-rapporter').addEventListener('click', () => { $('#dlg-menu').close(); $('#soeg').value = ''; visRydKnap('soeg'); skiftFane('rapporter'); });
 $('#m-navn').addEventListener('click', async () => {
   const n = prompt('Dit navn', Store.profil?.navn || '');
   if (n === null || !n.trim()) return;

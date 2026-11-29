@@ -483,3 +483,13 @@ body.support-tilstand .top { border-top: 4px solid var(--guld); }
   display: inline-block; min-width: 3.6rem; font-size: .78rem; font-weight: 650;
   letter-spacing: .02em; text-transform: uppercase; color: var(--dæmpet, #6b635a);
 }
+
+/* ---------- ✕ i søgefelter ---------- */
+input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; display: none; }
+.ryd-felt { flex: none; display: grid; place-items: center; width: 36px; height: 36px; margin-right: -6px; padding: 0; border: 0; border-radius: 50%;
+  background: transparent; color: var(--dæmpet); cursor: pointer; }
+.ryd-felt svg { width: 18px; height: 18px; }
+.ryd-felt:hover { background: var(--flade2); color: var(--blaek); }
+.felt-med-ryd { position: relative; flex: 1; min-width: 0; display: flex; }
+.felt-med-ryd input { flex: 1; min-width: 0; padding-right: 44px; }
+.felt-med-ryd .ryd-felt { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); margin: 0; }
