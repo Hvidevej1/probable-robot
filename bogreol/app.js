@@ -656,7 +656,7 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
       ${aiStatus === 'tænker' ? '<p class="hint ai-taenker">✨ AI tænker over, hvad du mener …</p>' : ''}
       ${aiTilgaengelig && !aiStatus && ordAntal(sidsteQ) >= 1 ? '<button type="button" class="link spoerg-ai">✨ Spørg AI om flere forslag</button>' : ''}
       ${aiBudgetStop ? '<p class="hint">AI-forslag er midlertidigt stoppet. Kontakt en admin. Katalog- og Google-søgning virker stadig.</p>' : ''}
-      ${aiStatus === 'fejl' && !aiBudgetStop ? '<p class="hint">AI-forslag virker ikke lige nu.</p>' : ''}`;
+      ${aiStatus === 'fejl' && !aiBudgetStop && !hurtigStatus ? '<p class="hint">AI-forslag virker ikke lige nu.</p>' : ''}`;
   };
   const spoergAi = async (minSeq) => {
     const qq = sidsteQ;
@@ -667,9 +667,12 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
     if (minSeq !== seq) return;
     if (r?.status === 402 || r?.budget) {
       aiBudgetStop = true; aiTilgaengelig = false; aiStatus = 'fejl'; aiListe = []; aiTolkning = '';
-      return vis();
+      return vis(r.fejl || '');
     }
-    if (!r || r.status !== 200) { aiStatus = 'fejl'; aiListe = []; aiTolkning = ''; return vis(); }
+    if (!r || r.status !== 200) {
+      aiStatus = 'fejl'; aiListe = []; aiTolkning = '';
+      return vis(r?.fejl || (r?.status === 503 ? 'AI-nøglen mangler eller virker ikke i Supabase.' : 'AI-forslag virker ikke lige nu.'));
+    }
     aiCache.set(qq, r);
     aiListe = r.forslag || []; aiTolkning = aiListe.length ? r.tolkning : (r.tolkning ? r.tolkning + ' – men jeg kunne ikke finde et sikkert match.' : '');
     aiStatus = 'færdig'; vis();

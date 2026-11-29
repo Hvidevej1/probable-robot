@@ -174,50 +174,48 @@ async function tjekBudget(): Promise<{ ok: boolean; forbrugt: number; graense: n
 async function meldGraense(forbrugt: number, graense: number) {
   try { await db.rpc("ai_graense_besked", { p_forbrugt: forbrugt, p_graense: graense }); } catch { /* én besked pr. måned – fejl må ikke spærre */ }
 }
-const AI_SKEMA = {
-  type: "object",
-  properties: {
-    tolkning: { type: "string", description: "Kort dansk sætning om hvad brugeren sandsynligvis leder efter" },
-    forslag: {
-      type: "array",
-      items: {
-        type: "object",
-        properties: {
-          titel: { type: "string", description: "Bogens titel, helst den danske udgaves titel hvis den findes" },
-          forfatter: { type: "string" },
-          begrundelse: { type: "string", description: "Højst 12 ord på dansk" },
-        },
-        required: ["titel", "forfatter", "begrundelse"],
-        additionalProperties: false,
-      },
-    },
-  },
-  required: ["tolkning", "forslag"],
-  additionalProperties: false,
-};
 const norm = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N} ]+/gu, " ").replace(/\s+/g, " ").trim();
 const ligner = (a: string, b: string) => { const x = norm(a), y = norm(b); return !!x && !!y && (x.includes(y) || y.includes(x)); };
+
+function udtrækJson(tekst: string): { tolkning: string; forslag: { titel: string; forfatter: string; begrundelse: string }[] } | null {
+  const rå = (tekst || "").trim();
+  const blok = rå.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1] || rå;
+  const start = blok.indexOf("{");
+  const slut = blok.lastIndexOf("}");
+  if (start < 0 || slut <= start) return null;
+  try {
+    const o = JSON.parse(blok.slice(start, slut + 1));
+    return {
+      tolkning: String(o.tolkning || ""),
+      forslag: Array.isArray(o.forslag) ? o.forslag.map((f: any) => ({
+        titel: String(f.titel || "").slice(0, 300),
+        forfatter: String(f.forfatter || "").slice(0, 200),
+        begrundelse: String(f.begrundelse || "").slice(0, 120),
+      })).filter((f: { titel: string }) => f.titel) : [],
+    };
+  } catch { return null; }
+}
 
 async function aiForslag(tekst: string, kandidater: Forslag[]): Promise<{ status: number; tolkning: string; forslag: Forslag[]; forbrug?: Forbrug; afvist?: boolean }> {
   if (!ai) return { status: 503, tolkning: "", forslag: [] as Forslag[] };
   const liste = kandidater.slice(0, 12).map((k, i) => `${i + 1}. ${k.titel} – ${k.forfattere.join(", ")}${k.udgivet ? ` (${k.udgivet.slice(0, 4)})` : ""}`).join("\n");
-  const svar = await ai.beta.messages.create({
+  // Simpelt messages.create (uden beta/fallbacks) – mere robust i Edge Functions
+  const svar = await ai.messages.create({
     model: AI_MODEL,
-    max_tokens: 2000,
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
-    output_config: { effort: "low", format: { type: "json_schema", schema: AI_SKEMA } },
+    max_tokens: 1500,
+    output_config: { effort: "low" },
     system:
       "Du hjælper en dansk læser med at finde den bog, hun tænker på, ud fra en løs beskrivelse, et titelbid, en stavefejl eller en handling. " +
       "Foreslå 1-5 rigtige, udgivne bøger, mest sandsynlige først. Brug den danske titel, hvis bogen findes på dansk. " +
-      "Opfind aldrig titler. Er du i tvivl, så foreslå færre. Søgeresultater fra kataloget og Google står nedenfor, hvis der er nogen; brug dem, når de passer.",
+      "Opfind aldrig titler. Er du i tvivl, så foreslå færre. Søgeresultater fra kataloget og Google står nedenfor, hvis der er nogen; brug dem, når de passer. " +
+      "Svar KUN med JSON (ingen markdown): {\"tolkning\":\"kort dansk sætning\",\"forslag\":[{\"titel\":\"...\",\"forfatter\":\"...\",\"begrundelse\":\"højst 12 ord\"}]}",
     messages: [{ role: "user", content: `Brugeren skrev: "${tekst.slice(0, 300)}"\n\nSøgeresultater:\n${liste || "(ingen)"}` }],
-  } as any);
+  });
   const forbrug = forbrugAf(svar);
   if ((svar as any).stop_reason === "refusal") return { status: 200, tolkning: "", forslag: [], forbrug, afvist: true };
   const tekstBlok = (svar.content as any[]).find((b) => b.type === "text");
-  let res: { tolkning: string; forslag: { titel: string; forfatter: string; begrundelse: string }[] };
-  try { res = JSON.parse(tekstBlok?.text || "{}"); } catch { return { status: 200, tolkning: "", forslag: [], forbrug }; }
+  const res = udtrækJson(tekstBlok?.text || "");
+  if (!res) return { status: 200, tolkning: "", forslag: [], forbrug };
 
   // Kontrollér hvert forslag: først mod kandidaterne/kataloget, ellers mod Google. Uden kontrol – intet forslag.
   const kontrolleret: Forslag[] = [];
@@ -267,7 +265,14 @@ Deno.serve(async (req) => {
     const alle = [...k];
     for (const x of fraG) if (!alle.some((y) => (x.isbn && y.isbn === x.isbn) || (ligner(y.titel, x.titel) && y.forfattere.some((a) => x.forfattere.some((b) => ligner(a, b)))))) alle.push(x);
     const budget = ai ? await tjekBudget() : { ok: false, forbrugt: 0, graense: 0 };
-    return json({ status: 200, forslag: alle.slice(0, 10), google: g.status, ai: !!ai && budget.ok, budget: !!ai && !budget.ok });
+    return json({
+      status: 200,
+      forslag: alle.slice(0, 10),
+      google: g.status,
+      ai: !!ai && budget.ok,
+      budget: !!ai && !budget.ok,
+      ai_konfigureret: !!ai,
+    });
   }
 
   if (typeof body.ai === "string") {
@@ -275,7 +280,10 @@ Deno.serve(async (req) => {
     if (q.length < 3) return json({ status: 200, tolkning: "", forslag: [] });
     const kandidater: Forslag[] = Array.isArray(body.kandidater) ? body.kandidater.slice(0, 12).filter((x: Forslag) => x && typeof x.titel === "string")
       .map((x: Forslag) => ({ ...x, titel: String(x.titel).slice(0, 300), forfattere: (x.forfattere || []).map(String).slice(0, 10) })) : [];
-    if (!ai) return json({ status: 503, tolkning: "", forslag: [], fejl: "AI er ikke sat op endnu." });
+    if (!ai) {
+      console.error("bogopslag: ANTHROPIC_API_KEY mangler i Edge Function secrets");
+      return json({ status: 503, tolkning: "", forslag: [], fejl: "AI-nøglen mangler i Supabase (ANTHROPIC_API_KEY)." });
+    }
     const budget = await tjekBudget();
     if (!budget.ok) {
       await meldGraense(budget.forbrugt, budget.graense);
@@ -293,10 +301,12 @@ Deno.serve(async (req) => {
       await logForbrug(u.user.id, r.forbrug || {}, r.afvist ? "afvist" : r.forslag.length ? "ok" : "ingen", r.forslag.length, Date.now() - start);
       return json({ status: r.status, tolkning: r.tolkning, forslag: r.forslag });
     } catch (e) {
-      await logForbrug(u.user.id, {}, "fejl", 0, Date.now() - start);
-      if (e instanceof Anthropic.RateLimitError) return json({ status: 429, tolkning: "", forslag: [] });
-      if (e instanceof Anthropic.AuthenticationError) return json({ status: 503, tolkning: "", forslag: [] });
-      return json({ status: 502, tolkning: "", forslag: [] });
+      const msg = e instanceof Error ? e.message : String(e);
+      console.error("bogopslag AI-fejl:", msg);
+      await logForbrug(u.user.id, { model: AI_MODEL }, "fejl", 0, Date.now() - start);
+      if (e instanceof Anthropic.RateLimitError) return json({ status: 429, tolkning: "", forslag: [], fejl: "Claude har midlertidigt for travlt. Prøv om lidt." });
+      if (e instanceof Anthropic.AuthenticationError) return json({ status: 503, tolkning: "", forslag: [], fejl: "AI-nøglen virker ikke. Tjek ANTHROPIC_API_KEY i Supabase." });
+      return json({ status: 502, tolkning: "", forslag: [], fejl: "AI-fejl: " + msg.slice(0, 160) });
     }
   }
 
