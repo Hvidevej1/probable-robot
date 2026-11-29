@@ -55,34 +55,78 @@ const noegle = (v: Bind) => {
   const isbn = (i.industryIdentifiers || []).find((x: any) => x.type === "ISBN_13")?.identifier;
   return { isbn, tf: `${norm(String(i.title || ""))}|${norm(String((i.authors || [])[0] || ""))}` };
 };
+// Relevans: hvert søgeord skal være begyndelsen af et ord i titel eller forfatter ("nis ja" passer på "Nis Jakob").
+// Google matcher ellers på bøgernes indhold og giver gamle latinske/franske værker.
+// Lydlig normalisering (som katalog_lyd i databasen): Jacob = Jakob, Christoffer = Kristofer, Philip = Filip.
+const lyd = (w: string) => w.replace(/ph/g, "f").replace(/th/g, "t").replace(/ch/g, "k").replace(/c/g, "k").replace(/q/g, "k")
+  .replace(/w/g, "v").replace(/z/g, "s").replace(/x/g, "ks").replace(/(.)\1+/g, "$1");
+// Afstand mellem to ord (antal bogstaver der skal rettes) – til stavefejl som "Rilay" for "Riley"
+function afstand(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let forrige = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const nu = [i];
+    for (let j = 1; j <= b.length; j++) nu[j] = Math.min(forrige[j] + 1, nu[j - 1] + 1, forrige[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    forrige = nu;
+  }
+  return forrige[b.length];
+}
+const tilladt = (w: string) => w.length >= 8 ? 2 : w.length >= 4 ? 1 : 0;
+const passerPaa = (q: string) => {
+  const ordene = norm(q).split(" ").filter((w) => w.length >= 2).map(lyd);
+  // Hele ord (med små stavefejl), undtagen det sidste, som man måske er ved at skrive ("nis ja" passer ikke på "Nissan … Jan")
+  return (tekst: string) => {
+    const ord = norm(tekst).split(" ").map(lyd);
+    return ordene.every((w, i) => ord.some((o) => {
+      if (o === w || afstand(w, o) <= tilladt(w)) return true;
+      return i === ordene.length - 1 && (o.startsWith(w) || (w.length >= 4 && afstand(w, o.slice(0, w.length)) <= 1));
+    }));
+  };
+};
+const bindTekst = (v: Bind) => { const i = v.volumeInfo as any; return `${i.title || ""} ${i.subtitle || ""} ${(i.authors || []).join(" ")}`; };
 async function googleDanskFoerst(q: string, max: number) {
   if (/^isbn:/i.test(q)) return google(q, max);
-  const da = await google(q, max, "da");
-  const items: Bind[] = da.data?.items || [];
-  if (items.length >= Math.ceil(max / 2)) return da;
   const ord = q.replace(/\b(intitle|inauthor|inpublisher|subject):/gi, " ").replace(/\s+/g, " ").trim();
+  const passer = passerPaa(ord);
+  const da = await google(q, Math.max(max, 20), "da");
+  const items: Bind[] = (da.data?.items || []).filter((v: Bind) => passer(bindTekst(v))).slice(0, max);
+  if (items.length >= Math.ceil(max / 2)) return { status: 200, data: { kind: "books#volumes", totalItems: items.length, items } };
   const butik = ord.length >= 2 ? await butikSoeg(ord, max).catch(() => [] as Bind[]) : [];
   const set = items.map(noegle);
   const samlet = [...items];
   for (const b of butik) {
     const k = noegle(b);
-    if (set.some((x) => (k.isbn && x.isbn === k.isbn) || x.tf === k.tf)) continue;
+    const titelDel = (tf: string) => tf.split("|")[0];
+    if (set.some((x) => (k.isbn && x.isbn === k.isbn) || x.tf === k.tf ||
+      (titelDel(x.tf) === titelDel(k.tf) && (x.tf.endsWith("|") || k.tf.endsWith("|"))))) continue;
     set.push(k); samlet.push(b);
   }
   if (samlet.length) return { status: 200, data: { kind: "books#volumes", totalItems: samlet.length, items: samlet.slice(0, max) } };
-  return google(q, max); // intet på dansk nogen steder – så andre sprog
+  // intet på dansk nogen steder – så andre sprog, men stadig kun relevante træf
+  const alle = await google(q, Math.max(max, 20));
+  if (!alle.data) return da.status === 429 ? da : alle;
+  const rel = (alle.data.items || []).filter((v: Bind) => passer(bindTekst(v))).slice(0, max);
+  return { status: 200, data: { kind: "books#volumes", totalItems: rel.length, items: rel } };
 }
 
 // Titelsøgning hos de danske boghandlere – i samme form som Google, så appen kan vise dem på samme liste.
 const slug = (t: string) => t.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 async function butikSoeg(q: string, max: number): Promise<Bind[]> {
-  const hent = (base: string) => fetch(`${base}/search/suggest.json?q=${encodeURIComponent(q)}&resources%5Btype%5D=product&resources%5Blimit%5D=${Math.min(max, 10)}`,
+  const hent1 = (base: string, v: string) => fetch(`${base}/search/suggest.json?q=${encodeURIComponent(v)}&resources%5Btype%5D=product&resources%5Blimit%5D=${Math.min(max, 10)}`,
     { headers: UA, signal: AbortSignal.timeout(6000) }).then((r) => r.ok ? r.json() : null).catch(() => null);
+  // Butikkerne tåler stavefejl, men ikke at "Jacob" er et rigtigt navn – så c/k-varianterne søges med
+  const varianter = [...new Set([q, q.replace(/c(?=[aouAOU])/g, "k"), q.replace(/k(?=[aouAOU])/g, "c")])];
+  const hent = async (base: string) => {
+    const svar = await Promise.all(varianter.map((v) => hent1(base, v)));
+    const set = new Set<string>();
+    const products = svar.flatMap((r) => r?.resources?.results?.products || []).filter((p: { id: string }) => !set.has(String(p.id)) && set.add(String(p.id)));
+    return { resources: { results: { products } } };
+  };
   const [dbh, bi] = await Promise.all([hent(DBH), hent("https://www.bog-ide.dk")]);
   const ud: Bind[] = [];
-  // Kun relevante træf: alle søgeord (3+ bogstaver) skal stå i titel eller forfatter
-  const ordene = norm(q).split(" ").filter((w) => w.length >= 3);
-  const relevant = (titel: string, forf: string[]) => { const h = norm(`${titel} ${forf.join(" ")}`); return ordene.every((w) => h.includes(w)); };
+  // Kun relevante træf: alle søgeord skal passe på titel eller forfatter
+  const passer = passerPaa(q);
+  const relevant = (titel: string, forf: string[]) => passer(`${titel} ${forf.join(" ")}`);
   const bind = (id: string, titel: string, forfattere: string[], billede: string, isbn: string, kilde: string): Bind => ({
     id, kilde,
     volumeInfo: {
@@ -96,7 +140,7 @@ async function butikSoeg(q: string, max: number): Promise<Bind[]> {
     const titel = paenTitel(String(p.title || "").replace(/\s+-\s+NEW LOOK$/i, "").trim());
     if (!titel) continue;
     const img = String(p.image || "").replace(/^\/\//, "https://").replace(/^http:/, "https:");
-    const isbn = (img.match(/\/files\/(97[89]\d{10})_/) || [])[1] || "";
+    const isbn = (img.match(/\/files\/(97[89]\d{10})[_.]/) || [])[1] || "";
     const forf = ([] as string[]).concat(p.tags || []).filter((t) => /^Author:/i.test(t)).map((t) => t.replace(/^Author:\s*/i, "").trim());
     if (!forf.length || !relevant(titel, forf)) continue; // uden forfatter er det typisk spil/puslespil
     ud.push(bind(`dbh-${p.id}`, titel, forf, img ? `${img.split("?")[0]}?width=300` : "", isbn, "Din Boghandel"));
