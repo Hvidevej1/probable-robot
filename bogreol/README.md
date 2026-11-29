@@ -8,7 +8,7 @@ Appen er almindelige websider uden byggetrin og ligger i sin egen mappe (`bogreo
 **Adresse (når den er lagt op):** https://hyldest.hrc-fotos.dk · admin: https://hyldest.hrc-fotos.dk/admin.html
 
 ## Status for opsætningen
-- **Vercel:** projektet `hyldest` (Root Directory `bogreol`) med domænet `hyldest.hrc-fotos.dk`.
+- **Vercel:** projektet `hyldest` (Root Directory `bogreol`) med domænet `hyldest.hrc-fotos.dk`. Produktionsgren: `claude/bogreol-app-user-management-8tbcju`, så hver push udrulles automatisk.
 - **DNS (Simply):** CNAME `hyldest` → `cname.vercel-dns.com`. Den midlertidige `exlibris`-post er fjernet igen.
 - **Database:** Supabase-projektet **Hyldest** (`ebpdaxkrquuffagmjgqt`, Frankfurt) har tabeller, adgangsregler og Edge Function `brugere`. For at frigøre pladsen blev *medicin app*-projektet pauset den 29. nov. 2026; det kan startes igen i Supabase.
 - **Brugere:** den første admin og Marlene indsættes i databasen ved opsætningen. E-mails lægges aldrig i dette repository.
