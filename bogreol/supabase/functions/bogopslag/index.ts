@@ -158,6 +158,22 @@ async function logForbrug(bruger: string, f: Partial<Forbrug>, resultat: string,
       cache_laes: f.cache_laes || 0, cache_skriv: f.cache_skriv || 0, pris_usd: f.pris_usd || 0, resultat, forslag, ms });
   } catch { /* statistikken må ikke spærre forslagene */ }
 }
+// Reserve til det dyreste forventede kald (~max_tokens-ud), før Anthropic kontaktes.
+const AI_RESERVE_USD = 0.045;
+async function tjekBudget(): Promise<{ ok: boolean; forbrugt: number; graense: number }> {
+  try {
+    const { data } = await db.rpc("ai_budget");
+    const r = Array.isArray(data) ? data[0] : data;
+    const forbrugt = Number(r?.forbrugt ?? 0);
+    const graense = Number(r?.graense ?? 3);
+    return { ok: forbrugt + AI_RESERVE_USD <= graense, forbrugt, graense };
+  } catch {
+    return { ok: true, forbrugt: 0, graense: 3 }; // hellere tillade end at spærre ved midlertidig DB-fejl
+  }
+}
+async function meldGraense(forbrugt: number, graense: number) {
+  try { await db.rpc("ai_graense_besked", { p_forbrugt: forbrugt, p_graense: graense }); } catch { /* én besked pr. måned – fejl må ikke spærre */ }
+}
 const AI_SKEMA = {
   type: "object",
   properties: {
@@ -250,7 +266,8 @@ Deno.serve(async (req) => {
     const fraG = (g.data?.items || []).map(fraGoogle).filter(Boolean) as Forslag[];
     const alle = [...k];
     for (const x of fraG) if (!alle.some((y) => (x.isbn && y.isbn === x.isbn) || (ligner(y.titel, x.titel) && y.forfattere.some((a) => x.forfattere.some((b) => ligner(a, b)))))) alle.push(x);
-    return json({ status: 200, forslag: alle.slice(0, 10), google: g.status, ai: !!ai });
+    const budget = ai ? await tjekBudget() : { ok: false, forbrugt: 0, graense: 0 };
+    return json({ status: 200, forslag: alle.slice(0, 10), google: g.status, ai: !!ai && budget.ok, budget: !!ai && !budget.ok });
   }
 
   if (typeof body.ai === "string") {
@@ -258,7 +275,18 @@ Deno.serve(async (req) => {
     if (q.length < 3) return json({ status: 200, tolkning: "", forslag: [] });
     const kandidater: Forslag[] = Array.isArray(body.kandidater) ? body.kandidater.slice(0, 12).filter((x: Forslag) => x && typeof x.titel === "string")
       .map((x: Forslag) => ({ ...x, titel: String(x.titel).slice(0, 300), forfattere: (x.forfattere || []).map(String).slice(0, 10) })) : [];
-    if (!ai) return json({ status: 503, tolkning: "", forslag: [] });
+    if (!ai) return json({ status: 503, tolkning: "", forslag: [], fejl: "AI er ikke sat op endnu." });
+    const budget = await tjekBudget();
+    if (!budget.ok) {
+      await meldGraense(budget.forbrugt, budget.graense);
+      return json({
+        status: 402,
+        tolkning: "",
+        forslag: [],
+        budget: true,
+        fejl: "AI-forslag er midlertidigt stoppet. Kontakt en admin.",
+      });
+    }
     const start = Date.now();
     try {
       const r = await aiForslag(q, kandidater);

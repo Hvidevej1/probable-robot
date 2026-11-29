@@ -634,15 +634,15 @@ const ordAntal = q => q.trim().split(/\s+/).filter(Boolean).length;
 async function hurtigeForslag(q) {
   if (!Store.demo) {
     const r = await Store.forslag(q).catch(() => null);
-    if (r && Array.isArray(r.forslag)) return { liste: r.forslag, ai: !!r.ai, kvote: r.google === 429 };
+    if (r && Array.isArray(r.forslag)) return { liste: r.forslag, ai: !!r.ai, budget: !!r.budget, kvote: r.google === 429 };
   }
   const g = await ISBN.soeg(q);
-  return { liste: g.map(b => ({ ...b, kilde: 'Google Books' })), ai: false, kvote: ISBN.status.google === 'kvote' };
+  return { liste: g.map(b => ({ ...b, kilde: 'Google Books' })), ai: false, budget: false, kvote: ISBN.status.google === 'kvote' };
 }
 
 // Forbinder et eller flere inputfelter med en forslagsliste
 function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst = '' }) {
-  let seq = 0, liste = [], aiListe = [], aiTolkning = '', aiTilgaengelig = false, aiStatus = '', sidsteQ = '', tidsur, aiTidsur;
+  let seq = 0, liste = [], aiListe = [], aiTolkning = '', aiTilgaengelig = false, aiBudgetStop = false, aiStatus = '', sidsteQ = '', tidsur, aiTidsur;
   const aiCache = new Map();
   const vis = (hurtigStatus = '') => {
     const alle = [...aiListe, ...liste.filter(x => !aiListe.some(a => (a.isbn && a.isbn === x.isbn) || a.titel === x.titel))];
@@ -655,7 +655,8 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
       ${hurtigStatus ? `<p class="hint">${esc(hurtigStatus)}</p>` : ''}
       ${aiStatus === 'tænker' ? '<p class="hint ai-taenker">✨ AI tænker over, hvad du mener …</p>' : ''}
       ${aiTilgaengelig && !aiStatus && ordAntal(sidsteQ) >= 1 ? '<button type="button" class="link spoerg-ai">✨ Spørg AI om flere forslag</button>' : ''}
-      ${aiStatus === 'fejl' ? '<p class="hint">AI-forslag virker ikke lige nu.</p>' : ''}`;
+      ${aiBudgetStop ? '<p class="hint">AI-forslag er midlertidigt stoppet. Kontakt en admin. Katalog- og Google-søgning virker stadig.</p>' : ''}
+      ${aiStatus === 'fejl' && !aiBudgetStop ? '<p class="hint">AI-forslag virker ikke lige nu.</p>' : ''}`;
   };
   const spoergAi = async (minSeq) => {
     const qq = sidsteQ;
@@ -664,6 +665,10 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
     aiStatus = 'tænker'; vis();
     const r = await Store.aiForslag(qq, liste.slice(0, 12)).catch(() => null);
     if (minSeq !== seq) return;
+    if (r?.status === 402 || r?.budget) {
+      aiBudgetStop = true; aiTilgaengelig = false; aiStatus = 'fejl'; aiListe = []; aiTolkning = '';
+      return vis();
+    }
     if (!r || r.status !== 200) { aiStatus = 'fejl'; aiListe = []; aiTolkning = ''; return vis(); }
     aiCache.set(qq, r);
     aiListe = r.forslag || []; aiTolkning = aiListe.length ? r.tolkning : (r.tolkning ? r.tolkning + ' – men jeg kunne ikke finde et sikkert match.' : '');
@@ -676,11 +681,11 @@ function forslagsLister({ felter, boks, q, vaelg, aktiv = () => true, tomTekst =
     if (qq.length < 3) { sidsteQ = ''; liste = []; aiListe = []; aiTolkning = ''; aiStatus = ''; return vis(); }
     const køre = async () => {
       const mit = ++seq;
-      sidsteQ = qq; aiListe = []; aiTolkning = ''; aiStatus = '';
+      sidsteQ = qq; aiListe = []; aiTolkning = ''; aiStatus = ''; aiBudgetStop = false;
       vis('Søger …');
       const r = await hurtigeForslag(qq);
       if (mit !== seq) return;
-      liste = r.liste; aiTilgaengelig = r.ai;
+      liste = r.liste; aiTilgaengelig = r.ai; aiBudgetStop = !!r.budget;
       vis(r.kvote && !liste.length ? 'Google Books har nået sin grænse for i dag.' : '');
       // AI af sig selv ved løse beskrivelser (mange ord) eller ingen hits – ellers via knappen
       if (aiTilgaengelig && (medAi || ordAntal(qq) >= 3 || !liste.length)) aiTidsur = setTimeout(() => spoergAi(mit), medAi ? 0 : 900);
