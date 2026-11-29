@@ -95,7 +95,8 @@ async function googleDanskFoerst(q: string, max: number) {
   const da = await google(q, Math.max(max, 20), "da");
   const items: Bind[] = (da.data?.items || []).filter((v: Bind) => passer(bindTekst(v))).slice(0, max);
   if (items.length >= Math.ceil(max / 2)) return { status: 200, data: { kind: "books#volumes", totalItems: items.length, items } };
-  const butik = ord.length >= 2 ? await butikSoeg(ord, max).catch(() => [] as Bind[]) : [];
+  const sidste = norm(ord).split(" ").pop() || "";
+  const butik = sidste.length >= 3 ? await butikSoeg(ord, max).catch(() => [] as Bind[]) : [];
   const set = items.map(noegle);
   const samlet = [...items];
   for (const b of butik) {
@@ -115,7 +116,17 @@ async function googleDanskFoerst(q: string, max: number) {
 
 // Titelsøgning hos de danske boghandlere – i samme form som Google, så appen kan vise dem på samme liste.
 const slug = (t: string) => t.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa").normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const butikCache = new Map<string, { t: number; ud: Bind[] }>();
 async function butikSoeg(q: string, max: number): Promise<Bind[]> {
+  const nKey = `${norm(q)}|${max}`;
+  const c = butikCache.get(nKey);
+  if (c && Date.now() - c.t < 15 * 60_000) return c.ud;
+  const ud = await butikSoegFrisk(q, max);
+  if (butikCache.size > 300) butikCache.delete(butikCache.keys().next().value!);
+  butikCache.set(nKey, { t: Date.now(), ud });
+  return ud;
+}
+async function butikSoegFrisk(q: string, max: number): Promise<Bind[]> {
   const hent1 = (base: string, v: string) => fetch(`${base}/search/suggest.json?q=${encodeURIComponent(v)}&resources%5Btype%5D=product&resources%5Blimit%5D=${Math.min(max, 10)}`,
     { headers: UA, signal: AbortSignal.timeout(6000) }).then((r) => r.ok ? r.json() : null).catch(() => null);
   // Butikkerne tåler stavefejl, men ikke at "Jacob" er et rigtigt navn – så c/k-varianterne søges med
@@ -517,6 +528,12 @@ Deno.serve(async (req) => {
     if (q.length < 2) return json({ status: 200, forslag: [] });
     const [k, g] = await Promise.all([katalogSoeg(q, 6), googleDanskFoerst(q, 8)]);
     const fraG = (g.data?.items || []).map(fraGoogle).filter(Boolean) as Forslag[];
+    // Halvt skrevet navn ("Nis ja"): kender kataloget forfatteren, søges butikkerne på det fulde navn ("Nis Jakob")
+    if (fraG.length < 4) {
+      const passer = passerPaa(q);
+      const navn = k.flatMap((x) => x.forfattere).find((n) => passer(n) && norm(n) !== norm(q));
+      if (navn) for (const b of await butikSoeg(navn, 8).catch(() => [] as Bind[])) { const f = fraGoogle(b); if (f) fraG.push(f); }
+    }
     const alle = [...k];
     for (const x of fraG) if (!alle.some((y) => (x.isbn && y.isbn === x.isbn) || (ligner(y.titel, x.titel) && y.forfattere.some((a) => x.forfattere.some((b) => ligner(a, b)))))) alle.push(x);
     const budget = ai ? await tjekBudget() : { ok: false, forbrugt: 0, graense: 0 };
