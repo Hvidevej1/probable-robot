@@ -423,3 +423,7 @@ body.support-tilstand .top { border-top: 4px solid var(--guld); }
 .spoerg-ai { align-self: flex-start; padding: 4px 0; }
 .katalog-tilbud { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; border-radius: 12px; border: 1px dashed var(--linje); background: var(--papir); font-size: .9rem; }
 .katalog-tilbud span { flex: 1; min-width: 200px; }
+
+.ai-forbrug-kort { width: 100%; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; text-align: left; margin: 4px 0 8px;
+  padding: 12px 14px; border-radius: var(--r); border: 1px solid var(--linje); background: color-mix(in srgb, var(--guld) 12%, var(--flade)); color: inherit; cursor: pointer; font: inherit; }
+.ai-forbrug-kort small { color: var(--dæmpet); }

@@ -77,6 +77,13 @@ export const Store = {
     som = data;
     return som;
   },
+  // AI-forbrug (tokens og pris pr. AI-forslag) – kun admin kan læse
+  async aiForbrug(graense = 5000) {
+    if (demo) return [];
+    const { data, error } = await sb.from('ai_forbrug').select('tid, bruger, model, input_tokens, output_tokens, cache_laes, cache_skriv, pris_usd, resultat, forslag, ms').order('tid', { ascending: false }).limit(graense);
+    if (error) throw new Error(fejlTekst(error));
+    return data;
+  },
   async adminLog(graense = 300) {
     if (demo) return [];
     const { data, error } = await sb.from('admin_log').select('tid, admin, bruger, handling, titel, felter').order('tid', { ascending: false }).limit(graense);

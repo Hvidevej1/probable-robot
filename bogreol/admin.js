@@ -7,7 +7,9 @@ const tilstand = { fane: 'oversigt', rapport: 'brugere' };
 let brugere = [];       // fra admin_oversigt()
 let invitationer = [];  // alle invitationer
 let adminLog = [];      // admin-rettelser i brugernes bøger
+let aiForbrug = [];     // ét element pr. AI-forslag (tokens, pris)
 
+const usd = n => '$' + Number(n || 0).toFixed(Number(n) > 0 && Number(n) < 0.01 ? 4 : 2).replace('.', ',');
 const dato = s => (s ? visDato(String(s).slice(0, 10)) : '');
 const dageSiden = s => (s ? Math.floor((Date.now() - new Date(s)) / 864e5) : Infinity);
 const sidst = s => {
@@ -40,7 +42,8 @@ function ingen(tekst) {
 async function hent() {
   try {
     if (Store.demo) await Store.hent();
-    const [o, b, l] = await Promise.all([Store.adminOversigt(), Store.brugere(), Store.adminLog().catch(() => [])]);
+    const [o, b, l, f] = await Promise.all([Store.adminOversigt(), Store.brugere(), Store.adminLog().catch(() => []), Store.aiForbrug().catch(() => [])]);
+    aiForbrug = f || [];
     brugere = o || [];
     invitationer = b.invitationer || [];
     adminLog = l || [];
@@ -61,6 +64,15 @@ function render() {
 }
 
 // ---------- oversigt ----------
+function aiKort() {
+  const m = new Date().toISOString().slice(0, 7);
+  const dm = aiForbrug.filter(x => x.tid.slice(0, 7) === m);
+  const pris = dm.reduce((a, x) => a + Number(x.pris_usd || 0), 0);
+  const ialt = aiForbrug.reduce((a, x) => a + Number(x.pris_usd || 0), 0);
+  return `<button class="ai-forbrug-kort" data-rapport-gaa="aiforbrug">
+    <span>✨ <b>AI-forbrug denne måned:</b> ${dm.length} opslag · ${usd(pris)}</span>
+    <small>I alt ${aiForbrug.length} opslag · ${usd(ialt)} · se rapport ›</small></button>`;
+}
 function renderOversigt() {
   const sum = f => brugere.reduce((s, b) => s + Number(b[f] || 0), 0);
   const aktive = brugere.filter(b => dageSiden(b.sidst_logget_ind) <= 30).length;
@@ -75,6 +87,7 @@ function renderOversigt() {
       <button data-gaa="brugere" style="--f: var(--guld)"><b>${ventende.length}</b><span>Ventende invitationer</span><small>ikke sendt eller ikke logget ind endnu</small></button>
       <button data-gaa="rapporter" style="--f: var(--accent)"><b>${sum('boeger')}</b><span>Bøger i alt</span><small>${sum('laest_i_aar')} læst i ${aar}</small></button>
     </div>
+    ${aiKort()}
     <div class="paneler">
       <section class="panel">
         <div class="sektion-titel"><h2>Brugere</h2><button class="link" data-gaa="brugere">Styr brugere</button></div>
@@ -230,6 +243,7 @@ const RAPPORTER = [
   { id: 'aktivitet', navn: 'Aktivitet', tekst: 'Hvornår hver bruger sidst loggede ind og rettede noget' },
   { id: 'invitationer', navn: 'Invitationer', tekst: 'Alle invitationer – brugt og ventende' },
   { id: 'adminlog', navn: 'Admin-rettelser', tekst: 'Hvad admin har gemt, rettet og slettet i brugernes reoler' },
+  { id: 'aiforbrug', navn: 'AI-forbrug', tekst: 'AI-forslag pr. måned og bruger: antal, tokens og pris' },
 ];
 const FELTNAVN = { titel: 'titel', undertitel: 'undertitel', originaltitel: 'originaltitel', forfattere: 'forfatter', forlag: 'forlag', udgivet: 'udgivet', udgave: 'udgave',
   format: 'format', sider: 'sider', sprog: 'sprog', serie: 'serie', serie_nr: 'nr. i serien', beskrivelse: 'beskrivelse', cover: 'cover', hylde: 'hvor', laesestatus: 'læsning',
@@ -237,6 +251,34 @@ const FELTNAVN = { titel: 'titel', undertitel: 'undertitel', originaltitel: 'ori
 function lavRapport() {
   const udtrukket = `Udtrukket ${visDato(iDag())}`;
   const sum = f => brugere.reduce((s, b) => s + Number(b[f] || 0), 0);
+  if (tilstand.rapport === 'aiforbrug') {
+    const navn = id => brugere.find(b => b.id === id)?.navn || '(fjernet)';
+    const grupper = new Map();
+    for (const x of aiForbrug) {
+      const noegle = `${x.tid.slice(0, 7)}|${x.bruger || ''}`;
+      const g = grupper.get(noegle) || { maaned: x.tid.slice(0, 7), bruger: x.bruger, opslag: 0, med: 0, ind: 0, ud: 0, pris: 0, ms: 0, fejl: 0 };
+      g.opslag++;
+      if (x.resultat === 'ok') g.med++;
+      if (x.resultat === 'fejl' || x.resultat === 'afvist') g.fejl++;
+      g.ind += x.input_tokens + x.cache_laes + x.cache_skriv; g.ud += x.output_tokens; g.pris += Number(x.pris_usd || 0); g.ms += x.ms || 0;
+      grupper.set(noegle, g);
+    }
+    const MDN = ['januar', 'februar', 'marts', 'april', 'maj', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'december'];
+    const raekker = [...grupper.values()].sort((a, b) => b.maaned.localeCompare(a.maaned) || b.pris - a.pris).map(g => ({
+      maaned: `${MDN[Number(g.maaned.slice(5, 7)) - 1]} ${g.maaned.slice(0, 4)}`, bruger: navn(g.bruger), opslag: g.opslag, med: g.med, fejl: g.fejl,
+      ind: g.ind.toLocaleString('da-DK'), ud: g.ud.toLocaleString('da-DK'), snit: g.opslag ? usd(g.pris / g.opslag) : '', pris: usd(g.pris),
+      tid: g.opslag ? `${(g.ms / g.opslag / 1000).toFixed(1).replace('.', ',')} s` : '',
+    }));
+    const alt = aiForbrug.reduce((a, x) => ({ n: a.n + 1, ind: a.ind + x.input_tokens + x.cache_laes + x.cache_skriv, ud: a.ud + x.output_tokens, pris: a.pris + Number(x.pris_usd || 0) }), { n: 0, ind: 0, ud: 0, pris: 0 });
+    return {
+      titel: 'AI-forbrug', undertitel: `${alt.n} AI-opslag i alt · ${usd(alt.pris)} · beregnet ud fra Anthropics listepriser – den endelige regning står i Anthropic Console · ${udtrukket}`,
+      filnavn: `hyldest-ai-forbrug-${iDag()}`,
+      kolonner: [{ navn: 'Måned', felt: 'maaned' }, { navn: 'Bruger', felt: 'bruger' }, { navn: 'Opslag', felt: 'opslag', tal: true }, { navn: 'Med forslag', felt: 'med', tal: true },
+        { navn: 'Fejl/afvist', felt: 'fejl', tal: true }, { navn: 'Tokens ind', felt: 'ind', tal: true }, { navn: 'Tokens ud', felt: 'ud', tal: true },
+        { navn: 'Pris pr. opslag', felt: 'snit', tal: true }, { navn: 'Pris', felt: 'pris', tal: true }, { navn: 'Svartid', felt: 'tid', tal: true }],
+      raekker, fod: raekker.length ? { maaned: 'I alt', opslag: alt.n, ind: alt.ind.toLocaleString('da-DK'), ud: alt.ud.toLocaleString('da-DK'), pris: usd(alt.pris) } : null,
+    };
+  }
   if (tilstand.rapport === 'adminlog') {
     const navn = id => brugere.find(b => b.id === id)?.navn || '(fjernet)';
     const tid = t => { const d = new Date(t); return `${visDato(t.slice(0, 10))} kl. ${String(d.getHours()).padStart(2, '0')}.${String(d.getMinutes()).padStart(2, '0')}`; };
