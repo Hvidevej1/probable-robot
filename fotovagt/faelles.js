@@ -1124,6 +1124,90 @@ function vejrHtml(h, d) {
   return `<p><b>Vejret:</b> ${esc(vejrTekst(v))} <small>(met.no)</small></p>
     ${fare.map(f => `<p class="vejr-fare">⚠️ ${esc(f)}</p>`).join('')}`;
 }
+// "Styrker sendt" (fx fra 112Meldinger): "Autosprøjte - Stoholm - 4 brandmænd", "Tankvogn Stoholm - 2 brandmænd",
+// "ISL - Viborg - 1 ISL". Assistenten læser listen og vurderer, hvad udrykningen fortæller om hændelsen.
+const ENHEDSTYPER = [
+  ['sprøjte', /auto\s?sprøjte|sprøjte|brandbil|slukningsbil/i, '🚒', 'Autosprøjte', 'førsteindsats: slukning, vand og røgdykkere'],
+  ['stige', /drejestige|stige|lift|tårnlift/i, '🪜', 'Stige/lift', 'arbejde i højden – tag, skorsten, redning fra vinduer'],
+  ['tank', /vand\s?tank|tankvogn|tankbil|vandvogn/i, '💧', 'Tankvogn', 'vandforsyning – typisk på landet, hvor der er langt til brandhaner'],
+  ['isl', /\bisl\b|indsatsleder/i, '🧑‍🚒', 'Indsatsleder', 'leder indsatsen på stedet'],
+  ['oc', /\boc\b|operationschef|vagtchef/i, '⭐', 'Operationschef', 'øverste leder – sendes ved store hændelser'],
+  ['redning', /redningsvogn|frigørelse|frigørings|pionér|pioner|højderedning/i, '🛠️', 'Redningsvogn', 'frigørelse, tungt redningsudstyr'],
+  ['miljø', /miljø|kemi|kemikalie|cbrn|olie/i, '☣️', 'Miljøvogn', 'farlige stoffer, spild og udslip'],
+  ['båd', /båd|overfladered|dykker/i, '🚤', 'Båd/dykkere', 'redning på vand'],
+  ['mandskab', /mandskab|holdleder|slange|tender|logistik|depot|drone/i, '🚐', 'Støtteenhed', 'ekstra mandskab, slanger, logistik eller drone'],
+  ['ambulance', /ambulance|akutbil|lægebil|paramedic/i, '🚑', 'Ambulance/akutbil', 'patientbehandling'],
+  ['politi', /politi|patrulje/i, '🚓', 'Politi', 'afspærring og efterforskning'],
+];
+export function styrker(h) {
+  const t = String(h?.tekst || ''), i = t.search(/styrker\s+sendt\s*:/i);
+  if (i < 0) return [];
+  const liste = [];
+  for (const linje of t.slice(i).split('\n').slice(1)) {
+    const l = linje.trim(); if (!l) continue;
+    const m = /^(.+?)\s+-\s+(\d+)\s*(.*)$/.exec(l); if (!m) continue;
+    let [, før, n, rolle] = m, navn = før, station = '';
+    const dele = før.split(/\s+-\s+/);
+    if (dele.length >= 2) { navn = dele[0]; station = dele.slice(1).join(' - '); }
+    else { const tm = ENHEDSTYPER.map(x => x[1].exec(før)).find(Boolean); if (tm && tm.index === 0) { navn = tm[0]; station = før.slice(tm[0].length).trim(); } }
+    const type = ENHEDSTYPER.find(x => x[1].test(navn)) || ENHEDSTYPER.find(x => x[1].test(før));
+    liste.push({ navn: navn.trim(), station: station.trim(), mandskab: +n, rolle: rolle.trim(), type: type?.[0] || 'andet', ikon: type?.[2] || '🚒', forklaring: type?.[4] || '' });
+  }
+  return liste;
+}
+export function styrkeAnalyseHtml(h, d) {
+  const s = styrker(h);
+  if (!s.length) return '';
+  const t = `${h.titel || ''}`.toLowerCase(), alt = `${h.titel || ''}\n${h.tekst || ''}`.toLowerCase();
+  const folk = s.reduce((a, x) => a + (x.mandskab || 0), 0);
+  const stationer = [...new Set(s.map(x => x.station).filter(Boolean))];
+  const har = k => s.some(x => x.type === k), antal = k => s.filter(x => x.type === k).length;
+  // Sammenlign med den typiske udrykning for meldingen
+  const prof = (udrykningsprofil(h) || '').toLowerCase();
+  const forventet = [
+    [/sprøjte/.test(prof), 'sprøjte', 'autosprøjte'], [/drejestige/.test(prof), 'stige', 'stige'],
+    [/vandtankvogn/.test(prof), 'tank', 'tankvogn'], [/indsatsleder/.test(prof), 'isl', 'indsatsleder'],
+  ].filter(x => x[0]);
+  const mangler = forventet.filter(([, k]) => !har(k)).map(x => x[2]);
+  const ekstra = s.filter(x => !forventet.some(([, k]) => k === x.type) && x.type !== 'andet').map(x => x.navn.toLowerCase());
+  const sammenlign = !prof ? '' : !mangler.length && !ekstra.length ? 'Svarer til den typiske udrykning for meldingen.'
+    : [ekstra.length ? `Mere end typisk: ${[...new Set(ekstra)].join(', ')}` : '', mangler.length ? `ikke sendt (endnu): ${mangler.join(', ')}` : ''].filter(Boolean).join(' · ') + '.';
+  const størrelse = har('oc') || folk >= 20 || antal('sprøjte') >= 3 ? ['stor', 'Stor udrykning – kan blive en længerevarende hændelse']
+    : folk >= 9 || s.length >= 4 ? ['mellem', 'Fuld førsteudrykning – beredskabet tager meldingen alvorligt']
+    : ['lille', 'Lille udrykning – forventes klaret hurtigt'];
+  // Hvad udrykningen fortæller
+  const tolk = [];
+  const hoved = s.find(x => x.type === 'sprøjte')?.station;
+  if (har('tank')) tolk.push('Tankvogn med: stedet ligger sandsynligvis på landet uden brandhaner tæt på – vandet køres til.');
+  if (har('stige')) {
+    const st = s.find(x => x.type === 'stige');
+    tolk.push(/skorst/.test(t) ? `Stigen skal bruges ved skorstenen: brandfolk arbejder på taget/ved skorstenspiben (inspicere, køle, fjerne sod).${/hårdt tag/.test(t) ? ' Hårdt tag (tegl/eternit) er svært at gå på, så stigen er nødvendig.' : ''}`
+      : 'Stige/lift med: der skal arbejdes i højden (tag, etage eller redning fra vindue).');
+    if (st?.station && hoved && st.station !== hoved) tolk.push(`Stigen kommer fra ${st.station}, sprøjten fra ${hoved} – stigen når typisk frem senere end førsteudrykningen.`);
+  }
+  if (har('isl')) tolk.push(`Indsatsleder${antal('isl') > 1 ? 'e (flere)' : ''} sendt${s.find(x => x.type === 'isl')?.station ? ` fra ${s.find(x => x.type === 'isl').station}` : ''}: indsatsen ledes på stedet.${antal('isl') > 1 ? ' To indsatsledere betyder en større hændelse.' : ''}`);
+  if (antal('sprøjte') >= 2) tolk.push(`${antal('sprøjte')} sprøjter: flere hold røgdykkere/slukning – større brand eller risiko for spredning.`);
+  if (har('redning')) tolk.push('Redningsvogn: der kan være fastklemte eller behov for tungt redningsudstyr.');
+  if (har('miljø')) tolk.push('Miljøenhed: mulige farlige stoffer – hold afstand og stå vindop.');
+  if (stationer.length >= 3) tolk.push(`Enheder fra ${stationer.length} stationer – beredskabet trækker på flere områder.`);
+  // Udvikling og fotografen
+  const udv = [];
+  if (/skorst/.test(t)) udv.push('Skorstensbrande er oftest overstået på 30–60 min. De kan udvikle sig, hvis ilden når tagkonstruktionen (gnister, revner i skorstenen) – så kommer der typisk flere enheder til.');
+  else if (/bygn|villa|brand i/.test(t)) udv.push('Kommer der flere sprøjter eller assistance til, er branden ved at udvikle sig.');
+  if (h.vejr?.vind >= 8 || h.vejr?.stoed >= 14) udv.push(`Blæst (${komma(h.vejr.vind)} m/s${h.vejr.stoed ? `, stød ${komma(h.vejr.stoed)}` : ''}) øger risikoen for gnistregn og spredning.`);
+  const foto = [];
+  if (har('stige')) foto.push('Stigen rejst ved bygningen giver det stærkeste motiv – især i mørke med projektører og blink.');
+  if (har('tank')) foto.push('Tankvognen holder ofte på vejen med slanger ind til stedet – vis vandforsyningen i oversigtsbilledet.');
+  if (størrelse[0] === 'lille') foto.push('Kort hændelse: kør kun, hvis du er tæt på.');
+  return `<div class="styrke-boks">
+    <p><b>🚒 Styrker sendt</b> <small>– ${s.length} enhed${s.length === 1 ? '' : 'er'} · ${folk} personer${stationer.length ? ` · ${esc(stationer.join(', '))}` : ''}</small></p>
+    <ul class="styrke-liste">${s.map(x => `<li>${x.ikon} <b>${esc(x.navn)}</b>${x.station ? ` · ${esc(x.station)}` : ''} · ${x.mandskab} ${esc(x.rolle || '')}${x.forklaring ? `<br><small>${esc(x.forklaring)}</small>` : ''}</li>`).join('')}</ul>
+    <p><b>Vurdering:</b> ${størrelse[1]}.${sammenlign ? ` ${esc(sammenlign)}` : ''}</p>
+    ${tolk.length ? `<p class="udvikling-top"><b>🔎 Det fortæller udrykningen</b></p><ul>${tolk.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${udv.length ? `<p class="udvikling-top"><b>📈 Kan udvikle sig</b></p><ul>${udv.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${foto.length ? `<p class="udvikling-top"><b>📷 Til fotografen</b></p><ul>${foto.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+  </div>`;
+}
 export function indsigtHtml(h, d, { kontor = false } = {}) {
   if (d === undefined) return '<div class="ai-boks"><p class="ai-top">🤖 Assistent</p><p class="lille">Tænker …</p></div>';
   // Togmelding: forklar hvad der sker – ingen brand-udrykning, medmindre det er en ulykke/brand
@@ -1143,6 +1227,7 @@ export function indsigtHtml(h, d, { kontor = false } = {}) {
   if (!d || !d.n) {
     const niv = beredskabsNiveau(h), b = beredskabFor(h);
     return `<div class="ai-boks"><p class="ai-top">🤖 Assistent</p>
+      ${styrkeAnalyseHtml(h, d)}
       ${udrykningsprofil(h) ? `<p><b>Typisk udrykning:</b> ${esc(udrykningsprofil(h))} <small>(udrykningsprofil efter Beredskab Østs plan – lokale picklister kan afvige)</small></p>` : ''}
       <p><b>Niveau:</b> ${niv.navn} <small>(${niv.tekst})</small>${minimumsbemanding(h) ? `<br><small>Minimumsbemanding: ${minimumsbemanding(h)}</small>` : ''}</p>
       ${vejrHtml(h, d)}
@@ -1154,6 +1239,7 @@ export function indsigtHtml(h, d, { kontor = false } = {}) {
   const p = d.forslag_prio, nu = prioAf(h);
   return `<div class="ai-boks">
     <p class="ai-top">🤖 Assistent <small>lærer af ${d.n} lignende (${esc(d.niveau)})</small></p>
+    ${styrkeAnalyseHtml(h, d)}
     ${typer.length ? `<p><b>Normal førsteudrykning:</b> ${typer.map(t => `${esc(t.type)}${ENHEDSNAVN[t.type] ? ` <small>${ENHEDSNAVN[t.type]}</small>` : ''} ${pct(t.andel)}`).join(' · ')}${d.typisk_foerste ? ` · typisk ${d.typisk_foerste} enheder` : ''}</p>`
       : '<p class="lille">Ingen enheder i de lignende beskeder endnu.</p>'}
     ${her.length ? `<p><b>Plejer at køre${d.sted ? ` (${esc(d.sted)})` : ''}:</b> ${her.map(e => enhedNavn(e.enhed)).join(', ')}</p>` : ''}

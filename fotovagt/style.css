@@ -826,6 +826,10 @@ dialog.ark.bred .ark-indhold { max-width: 760px; }
 .sikkerhed-boks li { margin: 2px 0; }
 .sikkerhed-boks.r-hoej { border-color: color-mix(in srgb, var(--fare) 50%, var(--kant)); background: color-mix(in srgb, var(--fare) 8%, var(--flade)); }
 .sikkerhed-boks.r-forhoejet { border-color: color-mix(in srgb, var(--pause) 60%, var(--kant)); background: var(--pause-bg); }
+.styrke-boks { margin: 0 0 10px; padding: 8px 10px; border-radius: var(--radius-s); border: 1px solid var(--kant); background: var(--flade); }
+.styrke-boks ul { margin: 4px 0 6px; padding-left: 18px; }
+.styrke-boks li { margin: 2px 0; }
+.styrke-boks .styrke-liste { list-style: none; padding-left: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 12px; }
 .sikkerhed-top small { color: var(--dæmpet); font-weight: 500; }
 .samme-forslag { margin: 8px 0; padding: 10px 12px; border-radius: var(--radius-s); border: 1.5px dashed color-mix(in srgb, var(--ai) 55%, var(--kant)); background: color-mix(in srgb, var(--ai) 6%, var(--flade)); font-size: .88rem; }
 .samme-forslag p { margin: 0 0 8px; }
