@@ -9,7 +9,7 @@
 //                      gangen, højst ét opslag pr. 5 min, og kun tomme felter udfyldes. Kræver ikke login.
 //  { ai, kandidater }→ AI-tolkning af løse beskrivelser og stavefejl (ANTHROPIC_API_KEY). Kun forslag, der kan
 //                      genfindes i kataloget eller hos Google, sendes tilbage. Forbruget (tokens og pris – ikke
-//                      teksten) logges i ai_forbrug, så admin kan følge udgiften.
+//                      teksten) logges i ai_forbrug, så admin kan følge udgiften. Fundne bøger gemmes ubekræftet i kataloget.
 // Der sendes kun søgeord/ISBN videre – aldrig brugerdata.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import Anthropic from "npm:@anthropic-ai/sdk";
@@ -491,6 +491,28 @@ async function aiForslag(tekst: string, kandidater: Forslag[]): Promise<{ status
   return { status: 200, tolkning: res.tolkning || "", forslag: kontrolleret, forbrug };
 }
 
+// AI-fund i kataloget med alt hvad der findes: forside, forlag, dato, sider, sprog, undertitel og beskrivelse.
+// Har bogen et ISBN, hentes de fulde oplysninger hos Google (ét opslag) – kun tomme felter i kataloget udfyldes.
+async function gemAiFund(f: Forslag) {
+  let x: Record<string, unknown> = {};
+  if (f.isbn) {
+    const g = await google(`isbn:${f.isbn}`, 1);
+    const i = (g.data?.items?.[0]?.volumeInfo || {}) as Record<string, any>;
+    const billede = String(i.imageLinks?.thumbnail || i.imageLinks?.smallThumbnail || "").replace(/^http:/, "https:").replace("&edge=curl", "").replace("zoom=1", "zoom=2");
+    x = {
+      undertitel: i.subtitle, forlag: i.publisher, udgivet: i.publishedDate, sider: i.pageCount || null, sprog: i.language,
+      beskrivelse: String(i.description || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() || null, cover: billede || null,
+    };
+  }
+  const p: Record<string, unknown> = {
+    ...x, titel: f.titel, forfattere: f.forfattere, isbn: f.isbn,
+    cover: f.cover || x.cover, forlag: f.forlag || x.forlag, udgivet: f.udgivet || x.udgivet,
+    originaltitel: f.originaltitel, serie: f.serie, kilde: f.kilde.replace(/^AI · /, ""),
+  };
+  for (const k of Object.keys(p)) if (p[k] == null || p[k] === "") delete p[k];
+  await db.rpc("katalog_gem", { p, bekraeftet: false });
+}
+
 // ---------- Indgang ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -582,6 +604,8 @@ Deno.serve(async (req) => {
     try {
       const r = await aiForslag(q, kandidater);
       await opdaterForbrug(budget.reserve_id, u.user.id, r.forbrug || {}, r.afvist ? "afvist" : r.forslag.length ? "ok" : "ingen", r.forslag.length, Date.now() - start);
+      // Gem de kontrollerede AI-fund i det fælles katalog (ubekræftet), så næste søgning finder dem uden AI
+      await Promise.all(r.forslag.filter((f) => !/^AI · Katalog/.test(f.kilde)).map((f) => gemAiFund(f).catch(() => null)));
       return json({ status: r.status, tolkning: r.tolkning, forslag: r.forslag });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
