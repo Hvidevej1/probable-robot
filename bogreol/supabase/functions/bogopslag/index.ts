@@ -27,10 +27,12 @@ const CORS = {
 const UA = { "User-Agent": "Mozilla/5.0 (compatible; Hyldest-bogopslag/1.0)" };
 const DBH = "https://dinboghandel.dk";
 const paenTitel = (t: string) => t === t.toUpperCase() ? t.charAt(0) + t.slice(1).toLowerCase() : t;
+// "JUSSI ADLER-OLSEN" -> "Jussi Adler-Olsen" (kun når hele navnet står med versaler)
+const navneForm = (n: string) => n === n.toUpperCase() ? n.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (_, a, b) => a + b.toUpperCase()) : n;
 // Din Boghandel samler flere forfattere i ét mærke: "Author: A;B m.fl." eller "Author: A og B"
 const dbhForfattere = (tags: unknown) => [...new Set(([] as string[]).concat((tags as string[]) || [])
   .filter((t) => /^Author:/i.test(t)).flatMap((t) => t.replace(/^Author:\s*/i, "").replace(/\s*m\.\s?fl\.?\s*$/i, "").split(/\s*;\s*|\s+og\s+|\s*&\s*/))
-  .map((n) => n.trim()).filter(Boolean))];
+  .map((n) => n.trim()).filter(Boolean).map(navneForm))];
 const json = (d: unknown, status = 200) =>
   new Response(JSON.stringify(d), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
@@ -77,11 +79,12 @@ function afstand(a: string, b: string): number {
 }
 const tilladt = (w: string) => w.length >= 8 ? 2 : w.length >= 4 ? 1 : 0;
 const passerPaa = (q: string) => {
-  const ordene = norm(q).split(" ").filter((w) => w.length >= 2).map(lyd);
-  // Hele ord (med små stavefejl), undtagen det sidste, som man måske er ved at skrive ("nis ja" passer ikke på "Nissan … Jan")
+  const ordene = norm(q).split(" ").filter(Boolean).map((w) => w.length === 1 ? w : lyd(w));
+  // Enkeltbogstaver tæller ("Afdeling q"; sidst i søgningen som begyndelse af et ord: "Nis j"). Hele ord (med små stavefejl), undtagen det sidste, som man måske er ved at skrive ("nis ja" passer ikke på "Nissan … Jan")
   return (tekst: string) => {
     const ord = norm(tekst).split(" ").map(lyd);
-    return ordene.every((w, i) => ord.some((o) => {
+    const raa = norm(tekst).split(" ");
+    return ordene.every((w, i) => w.length === 1 ? raa.some((o) => i === ordene.length - 1 ? o.startsWith(w) : o === w) : ord.some((o) => {
       if (o === w || afstand(w, o) <= tilladt(w)) return true;
       return i === ordene.length - 1 && (o.startsWith(w) || (w.length >= 4 && afstand(w, o.slice(0, w.length)) <= 1));
     }));
@@ -102,7 +105,8 @@ async function googleDanskFoerst(q: string, max: number) {
   const frase = fraseIPaa(ord);
   const relevantBind = (v: Bind) => passer(bindTekst(v)) || frase(bindEkstra(v));
   const da = await google(q, Math.max(max, 20), "da");
-  const items: Bind[] = (da.data?.items || []).filter(relevantBind).slice(0, max);
+  const erDansk = (v: Bind) => { const l = String((v.volumeInfo as any).language || "da"); return l === "da"; };
+  const items: Bind[] = (da.data?.items || []).filter((v: Bind) => erDansk(v) && relevantBind(v)).slice(0, max);
   if (items.length >= Math.ceil(max / 2)) return { status: 200, data: { kind: "books#volumes", totalItems: items.length, items } };
   // Butikkerne spørges ikke på meget korte søgninger (søgningerne huskes i 15 min, så de ikke belastes)
   const butik = norm(ord).length >= 4 ? await butikSoeg(ord, max).catch(() => [] as Bind[]) : [];
@@ -477,8 +481,8 @@ async function aiForslag(tekst: string, kandidater: Forslag[]): Promise<{ status
   // Kontrollér hvert forslag: først mod kandidaterne/kataloget, ellers mod Google. Uden kontrol – intet forslag.
   const kontrolleret: Forslag[] = [];
   for (const f of (res.forslag || []).slice(0, 5)) {
-    let fundet = kandidater.find((k) => ligner(k.titel, f.titel) && k.forfattere.some((a) => ligner(a, f.forfatter)));
-    if (!fundet) {
+    let fundet: Forslag | undefined;
+    {
       const k = await katalogSoeg(`${f.titel} ${f.forfatter}`, 3);
       fundet = k.find((x) => ligner(x.titel, f.titel));
     }
@@ -491,6 +495,7 @@ async function aiForslag(tekst: string, kandidater: Forslag[]): Promise<{ status
       const g = await google(`intitle:${f.titel} inauthor:${f.forfatter}`, 5, "da");
       fundet = (g.data?.items || []).map(fraGoogle).find((x: Forslag | null) => x && ligner(x.titel, f.titel)) || undefined;
     }
+    if (!fundet) fundet = kandidater.find((k) => ligner(k.titel, f.titel) && k.forfattere.some((a) => ligner(a, f.forfatter)));
     if (!fundet) {
       const g = await google(`intitle:${f.titel} inauthor:${f.forfatter}`, 5);
       fundet = (g.data?.items || []).map(fraGoogle).find((x: Forslag | null) => x && ligner(x.titel, f.titel)) || undefined;
