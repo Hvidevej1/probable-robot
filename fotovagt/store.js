@@ -324,6 +324,12 @@ function supabaseBackend() {
     kommenter: (h, tekst, offentlig) => rpc('kommenter', { h, tekst, offentlig: !!offentlig }),
     retKommentar: (k, offentlig) => rpc('ret_kommentar', { k, offentlig: !!offentlig }),
     sletKommentar: k => rpc('slet_kommentar', { k }),
+    // Revisionsspor: alt i logbogen for én hændelse (hvem har gjort hvad)
+    async hentLog(h) {
+      const { data, error } = await sb.from('logbog').select('tid, bruger, handling').eq('haendelse_id', h).order('tid').limit(1000);
+      if (error) throw new Error(error.message);
+      return data || [];
+    },
     // Fotografrapport: alle hændelser i perioden, som en fotograf har taget/fået, + deres kommentarer
     async fotografRapport(fra, til) {
       const { data: hs, error } = await sb.from('haendelser')
@@ -419,6 +425,8 @@ function demoBackend() {
       lat, lon, status: 'ny', taget_af: null, taget_tid: null, ankommet_tid: null, afsluttet_tid: null, note: null, ...extra,
     });
     const haendelser = [
+      h('h0', 12, 'Skorst.brand-Hårdt tag', '🔥 Skorst.brand-Hårdt tag\nBeredskab: Midtjysk Brand & Redning\nStation: Stoholm\n\nStyrker sendt: \n\nISL - Viborg - 1 ISL\nStige - Viborg - 2 brandmænd\nAutosprøjte - Stoholm - 4 brandmænd\nTankvogn Stoholm - 2 brandmænd', 'Lånumvej, Lånum, 7850 Stoholm Jyll', 'Brand', 56.4492, 9.1102,
+        { app: '112Meldinger', omraade: 'Lånum, 7850 Stoholm Jyll', antal_enheder: 4, vejr: { tekst: 'Overskyet', symbol: 'cloudy', temp: 0.4, vind: 8.2, stoed: 14.4, retning: 132, fugt: 80, kilder: ['met.no', 'DMI'], udsigt: { stoed_max_6t: 12.5, temp_min_6t: 0.2, nedboer_6t: 0, kilde: 'DMI HARMONIE' } } }),
       h('h1', 3, 'Brand i etageejendom', 'Melding om brand i lejlighed på 3. sal. Flere vogne kørt.', 'Frederiks Allé 40, 8000 Aarhus C', 'Brand', 56.1497, 10.2039),
       h('h2', 18, 'Større politiaktion', 'Politiet har afspærret området. Bevæbnet indsats.', 'Nørrebrogade 45, 2200 København N', 'Politi', 55.6905, 12.5527, { status: 'taget', taget_af: 'f2', taget_tid: minSiden(15) }),
       h('h3', 7, 'Færdselsuheld E45', 'Trafikuheld E45 ved Vejle, to biler involveret. Kø nordgående.', 'E45 ved Vejle', 'Trafik', 55.7255, 9.5007),
@@ -701,6 +709,7 @@ function demoBackend() {
     ikkeSamme: kør((a, b) => { kontor(); (db.ikkeSamme ||= []).push({ a: a < b ? a : b, b: a < b ? b : a }); }),
     async hentSammenlaegViden() { læs(); return { laert: [], ikke: db.ikkeSamme || [] }; },
     async sammenForslag() { return []; },
+    async hentLog(h) { læs(); return (db.log || []).filter(x => x.haendelse_id === h).map(({ tid, bruger, handling }) => ({ tid, bruger, handling })).reverse(); },
     hentNyheder: kør(async () => {
       const t = m => new Date(Date.now() - m * 60e3).toISOString();
       db.nyheder ||= [

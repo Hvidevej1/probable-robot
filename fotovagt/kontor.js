@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, vejrRisikoLinje, sikkerhedHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -184,7 +184,7 @@ function haendelseKort(h) {
         <div class="h-linje"><h3>${esc(h.titel)}</h3><span class="pille h-${h.status}">${H_STATUS[h.status]}</span></div>
         <p class="adresse">${esc(h.adresse || '')}${h.lat == null ? ' <span class="advarsel">⚠ mangler placering</span>' : h.cirka ? ' <span class="advarsel">(cirka – ret placering)</span>' : ''}</p>
         <p class="lille">kl. ${klokken(h.oprettet)} · ${siden(h.oprettet)} siden · ${esc(h.kilde)}${h.app ? ` (${esc(h.app)})` : ''}${O(h.omraade_id) ? ` · <span class="omr-mærke" style="--c:${esc(O(h.omraade_id).farve)}">${esc(O(h.omraade_id).navn)}</span>` : ''}</p>
-        ${aktiv(h) ? (valgtId === h.id ? sikkerhedHtml(h) : vejrRisikoLinje(h)) : ''}
+        ${aktiv(h) && valgtId !== h.id ? vejrRisikoLinje(h) : ''}
         ${aktiv(h) ? sammenForslagHtml(h) : ''}
         ${taget ? `<p class="lille taget-linje">👤 ${esc(taget.navn)}${h.taget_tid ? ` · taget kl. ${klokken(h.taget_tid)}` : ''}${h.ankommet_tid ? ` · ankommet kl. ${klokken(h.ankommet_tid)}` : ''}</p>` : ''}
         ${aktiv(h) ? (() => {
@@ -199,12 +199,12 @@ function haendelseKort(h) {
         ${h.antal_enheder || h.antal_ass ? `<p class="lille enheder-linje">🚒 ${h.antal_ass || 0} assistance${h.antal_ass === 1 ? '' : 'r'} · ${h.antal_enheder || 0} enheder${h.eskaleret ? ' · <b class="stor-mærke">⬆️ Stor hændelse</b>' : ''}</p>` : (h.eskaleret ? '<p class="lille"><b class="stor-mærke">⬆️ Stor hændelse</b></p>' : '')}
         ${forslag(h) ? `<div class="eskalering-boks"><p>⚠️ <b>Stor hændelse?</b> ${esc(h.eskalering_grund || `${h.antal_ass} assistancer · ${h.antal_enheder} enheder`)}. Skal den opgraderes på fotografernes skærm? <small>(giver også høj prioritet)</small></p>
           <div class="knap-række"><button data-eskaler="${h.id}" data-ja="1">⬆️ Opgradér for fotograferne</button><button class="secondary" data-eskaler="${h.id}" data-ja="0">Afvis</button></div></div>` : ''}
-        ${valgtId === h.id ? indsigtHtml(h, indsigt(h, () => tegnHaendelser()), { kontor: true }) : ''}
         ${tilbudLinjer(h)}
         ${(n => n ? `<p class="opdatering"><span>${n.ikon} ${esc(n.tekst)}</span></p>` : '')(senesteNyt(h))}
         ${nyhederHtml(h)}
         <p class="lille doegn-linje">${h.offentlig === false ? '🚫 Ikke på døgnrapporten' : `🌐 Døgnrapport: <b>${esc(h.offentlig_titel || (h.kategori === 'Andet' || !h.kategori ? 'Hændelse' : h.kategori))}</b>${offentligSted(h) ? ` · ${esc(offentligSted(h))}` : ''}`}</p>
-        ${h.note ? `<p class="lille note">Note: ${esc(h.note)}</p>` : ''}
+        ${noteHtml(h, 'lille note')}
+        ${galleriHtml(h, 'lille')}
         ${h.auto_lukket && !aktiv(h) ? `<p class="lille auto-lukket">⏱ Lukket automatisk kl. ${klokken(h.afsluttet_tid)} – ingen opdateringer i ${String((S().indst?.luk_efter_min || 90) / 60).replace('.', ',')} time. Tryk <b>Genåbn</b> for at åbne den igen.</p>` : ''}
         <div class="h-knapper">
           ${aktiv(h) ? `<button data-tildel="${h.id}">${h.taget_af ? 'Skift fotograf' : 'Tildel'}</button>
@@ -217,6 +217,10 @@ function haendelseKort(h) {
             : `<button class="secondary" data-kommentarer="${h.id}">💬${kommentarerTil(h.id).length ? ` ${kommentarerTil(h.id).length}` : ' Kommentér'}</button>`)(nyeKommentarer(h))}
         </div>
       </div>
+      ${valgtId === h.id ? `<div class="h-detaljer">
+        ${aktiv(h) ? sikkerhedHtml(h) : ''}
+        ${indsigtHtml(h, indsigt(h, () => tegnHaendelser()), { kontor: true })}
+      </div>` : ''}
     </article>`;
 }
 
@@ -255,6 +259,8 @@ function tegnKort() {
 function vælg(id, zoom = true) {
   valgtId = id;
   const h = H(id);
+  document.querySelector('.kontor-grid')?.classList.toggle('har-valgt', !!h);
+  setTimeout(() => kort?.invalidateSize(), 260);
   tegnHaendelser(); tegnKort();
   if (h?.lat != null && zoom) { kort.setView([h.lat, h.lon], Math.max(kort.getZoom(), 13)); hLag.get(id)?.openPopup(); }
   document.querySelector(`#haendelser [data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
@@ -564,10 +570,16 @@ function åbnRet(id = null) {
   $('#ret-titel').textContent = h ? 'Ret hændelse' : 'Ny hændelse';
   $('#indsaet-besked').hidden = !!h;
   for (const k of ['titel', 'tekst', 'adresse', 'url', 'lat', 'lon']) f[k].value = h?.[k] ?? '';
+  f.galleri.value = h?.galleri?.url || '';
   f.kategori.value = h?.kategori || 'Andet';
   f.offentlig.checked = h ? h.offentlig !== false : true;
   f.offentlig_titel.value = h?.offentlig_titel || '';
   $('#ret-offentlig-sted').textContent = h ? (offentligSted(h) || 'ingen by kendt endnu') : 'by og postnummer findes ud fra adressen';
+  // Vejopslag: forslag med rigtige veje/adresser og det rigtige postdistrikt; valget sætter nålen
+  adresseFelt(f.adresse, a => {
+    sætNål(a.lat, a.lon); retKort?.setView([a.lat, a.lon], a.nr ? 17 : 15);
+    $('#ret-offentlig-sted').textContent = offentligSted({ adresse: a.tekst }) || '–';
+  }, { vej: true });
   dlg.showModal();
   if (!retKort) {
     retKort = lavKort($('#ret-kort'));
@@ -586,6 +598,9 @@ function åbnRet(id = null) {
       lat: f.lat.value ? +f.lat.value : null, lon: f.lon.value ? +f.lon.value : null,
       offentlig: f.offentlig.checked, offentlig_titel: f.offentlig_titel.value.trim() || null,
     };
+    // Billedlink: kun https; rettes det i hånden, huskes det (den automatiske kobling rører det ikke)
+    const g = f.galleri.value.trim();
+    if (g !== (h?.galleri?.url || '')) felter.galleri = /^https:\/\//i.test(g) ? { url: g, titel: h?.galleri?.url === g ? h.galleri.titel : null, manuel: true } : null;
     if (felter.lat != null && (!h || felter.lat !== h.lat || felter.lon !== h.lon || felter.adresse !== h.adresse)) felter.cirka = false;
     if (h) await prøv(() => store.ret(h.id, felter), 'Hændelsen er rettet.');
     else await prøv(() => store.opret(felter), 'Hændelsen er oprettet.');
@@ -603,9 +618,16 @@ async function findAdresse() {
   const f = $('#form-ret'), a = f.adresse.value.trim();
   if (!a) return toast('Skriv en adresse først.', 'fejl');
   const knap = $('#btn-find'); knap.disabled = true; knap.textContent = '…';
-  const pos = await store.geokod(a).catch(() => null);
+  // Først vejopslaget (giver vej, by og rigtigt postdistrikt), ellers det almindelige opslag
+  const [fundet] = await adresseForslag(a, { vej: true }).catch(() => []);
+  const pos = fundet || await store.geokod(a).catch(() => null);
   knap.disabled = false; knap.textContent = 'Find';
   if (!pos) return toast('Adressen blev ikke fundet. Klik på kortet i stedet.', 'fejl');
+  if (fundet) {
+    f.adresse.value = fundet.tekst;
+    $('#ret-offentlig-sted').textContent = offentligSted({ adresse: fundet.tekst }) || '–';
+    toast(`Fundet: ${fundet.tekst}`);
+  }
   sætNål(pos.lat, pos.lon); retKort.setView([pos.lat, pos.lon], 16);
 }
 function læsBesked() {

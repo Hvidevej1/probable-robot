@@ -476,6 +476,50 @@ export function senesteNyt(h) {
     : { ikon: '🔄', tekst: `${p.kilde}: ${p.tekst}`, tid: p.tid };
 }
 
+// Revisionsspor: hvem har gjort hvad på hændelsen (logbogen i databasen). Foldes ud under tidslinjen;
+// hentes først, når det åbnes, og huskes, så det bliver stående åbent, når listen tegnes igen.
+const REV = new Map(), revÅben = new Set();
+function revisionListe(h, log) {
+  if (!log.length) return '<p class="lille">Intet registreret endnu.</p>';
+  const navn = id => id ? (store.state.profiler.find(x => x.id === id)?.navn || 'Ukendt bruger') : 'Automatisk';
+  const dag0 = new Date(h.oprettet).toDateString();
+  const kl = t => { const d = new Date(t); return (d.toDateString() !== dag0 ? d.toLocaleDateString('da-DK', { day: 'numeric', month: 'short' }) + ' ' : '') + d.toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' }); };
+  // Gentagne automatiske beskeder (fx "ekstra besked fra 112Meldinger" hvert 15. sekund) samles på én linje
+  const rækker = [];
+  for (const l of log) {
+    const sidste = rækker[rækker.length - 1];
+    if (sidste && !l.bruger && !sidste.bruger && sidste.handling === l.handling) { sidste.n++; sidste.til = l.tid; continue; }
+    rækker.push({ ...l, n: 1, til: null });
+  }
+  return `<ol class="rev-liste">${rækker.map(r => `<li class="${r.bruger ? 'rev-person' : 'rev-auto'}">
+    <span class="rev-tid">${kl(r.tid)}${r.til ? `–${kl(r.til)}` : ''}</span>
+    <span class="rev-hvem">${r.bruger ? '👤' : '⚙️'} ${esc(navn(r.bruger))}</span>
+    <span class="rev-hvad">${esc(r.handling)}${r.n > 1 ? ` <small>(${r.n} gange)</small>` : ''}</span></li>`).join('')}</ol>`;
+}
+function revisionHtml(h) {
+  const åben = revÅben.has(h.id), c = REV.get(h.id);
+  if (åben && (!c || Date.now() - c.hentet > 15000)) hentRevision(h);
+  return `<details class="revision" data-revision="${h.id}"${åben ? ' open' : ''}>
+    <summary>🧾 Revisionsspor <small>hvem har gjort hvad</small></summary>
+    <div class="rev-indhold">${åben ? (c ? revisionListe(h, c.log) : '<p class="lille">Henter …</p>') : ''}</div></details>`;
+}
+async function hentRevision(h) {
+  const c = REV.get(h.id);
+  if (c?.henter) return;
+  REV.set(h.id, { ...(c || { log: [] }), henter: true, hentet: c?.hentet || 0 });
+  try {
+    const log = await store.hentLog(h.id);
+    REV.set(h.id, { log, hentet: Date.now() });
+  } catch { REV.set(h.id, { log: c?.log || [], hentet: Date.now() }); }
+  document.querySelectorAll(`details[data-revision="${h.id}"] .rev-indhold`).forEach(el => { el.innerHTML = revisionListe(h, REV.get(h.id).log); });
+}
+export function revisionToggle(e) {
+  const d = e.target.closest?.('details.revision'); if (!d) return;
+  const id = d.dataset.revision, h = store.state.haendelser.find(x => x.id === id) || { id, oprettet: new Date().toISOString() };
+  if (d.open) { revÅben.add(id); REV.delete(id); d.querySelector('.rev-indhold').innerHTML = '<p class="lille">Henter …</p>'; hentRevision(h); }
+  else revÅben.delete(id);
+}
+
 export function tidslinjeHtml(h) {
   const mig = store.state.mig || {};
   const navn = id => store.state.profiler.find(x => x.id === id)?.navn || 'Ukendt';
@@ -502,6 +546,7 @@ export function tidslinjeHtml(h) {
           ${p.tekst ? `<p>${esc(p.tekst).replace(/\n/g, '<br>')}</p>` : ''}
         </li>`;
       }).join('')}</ol>
+      ${revisionHtml(h)}
       <form class="kommentar-form" data-kommentar="${h.id}">
         <label class="skjult-label" for="k-${h.id}">Kommentar</label>
         <textarea id="k-${h.id}" name="tekst" rows="2" maxlength="2000" placeholder="Skriv en kommentar til kontoret og kollegerne …"></textarea>
@@ -529,6 +574,7 @@ export function gentegnMedFormular(el, html) {
 
 // Send, gør offentlig/intern og slet – virker i alle tidslinjer inde i el
 export function kommentarHandlinger(el) {
+  el.addEventListener('toggle', revisionToggle, true);   // revisionsspor foldes ud
   el.addEventListener('submit', async e => {
     const f = e.target.closest('form.kommentar-form'); if (!f) return;
     e.preventDefault();
@@ -855,22 +901,40 @@ export function minimumsbemanding(h) {
 }
 const pct = x => `${Math.round((x || 0) * 100)} %`;
 const varighedTekst = m => m == null ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} t ${m % 60 ? `${m % 60} min` : ''}`.trim();
-// Adresseopslag med forslag: kun rigtige adresser (vej + husnummer + postnummer) fra OpenStreetMaps adressedata
+// Adresseopslag med forslag: rigtige adresser (vej + husnummer + postnummer) fra OpenStreetMaps adressedata
 // via Photon, med Nominatim som reserve. Bruges til "Kører ud fra", så udgangspunktet ikke kan være fiktivt.
+// Med { vej: true } (hændelsens sted) må det også være en vej uden husnummer, fx "Lånumvej, Lånum, 7850 Stoholm Jyll".
+// Postdistriktet slås op i PostNords postnummerliste (postnumre.json): OpenStreetMap giver ofte kommunen
+// ("7850 Viborg") eller landsbyen i stedet for postdistriktet.
 const DK_BBOX = '7.9,54.5,15.3,57.8';
-export async function adresseForslag(q, { signal } = {}) {
+let POSTNUMRE = null;
+export function postnumre() {
+  if (!POSTNUMRE) POSTNUMRE = fetch(new URL('./postnumre.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  return POSTNUMRE;
+}
+export async function adresseForslag(q, { signal, vej: udenNr = false } = {}) {
   q = String(q || '').trim();
   if (q.length < 3) return [];
-  const ren = x => x.filter(a => a.vej && a.nr && /^\d{4}$/.test(a.postnr || ''))
+  const pn = await postnumre();
+  const lav = a => {
+    const by = /kommune/i.test(a.by || '') ? '' : (a.by || ''), postby = pn[a.postnr] || by;
+    const iPostbyen = s => s && postby.toLowerCase().startsWith(s.toLowerCase());
+    // landsbyen med, når stedet ikke ligger i selve postbyen ("Lånum" i 7850 Stoholm Jyll) – aldrig kommunen
+    const lokal = iPostbyen(by) ? '' : [a.lokal, by].find(x => x && !/kommune/i.test(x) && !iPostbyen(x) && x !== a.vej) || '';
+    return { ...a, by: postby, lokal, tekst: `${a.vej}${a.nr ? ' ' + a.nr : ''}, ${lokal ? lokal + ', ' : ''}${a.postnr} ${postby}`.trim() };
+  };
+  const ren = x => x.filter(a => a.vej && (a.nr || udenNr) && /^\d{4}$/.test(a.postnr || '')).map(lav)
     .filter((a, i, l) => l.findIndex(b => b.tekst === a.tekst) === i).slice(0, 6);
   try {
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&bbox=${DK_BBOX}&layer=house`, { signal });
+    const lag = udenNr ? 'layer=house&layer=street' : 'layer=house';
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=10&bbox=${DK_BBOX}&${lag}`, { signal });
     if (r.ok) {
       const j = await r.json();
       const l = ren((j.features || []).filter(f => f.properties?.countrycode === 'DK').map(f => {
         const p = f.properties, [lon, lat] = f.geometry.coordinates;
-        return { vej: p.street, nr: p.housenumber, postnr: p.postcode, by: p.city || p.town || p.village || p.district || '', lat, lon };
-      }).map(a => ({ ...a, tekst: `${a.vej} ${a.nr}, ${a.postnr} ${a.by}`.trim() })));
+        return { vej: p.street || (p.type === 'street' ? p.name : ''), nr: p.housenumber || '', postnr: p.postcode,
+          by: p.city || p.town || '', lokal: p.locality || p.village || p.district || '', lat, lon };
+      }));
       if (l.length) return l;
     }
   } catch (e) { if (e.name === 'AbortError') throw e; }
@@ -879,12 +943,16 @@ export async function adresseForslag(q, { signal } = {}) {
     if (!r.ok) return [];
     return ren((await r.json()).map(x => {
       const a = x.address || {};
-      return { vej: a.road, nr: a.house_number, postnr: a.postcode, by: a.city || a.town || a.village || a.suburb || '', lat: +x.lat, lon: +x.lon };
-    }).map(a => ({ ...a, tekst: `${a.vej} ${a.nr}, ${a.postnr} ${a.by}`.trim() })));
+      return { vej: a.road, nr: a.house_number || '', postnr: a.postcode, by: a.town || a.city || '',
+        lokal: a.village || a.hamlet || a.suburb || '', lat: +x.lat, lon: +x.lon };
+    }));
   } catch (e) { if (e.name === 'AbortError') throw e; return []; }
 }
 // Forslagsliste under et tekstfelt. vælg(a) kaldes med den valgte adresse.
-export function adresseFelt(input, vælg) {
+export function adresseFelt(input, vælg, valg = {}) {
+  input._vælg = vælg; input._valg = valg;   // dialogen kan åbnes igen: nyeste handling gælder
+  if (input.dataset.forslag) return;          // lytterne sættes kun på én gang
+  input.dataset.forslag = '1'; input.autocomplete = 'off';
   let liste = input.parentElement.querySelector('.adr-forslag');
   if (!liste) {
     liste = document.createElement('ul'); liste.className = 'adr-forslag'; liste.setAttribute('role', 'listbox'); liste.hidden = true;
@@ -895,16 +963,16 @@ export function adresseFelt(input, vælg) {
   const luk = () => { liste.hidden = true; input.setAttribute('aria-expanded', 'false'); valgt = -1; };
   const vis = () => {
     liste.innerHTML = fundne.length ? fundne.map((a, i) => `<li role="option" data-i="${i}"${i === valgt ? ' aria-selected="true"' : ''}>${esc(a.tekst)}</li>`).join('')
-      : '<li class="tom-forslag">Ingen rigtige adresser fundet – skriv vej, husnummer og by</li>';
+      : `<li class="tom-forslag">${input._valg.vej ? 'Ingen vej fundet – skriv vej og by' : 'Ingen rigtige adresser fundet – skriv vej, husnummer og by'}</li>`;
     liste.hidden = false; input.setAttribute('aria-expanded', 'true');
   };
-  const tag = i => { const a = fundne[i]; if (!a) return; input.value = a.tekst; luk(); vælg(a); };
+  const tag = i => { const a = fundne[i]; if (!a) return; input.value = a.tekst; luk(); input._vælg(a); };
   input.addEventListener('input', () => {
     clearTimeout(timer); ctl?.abort();
     if (input.value.trim().length < 3) return luk();
     timer = setTimeout(async () => {
       ctl = new AbortController();
-      try { fundne = await adresseForslag(input.value, { signal: ctl.signal }); valgt = -1; vis(); } catch { /* afbrudt */ }
+      try { fundne = await adresseForslag(input.value, { signal: ctl.signal, vej: !!input._valg.vej }); valgt = -1; vis(); } catch { /* afbrudt */ }
     }, 300);
   });
   input.addEventListener('keydown', e => {
@@ -966,6 +1034,7 @@ export function risiko(h) {
   const grunde = [], råd = [];
   let point = 0;
   const brand = /brand|røg|ild|btbf|bygn\.?brand/.test(t) && !/brandalarm|\baba\d*\b|eftersyn/.test(t);
+  const natur = /naturbrand|markbrand|skovbrand|hedebrand|krat|græsbrand|halm i mark/.test(t);
   const motorvej = /motorvej|\be\d{2}\b|\bmtv\b/.test(t);
   const farlig = /farlige stoffer|kemikal|ammoniak|gasudslip|\bgas\b|udslip|klor|syre|asbest|eksplosion|brint|el\/brint|elbil|lithium|batteri/.test(t);
   const vand = /drukn|person i vand|(?<!luft)havn|kæntr|gennem isen|redning til søs|strand|kajkant/.test(t);
@@ -1030,7 +1099,7 @@ export function risiko(h) {
     point += 1; grunde.push('industri/lager');
     udvikling.push('Industri/lager: risiko for farlige stoffer og en stor røgfane. Borgere kan få besked om at holde vinduer og døre lukket.');
   }
-  if (/naturbrand|markbrand|skovbrand|hedebrand|krat|græsbrand|halm i mark/.test(t)) {
+  if (natur) {
     udvikling.push(`Naturbrand: spreder sig med vinden${vindTil ? ` – fronten bevæger sig mod ${vindTil}` : ''}${vindMs >= 8 ? ' og hurtigt i den hårde vind' : ''}. Kan kræve flere stationer, vandtankvogne og evt. landbrugets hjælp. Efterslukning kan vare et døgn.`);
     if (vindMs >= 8) point += 1;
   }
@@ -1082,8 +1151,7 @@ export function sikkerhedHtml(h) {
     ${v ? `<p>${vejrIkonFor(v.symbol)} <b>Vejret på stedet:</b> ${esc(vejrTekst(v))}<br><small>${esc(vejrKilder(v))}</small></p>` : '<p class="lille">Vejret er ikke hentet endnu (det hentes automatisk et minut efter, at hændelsen har fået en placering).</p>'}
     ${v?.udsigt ? `<p class="lille">📡 <b>Næste 6 timer (DMI):</b> vindstød op til ${komma(v.udsigt.stoed_max_6t)} m/s${v.udsigt.stoed_tid ? ` (kl. ${klokken(v.udsigt.stoed_tid)})` : ''}${v.udsigt.temp_min_6t != null ? ` · laveste ${komma(v.udsigt.temp_min_6t)} °C` : ''}${+v.udsigt.nedboer_6t > 0 ? ` · nedbør ${komma(v.udsigt.nedboer_6t)} mm` : ' · tørt'}</p>` : ''}
     ${r.varsler.map(vs => `<p class="vejr-fare">⚠️ DMI-varsel: ${esc(vs.beskrivelse || vs.haendelse || '')}${vs.til ? ` (til ${klokken(vs.til)})` : ''}</p>`).join('')}
-    ${r.udvikling.length ? `<p class="udvikling-top"><b>📈 Kan udvikle sig</b></p><ul class="udvikling">${r.udvikling.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
-    ${r.råd.length ? `<p class="udvikling-top"><b>🦺 Sikkerhed for fotografen</b></p><ul>${r.råd.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${r.udvikling.length || r.råd.length ? `<div class="afsnit-gitter">${afsnit('📈 Kan udvikle sig', r.udvikling)}${afsnit('🦺 Sikkerhed for fotografen', r.råd)}</div>` : ''}
   </div>`;
 }
 // Hvor kommer tallene fra? (måling fra DMI vinder over prognose fra met.no)
@@ -1098,8 +1166,112 @@ function vejrHtml(h, d) {
   const v = h?.vejr || d?.vejr;
   if (!v) return '';
   const fare = d?.vejr_fare?.advarsler || [];
-  return `<p><b>Vejret:</b> ${esc(vejrTekst(v))} <small>(met.no)</small></p>
-    ${fare.map(f => `<p class="vejr-fare">⚠️ ${esc(f)}</p>`).join('')}`;
+  return fare.map(f => `<p class="vejr-fare">⚠️ ${esc(f)}</p>`).join('');   // selve vejret står i risikoboksen
+}
+// Billederne fra stedet (indlæg på hrc-fotos.dk, kobles automatisk – se supabase/galleri.sql)
+export function galleriHtml(h, klasse = '') {
+  const u = sikkerUrl(h?.galleri?.url);
+  return u ? `<p class="${klasse}">📸 <a href="${esc(u)}" target="_blank" rel="noopener">${esc(h.galleri.titel || 'Se billederne fra stedet')}</a></p>` : '';
+}
+// Noten ved afslutning er antal indsendte billeder: "20 stk" -> "📷 20 billeder indsendt"
+export function noteHtml(h, klasse = 'note') {
+  if (!h?.note) return '';
+  const m = /^\s*(\d+)\s*(?:stk\.?|billeder|fotos?|foto)?\s*(?:sendt|indsendt)?\s*$/i.exec(h.note);
+  return m ? `<p class="${klasse}">📷 <b>${m[1]} billede${m[1] === '1' ? '' : 'r'} indsendt</b></p>` : `<p class="${klasse}">Note: ${esc(h.note)}</p>`;
+}
+// "Styrker sendt" (fx fra 112Meldinger): "Autosprøjte - Stoholm - 4 brandmænd", "Tankvogn Stoholm - 2 brandmænd",
+// "ISL - Viborg - 1 ISL". Assistenten læser listen og vurderer, hvad udrykningen fortæller om hændelsen.
+const ENHEDSTYPER = [
+  ['sprøjte', /auto\s?sprøjte|sprøjte|brandbil|slukningsbil/i, '🚒', 'Autosprøjte', 'førsteindsats: slukning, vand og røgdykkere'],
+  ['stige', /drejestige|stige|lift|tårnlift/i, '🪜', 'Stige/lift', 'arbejde i højden – tag, skorsten, redning fra vinduer'],
+  ['tank', /vand\s?tank|tankvogn|tankbil|vandvogn/i, '💧', 'Tankvogn', 'vandforsyning – typisk på landet, hvor der er langt til brandhaner'],
+  ['isl', /\bisl\b|indsatsleder/i, '🧑‍🚒', 'Indsatsleder', 'leder indsatsen på stedet'],
+  ['oc', /\boc\b|operationschef|vagtchef/i, '⭐', 'Operationschef', 'øverste leder – sendes ved store hændelser'],
+  ['redning', /redningsvogn|frigørelse|frigørings|pionér|pioner|højderedning/i, '🛠️', 'Redningsvogn', 'frigørelse, tungt redningsudstyr'],
+  ['miljø', /miljø|kemi|kemikalie|cbrn|olie/i, '☣️', 'Miljøvogn', 'farlige stoffer, spild og udslip'],
+  ['båd', /båd|overfladered|dykker/i, '🚤', 'Båd/dykkere', 'redning på vand'],
+  ['mandskab', /mandskab|holdleder|slange|tender|logistik|depot|drone/i, '🚐', 'Støtteenhed', 'ekstra mandskab, slanger, logistik eller drone'],
+  ['ambulance', /ambulance|akutbil|lægebil|paramedic/i, '🚑', 'Ambulance/akutbil', 'patientbehandling'],
+  ['politi', /politi|patrulje/i, '🚓', 'Politi', 'afspærring og efterforskning'],
+];
+export function styrker(h) {
+  const t = String(h?.tekst || ''), i = t.search(/styrker\s+sendt\s*:/i);
+  if (i < 0) return [];
+  const liste = [];
+  for (const linje of t.slice(i).split('\n').slice(1)) {
+    const l = linje.trim(); if (!l) continue;
+    const m = /^(.+?)\s+-\s+(\d+)\s*(.*)$/.exec(l); if (!m) continue;
+    let [, før, n, rolle] = m, navn = før, station = '';
+    const dele = før.split(/\s+-\s+/);
+    if (dele.length >= 2) { navn = dele[0]; station = dele.slice(1).join(' - '); }
+    else { const tm = ENHEDSTYPER.map(x => x[1].exec(før)).find(Boolean); if (tm && tm.index === 0) { navn = tm[0]; station = før.slice(tm[0].length).trim(); } }
+    const type = ENHEDSTYPER.find(x => x[1].test(navn)) || ENHEDSTYPER.find(x => x[1].test(før));
+    liste.push({ navn: navn.trim(), station: station.trim(), mandskab: +n, rolle: rolle.trim(), type: type?.[0] || 'andet', ikon: type?.[2] || '🚒', forklaring: type?.[4] || '' });
+  }
+  return liste;
+}
+const afsnit = (titel, punkter) => punkter.length ? `<section class="afsnit"><p class="udvikling-top"><b>${titel}</b></p><ul>${punkter.map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : '';
+export function styrkeAnalyseHtml(h, d) {
+  const s = styrker(h);
+  if (!s.length) return '';
+  const t = `${h.titel || ''}`.toLowerCase(), alt = `${h.titel || ''}\n${h.tekst || ''}`.toLowerCase();
+  const folk = s.reduce((a, x) => a + (x.mandskab || 0), 0);
+  const stationer = [...new Set(s.map(x => x.station).filter(Boolean))];
+  const har = k => s.some(x => x.type === k), antal = k => s.filter(x => x.type === k).length;
+  // Sammenlign med den typiske udrykning for meldingen
+  const prof = (udrykningsprofil(h) || '').toLowerCase();
+  const forventet = [
+    [/sprøjte/.test(prof), 'sprøjte', 'autosprøjte'], [/drejestige/.test(prof), 'stige', 'stige'],
+    [/vandtankvogn/.test(prof), 'tank', 'tankvogn'], [/indsatsleder/.test(prof), 'isl', 'indsatsleder'],
+  ].filter(x => x[0]);
+  const mangler = forventet.filter(([, k]) => !har(k)).map(x => x[2]);
+  // Tankvogn sammen med sprøjten er standard på landet (langt til brandhaner) – ikke en ekstra ressource
+  const landStandard = har('tank') && har('sprøjte');
+  const ekstra = s.filter(x => !forventet.some(([, k]) => k === x.type) && x.type !== 'andet' && !(x.type === 'tank' && landStandard)).map(x => x.navn.toLowerCase());
+  const sammenlign = !prof ? '' : !mangler.length && !ekstra.length ? 'Svarer til den typiske udrykning for meldingen.'
+    : [ekstra.length ? `Mere end typisk: ${[...new Set(ekstra)].join(', ')}` : '', mangler.length ? `ikke sendt (endnu): ${mangler.join(', ')}` : ''].filter(Boolean).join(' · ') + '.';
+  const størrelse = har('oc') || folk >= 20 || antal('sprøjte') >= 3 ? ['stor', 'Stor udrykning – kan blive en længerevarende hændelse']
+    : folk >= 9 || s.length >= 4 ? ['mellem', 'Fuld førsteudrykning – beredskabet tager meldingen alvorligt']
+    : ['lille', 'Lille udrykning – forventes klaret hurtigt'];
+  // Hvad udrykningen fortæller
+  const tolk = [];
+  const hoved = s.find(x => x.type === 'sprøjte')?.station;
+  if (landStandard) tolk.push(`Autosprøjte + tankvogn${hoved ? ` fra ${hoved}` : ''}: standard på landet – langt til brandhaner, så vandet køres med.`);
+  else if (har('tank')) tolk.push('Tankvogn med: der er sandsynligvis langt til brandhaner – vandet køres til.');
+  if (har('stige')) {
+    const st = s.find(x => x.type === 'stige');
+    tolk.push(/skorst/.test(t) ? `Stigen skal bruges ved skorstenen (inspicere, køle, fjerne sod).${/hårdt tag/.test(t) ? ' Hårdt tag (tegl/eternit) kan ikke betrædes.' : ''}`
+      : 'Stige/lift med: der skal arbejdes i højden (tag, etage eller redning fra vindue).');
+  }
+  // Enheder fra en anden station end førsteudrykningen har længere vej (på landet ofte 20 min eller mere)
+  const langvejs = hoved ? s.filter(x => x.station && x.station !== hoved) : [];
+  if (langvejs.length) {
+    const fra = [...new Set(langvejs.map(x => x.station))];
+    tolk.push(`${langvejs.map(x => x.navn).join(' og ')} kører fra ${fra.join(' og ')} og når ofte frem 20+ min efter ${hoved}, som starter alene.`);
+  }
+  if (antal('isl') > 1) tolk.push('To indsatsledere: en større hændelse.');
+  if (antal('sprøjte') >= 2) tolk.push(`${antal('sprøjte')} sprøjter: flere hold røgdykkere/slukning – større brand eller risiko for spredning.`);
+  if (har('redning')) tolk.push('Redningsvogn: der kan være fastklemte eller behov for tungt redningsudstyr.');
+  if (har('miljø')) tolk.push('Miljøenhed: mulige farlige stoffer – hold afstand og stå vindop.');
+  if (stationer.length >= 3) tolk.push(`Enheder fra ${stationer.length} stationer – beredskabet trækker på flere områder.`);
+  // Udvikling og fotografen
+  const udv = [];
+  if (/skorst/.test(t)) udv.push('Skorstensbrand: oftest slut på 30–60 min. Når ilden tagkonstruktionen, kommer der flere enheder til.');
+  else if (/bygn|villa|brand i/.test(t)) udv.push('Kommer der flere sprøjter eller assistance til, er branden ved at udvikle sig.');
+  if (h.vejr?.vind >= 8 || h.vejr?.stoed >= 14) udv.push(`Blæst (${komma(h.vejr.vind)} m/s${h.vejr.stoed ? `, stød ${komma(h.vejr.stoed)}` : ''}) giver gnistregn og spredning.`);
+  const foto = [];
+  if (har('stige')) foto.push('Stærkeste motiv: stigen rejst ved bygningen, især i mørke med lys og blink.');
+  if (har('tank')) foto.push('Tankvognen og slangerne fra vejen giver et godt oversigtsbillede.');
+  if (langvejs.some(x => x.type === 'stige')) foto.push('Kom tidligt: så får du både førsteindsatsen og stigen, der kommer senere.');
+  if (størrelse[0] === 'lille') foto.push('Kort hændelse: kør kun, hvis du er tæt på.');
+  return `<div class="styrke-boks">
+    <p><b>🚒 Styrker sendt</b> <small>– ${s.length} enhed${s.length === 1 ? '' : 'er'} · ${folk} personer${stationer.length ? ` · ${esc(stationer.join(', '))}` : ''}</small></p>
+    <ul class="styrke-liste">${s.map(x => `<li><span class="styrke-ikon" aria-hidden="true">${x.ikon}</span><span><b>${esc(x.navn)}</b> · ${esc(x.station || '?')} · ${x.mandskab} ${esc(x.rolle || '')}${x.forklaring ? `<small>${esc(x.forklaring)}</small>` : ''}</span></li>`).join('')}</ul>
+    <p><b>Vurdering:</b> ${størrelse[1]}.${sammenlign ? ` ${esc(sammenlign)}` : ''}</p>
+    <div class="afsnit-gitter">
+      ${afsnit('🔎 Det fortæller udrykningen', tolk)}${afsnit('📈 Kan udvikle sig', udv)}${afsnit('📷 Til fotografen', foto)}
+    </div>
+  </div>`;
 }
 export function indsigtHtml(h, d, { kontor = false } = {}) {
   if (d === undefined) return '<div class="ai-boks"><p class="ai-top">🤖 Assistent</p><p class="lille">Tænker …</p></div>';
@@ -1120,6 +1292,7 @@ export function indsigtHtml(h, d, { kontor = false } = {}) {
   if (!d || !d.n) {
     const niv = beredskabsNiveau(h), b = beredskabFor(h);
     return `<div class="ai-boks"><p class="ai-top">🤖 Assistent</p>
+      ${styrkeAnalyseHtml(h, d)}
       ${udrykningsprofil(h) ? `<p><b>Typisk udrykning:</b> ${esc(udrykningsprofil(h))} <small>(udrykningsprofil efter Beredskab Østs plan – lokale picklister kan afvige)</small></p>` : ''}
       <p><b>Niveau:</b> ${niv.navn} <small>(${niv.tekst})</small>${minimumsbemanding(h) ? `<br><small>Minimumsbemanding: ${minimumsbemanding(h)}</small>` : ''}</p>
       ${vejrHtml(h, d)}
@@ -1131,8 +1304,9 @@ export function indsigtHtml(h, d, { kontor = false } = {}) {
   const p = d.forslag_prio, nu = prioAf(h);
   return `<div class="ai-boks">
     <p class="ai-top">🤖 Assistent <small>lærer af ${d.n} lignende (${esc(d.niveau)})</small></p>
+    ${styrkeAnalyseHtml(h, d)}
     ${typer.length ? `<p><b>Normal førsteudrykning:</b> ${typer.map(t => `${esc(t.type)}${ENHEDSNAVN[t.type] ? ` <small>${ENHEDSNAVN[t.type]}</small>` : ''} ${pct(t.andel)}`).join(' · ')}${d.typisk_foerste ? ` · typisk ${d.typisk_foerste} enheder` : ''}</p>`
-      : '<p class="lille">Ingen enheder i de lignende beskeder endnu.</p>'}
+      : styrker(h).length ? '' : '<p class="lille">Ingen enheder i de lignende beskeder endnu.</p>'}
     ${her.length ? `<p><b>Plejer at køre${d.sted ? ` (${esc(d.sted)})` : ''}:</b> ${her.map(e => enhedNavn(e.enhed)).join(', ')}</p>` : ''}
     ${(niv => `<p><b>Niveau:</b> ${niv.navn} <small>(${niv.tekst})</small>${minimumsbemanding(h) ? `<br><small>Minimumsbemanding: ${minimumsbemanding(h)}</small>` : ''}</p>`)(beredskabsNiveau(h))}
     ${udrykningsprofil(h) ? `<p><b>Typisk udrykning:</b> ${esc(udrykningsprofil(h))} <small>(udrykningsprofil efter Beredskab Østs plan – lokale picklister kan afvige)</small></p>` : ''}
