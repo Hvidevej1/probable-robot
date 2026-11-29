@@ -5,6 +5,4 @@
 window.HYLDEST_CONFIG = {
   supabaseUrl: 'https://ebpdaxkrquuffagmjgqt.supabase.co',
   supabaseAnonKey: 'sb_publishable_YqZCBxmpYJYHonw2up5Cig_jtdiaWpw',
-  // Valgfri: API-nøgle til Google Books (kun hvis bogopslag begynder at fejle). Begræns den til hyldest.hrc-fotos.dk.
-  googleBooksKey: '',
 };

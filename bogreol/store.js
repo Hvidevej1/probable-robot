@@ -163,6 +163,14 @@ export const Store = {
     return rows.length;
   },
 
+  // Google Books via vores serveropslag (hemmelig nøgle i Supabase) – kun for indloggede
+  async googleBooks(q, max) {
+    if (demo) return null;
+    const { data, error } = await sb.functions.invoke('bogopslag', { body: { q, max } });
+    if (error) return { status: error.context?.status || 500, data: null };
+    return { status: data?.status || 200, data: data?.data ?? null };
+  },
+
   // ---------- delt ønskeliste ----------
   async deling() {
     if (demo) return null;

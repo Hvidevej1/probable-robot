@@ -22,6 +22,11 @@ const findBog = id => Store.boeger.find(b => b.id === id);
 const erVil = b => b.laesestatus === 'skal_laeses' || b.laesestatus === 'laeser';
 const erLaest = b => b.laesestatus === 'laest';
 const fornavn = () => (Store.profil?.navn || '').split(' ')[0];
+const ikkeFundet = () => ISBN.status.google === 'kvote'
+  ? 'Google Books har nået sin grænse for i dag, og bogen findes ikke i Open Library. Prøv "Hent data" igen senere, eller udfyld selv.'
+  : ISBN.status.google === 'net'
+    ? 'Kunne ikke nå bogregistrene (ingen forbindelse). Prøv "Hent data" igen, eller udfyld selv.'
+    : 'Bogen blev ikke fundet i registrene. Udfyld selv – eller tag et billede af forsiden.';
 
 // ==================== start ====================
 async function start() {
@@ -78,6 +83,7 @@ async function visApp() {
   $('#app').hidden = false;
   $('#demo-chip').hidden = !Store.demo;
   $('#m-admin').hidden = Store.profil?.rolle !== 'admin';
+  if (!Store.demo) ISBN.brugProxy((q, max) => Store.googleBooks(q, max));
   const hash = location.hash.slice(1);
   if (FANER.includes(hash)) tilstand.fane = hash;
   skiftFane(tilstand.fane, false);
@@ -564,7 +570,7 @@ async function haandterIsbn(raa, { fraScan = false, ekstra = null } = {}) {
   $('#dlg-tilfoej').close();
   const bog = { ...(ekstra || {}), ...(data || {}), isbn, ...hyldeFraValg(tilfoejValg) };
   if (ekstra) for (const k of Object.keys(ekstra)) if (!bog[k] && ekstra[k]) bog[k] = ekstra[k];
-  aabnRet(bog, { fraScan, kilde: data ? `Data fra ${data.kilde}. Tjek gerne oplysningerne.` : 'Bogen blev ikke fundet i registrene. Udfyld selv – eller tag et billede af forsiden.' });
+  aabnRet(bog, { fraScan, kilde: data && data.titel ? `Data fra ${data.kilde}. Tjek gerne oplysningerne.` : ikkeFundet() });
 }
 
 $('#form-isbn').addEventListener('submit', e => {
@@ -583,7 +589,7 @@ $('#form-soeg').addEventListener('submit', async e => {
   soegeResultater = await ISBN.soeg(q);
   R.innerHTML = soegeResultater.length ? soegeResultater.map((b, i) => `<button type="button" class="resultat" data-i="${i}">${cover(b)}
       <span><b>${esc(b.titel)}</b><small>${esc(forf(b))}${b.udgivet ? ' · ' + esc(visDato(b.udgivet)) : ''}${kommende(b.udgivet) ? ' · <span class="udkommer">kommer ' + esc(omDage(dageTil(b.udgivet))) + '</span>' : ''}${b.forlag ? ' · ' + esc(b.forlag) : ''}</small></span></button>`).join('')
-    : '<p class="hint">Ingen bøger fundet. Prøv andre ord – eller opret bogen manuelt.</p>';
+    : `<p class="hint">${ISBN.status.google === 'kvote' ? 'Google Books har nået sin grænse for i dag, så søgning virker ikke lige nu. Prøv igen senere, eller opret bogen manuelt.' : 'Ingen bøger fundet. Prøv andre ord – eller opret bogen manuelt.'}</p>`;
 });
 $('#soeg-resultat').addEventListener('click', e => {
   const r = e.target.closest('[data-i]');
@@ -729,7 +735,7 @@ $('#btn-ret-opslag').addEventListener('click', async () => {
   if (!ISBN.gyldig(v)) { toast('Skriv et gyldigt ISBN først.'); return; }
   toast('Slår bogen op …');
   const d = await ISBN.opslag(v);
-  if (!d) { toast('Bogen blev ikke fundet i registrene.'); return; }
+  if (!d || !d.titel) { toast(ikkeFundet()); $('#ret-kilde').textContent = ikkeFundet(); if (d?.cover && !formRet.cover.value) visCover(d.cover); return; }
   for (const k of ['titel', 'undertitel', 'forlag', 'udgivet', 'udgave', 'sider', 'sprog', 'serie', 'beskrivelse']) if (d[k] && !formRet[k].value) formRet[k].value = d[k];
   if (d.forfattere?.length && !formRet.forfattere.value) formRet.forfattere.value = d.forfattere.join(', ');
   if (d.format && !formRet.format.value) formRet.format.value = d.format;

@@ -50,8 +50,33 @@ const hent = async (url, ms = 8000) => {
   } catch { return null; } finally { clearTimeout(t); }
 };
 
-// Valgfri nøgle (config.js → googleBooksKey), hvis Googles gratis grænse uden nøgle bliver nået
-const gNoegle = () => (window.HYLDEST_CONFIG?.googleBooksKey ? `&key=${encodeURIComponent(window.HYLDEST_CONFIG.googleBooksKey)}` : '');
+// Google Books: helst via vores eget serveropslag (Supabase Edge Function "bogopslag" med en hemmelig nøgle),
+// for uden nøgle deler alle apps én fælles daglig kvote hos Google, som tit er brugt op.
+// Serveropslaget sættes af appen med brugProxy(); virker det ikke, prøves Google direkte.
+let googleProxy = null;
+export function brugProxy(fn) { googleProxy = fn; }
+// Seneste problem med Google ('kvote' = dagens grænse nået, 'net' = ingen forbindelse), så appen kan forklare det
+export const status = { google: '' };
+
+async function gVolumes(q, max) {
+  status.google = '';
+  if (googleProxy) {
+    try {
+      const r = await googleProxy(q, max);
+      if (r && r.status === 200) return r.data;
+      if (r && r.status === 429) status.google = 'kvote';
+    } catch { /* prøv direkte */ }
+  }
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), 8000);
+  try {
+    const r = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=${max}&printType=books`, { signal: ctl.signal });
+    if (r.status === 429 || r.status === 403) { status.google = 'kvote'; return null; }
+    if (!r.ok) return null;
+    status.google = '';
+    return await r.json();
+  } catch { status.google = status.google || 'net'; return null; } finally { clearTimeout(t); }
+}
 
 const httpsCover = u => u ? u.replace(/^http:/, 'https:').replace('&edge=curl', '') : '';
 
@@ -77,7 +102,7 @@ function fraGoogle(v) {
 }
 
 async function google(isbn) {
-  const d = await hent(`https://www.googleapis.com/books/v1/volumes?q=isbn:${isbn}&maxResults=1${gNoegle()}`);
+  const d = await gVolumes(`isbn:${isbn}`, 1);
   const v = d?.items?.[0];
   return v ? fraGoogle(v) : null;
 }
@@ -160,9 +185,9 @@ export async function opslag(input) {
 
 // Søg på titel/forfatter (til at oprette bøger uden stregkode, fx ønsker der ikke er udkommet endnu)
 export async function soeg(tekst) {
-  const q = encodeURIComponent(tekst.trim());
+  const q = tekst.trim();
   if (!q) return [];
-  const d = await hent(`https://www.googleapis.com/books/v1/volumes?q=${q}&maxResults=20&printType=books${gNoegle()}`);
+  const d = await gVolumes(q, 20);
   const set = new Set();
   return (d?.items || []).map(fraGoogle).filter(b => {
     if (!b.titel) return false;
