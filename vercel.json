@@ -4,5 +4,11 @@
       "source": "/(.*)",
       "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
     }
+  ],
+  "redirects": [
+    { "source": "/bogreol/(.*)", "destination": "/", "permanent": false },
+    { "source": "/fotovagt/(.*)", "destination": "/", "permanent": false },
+    { "source": "/supabase/(.*)", "destination": "/", "permanent": false },
+    { "source": "/(.*)\\.md", "destination": "/", "permanent": false }
   ]
 }
