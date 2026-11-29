@@ -58,10 +58,17 @@ export function tegnetCover(b, ekstra = '') {
   return `<div class="cover tegnet ${ekstra}" style="background:linear-gradient(160deg, ${f}, color-mix(in srgb, ${f} 70%, #000))">
     <span class="ct">${esc(b.titel)}</span><span><span class="cl"></span><span class="cf">${esc((b.forfattere || [])[0] || '')}</span></span></div>`;
 }
+function sikkerCoverUrl(u) {
+  const s = String(u || '');
+  if (/^https:\/\//i.test(s)) return s;
+  if (/^data:image\/(jpeg|png|webp);base64,/i.test(s) && s.length <= 400000) return s;
+  return '';
+}
 export function cover(b, ekstra = '') {
-  if (!b.cover) return tegnetCover(b, ekstra);
+  const src = sikkerCoverUrl(b.cover);
+  if (!src) return tegnetCover(b, ekstra);
   // Fejler billedet, skiftes det til en tegnet forside (se lytteren herunder)
-  return `<div class="cover ${ekstra}" data-titel="${esc(b.titel)}" data-forf="${esc((b.forfattere || [])[0] || '')}"><img src="${esc(b.cover)}" alt="" loading="lazy" referrerpolicy="no-referrer"></div>`;
+  return `<div class="cover ${ekstra}" data-titel="${esc(b.titel)}" data-forf="${esc((b.forfattere || [])[0] || '')}"><img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer"></div>`;
 }
 document.addEventListener('error', e => {
   const img = e.target;

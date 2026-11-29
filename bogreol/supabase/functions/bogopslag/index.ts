@@ -159,24 +159,55 @@ function forbrugAf(svar: any): Forbrug {
   const pris = (f.input_tokens * ind + f.output_tokens * ud + f.cache_laes * laes + f.cache_skriv * ind * 1.25) / 1e6;
   return { ...f, pris_usd: Math.round(pris * 1e6) / 1e6 };
 }
-async function logForbrug(bruger: string, f: Partial<Forbrug>, resultat: string, forslag: number, ms: number) {
+async function opdaterForbrug(id: number | null, bruger: string, f: Partial<Forbrug>, resultat: string, forslag: number, ms: number) {
   try {
-    await db.from("ai_forbrug").insert({ bruger, model: f.model || AI_MODEL, input_tokens: f.input_tokens || 0, output_tokens: f.output_tokens || 0,
-      cache_laes: f.cache_laes || 0, cache_skriv: f.cache_skriv || 0, pris_usd: f.pris_usd || 0, resultat, forslag, ms });
+    const row = {
+      bruger, model: f.model || AI_MODEL, input_tokens: f.input_tokens || 0, output_tokens: f.output_tokens || 0,
+      cache_laes: f.cache_laes || 0, cache_skriv: f.cache_skriv || 0, pris_usd: f.pris_usd || 0, resultat, forslag, ms,
+    };
+    if (id) await db.from("ai_forbrug").update(row).eq("id", id);
+    else await db.from("ai_forbrug").insert(row);
   } catch { /* statistikken må ikke spærre forslagene */ }
 }
 // Reserve til det dyreste forventede kald (~max_tokens-ud), før Anthropic kontaktes.
 const AI_RESERVE_USD = 0.045;
 async function tjekBudget(): Promise<{ ok: boolean; forbrugt: number; graense: number }> {
   try {
-    const { data } = await db.rpc("ai_budget");
+    const { data, error } = await db.rpc("ai_budget");
+    if (error) return { ok: false, forbrugt: 0, graense: 0 }; // fail-closed
     const r = Array.isArray(data) ? data[0] : data;
     const forbrugt = Number(r?.forbrugt ?? 0);
     const graense = Number(r?.graense ?? 3);
     return { ok: forbrugt + AI_RESERVE_USD <= graense, forbrugt, graense };
   } catch {
-    return { ok: true, forbrugt: 0, graense: 3 }; // hellere tillade end at spærre ved midlertidig DB-fejl
+    return { ok: false, forbrugt: 0, graense: 0 }; // fail-closed ved DB-fejl
   }
+}
+async function reserverBudget(bruger: string): Promise<{ ok: boolean; forbrugt: number; graense: number; reserve_id: number | null }> {
+  try {
+    const { data, error } = await db.rpc("ai_budget_reserver", { p_bruger: bruger, p_reserve: AI_RESERVE_USD });
+    if (error) return { ok: false, forbrugt: 0, graense: 0, reserve_id: null };
+    const r = Array.isArray(data) ? data[0] : data;
+    return {
+      ok: !!r?.ok,
+      forbrugt: Number(r?.forbrugt ?? 0),
+      graense: Number(r?.graense ?? 0),
+      reserve_id: r?.reserve_id != null ? Number(r.reserve_id) : null,
+    };
+  } catch {
+    return { ok: false, forbrugt: 0, graense: 0, reserve_id: null };
+  }
+}
+
+// Simpel per-bruger rate limit i denne isolate (beskytter Google/AI-nøgler)
+const rateMap = new Map<string, { n: number; t: number }>();
+function rateOk(uid: string, max = 30, vindueMs = 60_000): boolean {
+  const nu = Date.now();
+  const cur = rateMap.get(uid);
+  if (!cur || nu - cur.t > vindueMs) { rateMap.set(uid, { n: 1, t: nu }); return true; }
+  if (cur.n >= max) return false;
+  cur.n += 1;
+  return true;
 }
 async function meldGraense(forbrugt: number, graense: number) {
   try { await db.rpc("ai_graense_besked", { p_forbrugt: forbrugt, p_graense: graense }); } catch { /* én besked pr. måned – fejl må ikke spærre */ }
@@ -249,6 +280,7 @@ Deno.serve(async (req) => {
   const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const { data: u } = token ? await db.auth.getUser(token) : { data: null };
   if (!u?.user) return json({ fejl: "Log ind først." }, 401);
+  if (!rateOk(u.user.id)) return json({ fejl: "For mange opslag. Vent et øjeblik." }, 429);
 
   const body = await req.json().catch(() => ({}));
 
@@ -289,9 +321,9 @@ Deno.serve(async (req) => {
       .map((x: Forslag) => ({ ...x, titel: String(x.titel).slice(0, 300), forfattere: (x.forfattere || []).map(String).slice(0, 10) })) : [];
     if (!ai) {
       console.error("bogopslag: ANTHROPIC_API_KEY mangler i Edge Function secrets");
-      return json({ status: 503, tolkning: "", forslag: [], fejl: "AI-nøglen mangler i Supabase (ANTHROPIC_API_KEY)." });
+      return json({ status: 503, tolkning: "", forslag: [], fejl: "AI er ikke sat op endnu. Kontakt en admin." });
     }
-    const budget = await tjekBudget();
+    const budget = await reserverBudget(u.user.id);
     if (!budget.ok) {
       await meldGraense(budget.forbrugt, budget.graense);
       return json({
@@ -305,23 +337,16 @@ Deno.serve(async (req) => {
     const start = Date.now();
     try {
       const r = await aiForslag(q, kandidater);
-      await logForbrug(u.user.id, r.forbrug || {}, r.afvist ? "afvist" : r.forslag.length ? "ok" : "ingen", r.forslag.length, Date.now() - start);
+      await opdaterForbrug(budget.reserve_id, u.user.id, r.forbrug || {}, r.afvist ? "afvist" : r.forslag.length ? "ok" : "ingen", r.forslag.length, Date.now() - start);
       return json({ status: r.status, tolkning: r.tolkning, forslag: r.forslag });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error("bogopslag AI-fejl:", msg);
-      await logForbrug(u.user.id, { model: AI_MODEL }, "fejl", 0, Date.now() - start);
+      await opdaterForbrug(budget.reserve_id, u.user.id, { model: AI_MODEL, pris_usd: 0 }, "fejl", 0, Date.now() - start);
       if (e instanceof Anthropic.RateLimitError) return json({ status: 429, tolkning: "", forslag: [], fejl: "Claude har midlertidigt for travlt. Prøv om lidt." });
-      if (e instanceof Anthropic.AuthenticationError) return json({ status: 503, tolkning: "", forslag: [], fejl: "AI-nøglen virker ikke. Tjek ANTHROPIC_API_KEY i Supabase." });
-      if (/workspace/i.test(msg)) {
-        return json({
-          status: 502,
-          tolkning: "",
-          forslag: [],
-          fejl: "Nøglen mangler workspace. Opret en nøgle bundet til ét workspace – eller sæt ANTHROPIC_WORKSPACE_ID i Supabase Secrets.",
-        });
-      }
-      return json({ status: 502, tolkning: "", forslag: [], fejl: "AI-fejl: " + msg.slice(0, 160) });
+      if (e instanceof Anthropic.AuthenticationError) return json({ status: 503, tolkning: "", forslag: [], fejl: "AI er midlertidigt utilgængelig. Kontakt en admin." });
+      if (/workspace/i.test(msg)) return json({ status: 502, tolkning: "", forslag: [], fejl: "AI er midlertidigt utilgængelig. Kontakt en admin." });
+      return json({ status: 502, tolkning: "", forslag: [], fejl: "AI-forslag virker ikke lige nu." });
     }
   }
 

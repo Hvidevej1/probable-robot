@@ -39,6 +39,14 @@ function tilRaekke(b) {
   r.sider = b.sider ? Number(b.sider) || null : null;
   r.bedoemmelse = b.bedoemmelse ? Number(b.bedoemmelse) : null;
   r.titel = (b.titel || '').trim() || 'Uden titel';
+  // Tillad kun sikre covers (https eller data:image) – blokér javascript:/data:text m.m.
+  if (r.cover) {
+    const c = String(r.cover);
+    if (!/^https:\/\//i.test(c) && !/^data:image\/(jpeg|png|webp);base64,/i.test(c)) r.cover = null;
+    else if (c.length > 400000) r.cover = null;
+  }
+  // Kilde er kun et label; strip spoof af betroede kilder i frit tekstfelt
+  if (r.kilde) r.kilde = String(r.kilde).slice(0, 100);
   return r;
 }
 
@@ -329,7 +337,7 @@ export const Store = {
   },
   async saetRolle(id, rolle) {
     if (demo) throw new Error('Brugerstyring virker ikke i demoen.');
-    const { error } = await sb.from('profiles').update({ rolle }).eq('id', id);
+    const { error } = await sb.rpc('admin_saet_rolle', { p_id: id, p_rolle: rolle === 'admin' ? 'admin' : 'bruger' });
     if (error) throw new Error(fejlTekst(error));
   },
 };
