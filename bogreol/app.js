@@ -619,6 +619,7 @@ function aabnBog(id, besked = '') {
     ${b.beskrivelse ? `<div class="status-blok"><span>Om bogen</span><p class="beskrivelse kort" id="beskr" style="margin:0">${esc(b.beskrivelse)}</p><button class="link" id="beskr-mere" style="align-self:flex-start;padding:0">Læs mere</button></div>` : ''}
     ${b.cover ? '' : '<div class="katalog-tilbud"><span>📕 Bogen mangler en forside.</span><button class="knap lille primaer" id="bog-find-cover">🔎 Find cover</button></div>'}
     <div id="katalog-tilbud"></div>
+    <div id="ebog-blok"></div>
     <div class="knapper">
       <button class="knap fare" id="bog-slet">Slet</button>
       <button class="knap" id="bog-ret">Ret oplysninger</button>
@@ -647,9 +648,18 @@ function aabnBog(id, besked = '') {
       if (url) { const ny = await gemStatus(b, { cover: url }); toast('Forsiden er gemt'); aabnBog(ny.id); }
       return;
     }
+    if (e.target.id === 'ebog-laes') { const eb = await Store.ebog(b.id); if (eb) laesEbog(b, eb); return; }
+    if (e.target.id === 'ebog-fjern') {
+      if (!confirm('Fjern e-bogen fra denne bog? Filen slettes fra Hyldest (ikke fra din computer/telefon).')) return;
+      try { await Store.fjernEbog(b.id); toast('E-bogen er fjernet'); visEbog(b); } catch (err) { toast(err.message); }
+      return;
+    }
     if (e.target.id === 'bog-luk') dlg.close();
     if (e.target.id === 'bog-ret') { dlg.close(); aabnRet(b); }
     if (e.target.id === 'bog-slet') {
+      const harEbog = Store.kanEboeger && await Store.ebog(b.id).catch(() => null);
+      if (harEbog && !confirm('Bogen har en e-bog. Den slettes også og kan ikke fortrydes. Slet alligevel?')) return;
+      if (harEbog) await Store.fjernEbog(b.id).catch(() => {});
       dlg.close();
       try {
         await Store.slet(b.id);
@@ -659,8 +669,123 @@ function aabnBog(id, besked = '') {
   };
   ind.onchange = async e => {
     if (e.target.matches('[data-felt-dato]')) { await gemStatus(b, { laest_dato: e.target.value || null }); }
+    if (e.target.id === 'ebog-fil' && e.target.files?.[0]) {
+      const fil = e.target.files[0];
+      const blok = $('#ebog-blok');
+      blok.innerHTML = '<div class="status-blok"><span>E-bog</span><p class="hint" style="margin:0">Lægger e-bogen op …</p></div>';
+      try { await Store.uploadEbog(b.id, fil); toast('E-bogen er lagt op – god læselyst'); }
+      catch (err) { toast(err.message); }
+      visEbog(b);
+    }
   };
   visKatalogTilbud(b);
+  visEbog(b);
+}
+
+// ==================== e-bøger ====================
+// Egne EPUB/PDF-filer i et privat fillager. EPUB læses i appen (epub.js, lagt lokalt i vendor/) og læsepositionen
+// gemmes, så man fortsætter samme sted på telefon og computer. PDF åbnes i telefonens/computerens egen PDF-visning.
+async function visEbog(b) {
+  const blok = $('#ebog-blok');
+  if (!blok) return;
+  if (!Store.kanEboeger) { blok.innerHTML = ''; return; }
+  const eb = await Store.ebog(b.id).catch(() => null);
+  if ($('#ebog-blok') !== blok) return;
+  const vaelg = (tekst) => `<label class="knap lille">${tekst}<input type="file" id="ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>`;
+  blok.innerHTML = eb ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
+      <button class="knap primaer" id="ebog-laes">📖 ${eb.procent ? `Læs videre (${Math.round(eb.procent)} %)` : 'Læs'}</button>
+      ${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>
+      <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB</small></div></div>`
+    : `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">${vaelg('📖 Tilføj e-bog (EPUB eller PDF)')}</div>
+      <small class="hint">Kun dine egne, lovligt købte eller lånte filer. Kun du kan se dem.</small></div>`;
+}
+
+const hentScriptEn = src => new Promise((ok, fejl) => {
+  if ([...document.scripts].some(s => s.src.endsWith(src))) return ok();
+  const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = fejl; document.head.appendChild(s);
+});
+const LAESER = 'hyldest-laeser';
+function laeserIndstillinger() { try { return { str: 100, moerk: false, ...JSON.parse(localStorage.getItem(LAESER) || '{}') }; } catch { return { str: 100, moerk: false }; } }
+function gemLaeserIndstillinger(x) { try { localStorage.setItem(LAESER, JSON.stringify(x)); } catch { /* privat vindue */ } }
+
+async function laesEbog(b, eb) {
+  const status = t => { $('#laeser-status').textContent = t; };
+  if (eb.format === 'pdf') {
+    try {
+      toast('Henter PDF …');
+      const { blob } = await Store.hentEbog(b.id);
+      const navn = (b.titel || 'e-bog').replace(/[^\wæøåÆØÅ.-]+/g, '-') + '.pdf';
+      const fil = new File([blob], navn, { type: 'application/pdf' });
+      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && navigator.canShare?.({ files: [fil] })) {
+        try { await navigator.share({ files: [fil], title: b.titel }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+      }
+      const url = URL.createObjectURL(blob);
+      if (!window.open(url, '_blank')) { const a = document.createElement('a'); a.href = url; a.download = navn; document.body.appendChild(a); a.click(); a.remove(); }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) { toast(err.message); }
+    return;
+  }
+  const dlg = $('#dlg-laeser');
+  const ind = laeserIndstillinger();
+  $('#laeser-titel').textContent = b.titel;
+  $('#laeser-side').innerHTML = '';
+  $('#laeser-procent').textContent = '';
+  dlg.classList.toggle('moerk', ind.moerk);
+  status('Åbner bogen …');
+  dlg.showModal();
+  let bog = null, visning = null, gemTimer = null;
+  const luk = () => {
+    clearTimeout(gemTimer);
+    try { visning?.destroy(); bog?.destroy(); } catch { /* ok */ }
+    document.removeEventListener('keydown', taster);
+    if (dlg.open) dlg.close();
+    aabnBog(b.id);
+  };
+  const taster = e => { if (e.key === 'ArrowRight') visning?.next(); if (e.key === 'ArrowLeft') visning?.prev(); };
+  $('#laeser-luk').onclick = luk;
+  dlg.oncancel = e => { e.preventDefault(); luk(); };
+  try {
+    await hentScriptEn('vendor/jszip-3.10.1.min.js');
+    await hentScriptEn('vendor/epub-0.3.93.min.js');
+    const { blob } = await Store.hentEbog(b.id);
+    bog = window.ePub(await blob.arrayBuffer());
+    visning = bog.renderTo('laeser-side', { width: '100%', height: '100%', flow: 'paginated', spread: 'none', allowScriptedContent: false });
+    visning.themes.register('lys', { body: { background: '#fbf8f2 !important', color: '#2a211a !important' } });
+    visning.themes.register('moerk', { body: { background: '#1b1612 !important', color: '#e9e1d6 !important' }, a: { color: '#e0b46a !important' } });
+    const tema = () => { visning.themes.select(ind.moerk ? 'moerk' : 'lys'); visning.themes.fontSize(`${ind.str}%`); dlg.classList.toggle('moerk', ind.moerk); };
+    tema();
+    await visning.display(eb.position || undefined);
+    status('');
+    document.addEventListener('keydown', taster);
+    $('#laeser-forrige').onclick = () => visning.prev();
+    $('#laeser-naeste').onclick = () => visning.next();
+    visning.on('keyup', taster);
+    $('#laeser-mindre').onclick = () => { ind.str = Math.max(70, ind.str - 10); gemLaeserIndstillinger(ind); tema(); };
+    $('#laeser-stoerre').onclick = () => { ind.str = Math.min(200, ind.str + 10); gemLaeserIndstillinger(ind); tema(); };
+    $('#laeser-tema').onclick = () => { ind.moerk = !ind.moerk; gemLaeserIndstillinger(ind); tema(); };
+    // Stryg til siden på telefon
+    let x0 = null;
+    visning.on('touchstart', ev => { x0 = ev.changedTouches?.[0]?.screenX ?? null; });
+    visning.on('touchend', ev => { const x1 = ev.changedTouches?.[0]?.screenX; if (x0 == null || x1 == null) return; if (x1 - x0 > 50) visning.prev(); else if (x0 - x1 > 50) visning.next(); x0 = null; });
+    // Hvor langt er man nået (beregnes i baggrunden) – og gem læsepositionen løbende
+    let procent = eb.procent || null;
+    const visProcent = () => { $('#laeser-procent').textContent = procent != null ? `${Math.round(procent)} % læst` : ''; };
+    visProcent();
+    bog.ready.then(() => bog.locations.generate(1600)).then(() => {
+      const cfi = visning.currentLocation()?.start?.cfi;
+      if (cfi) { procent = bog.locations.percentageFromCfi(cfi) * 100; visProcent(); }
+    }).catch(() => {});
+    visning.on('relocated', loc => {
+      const cfi = loc?.start?.cfi;
+      if (!cfi) return;
+      if (bog.locations.length()) { procent = bog.locations.percentageFromCfi(cfi) * 100; visProcent(); }
+      clearTimeout(gemTimer);
+      gemTimer = setTimeout(() => Store.gemLaeseposition(b.id, cfi, procent).catch(() => {}), 1200);
+    });
+  } catch (err) {
+    console.error('e-bog', err);
+    status('Bogen kunne ikke åbnes. Er det en EPUB uden kopibeskyttelse (DRM)?');
+  }
 }
 
 // Har kataloget oplysninger, som bogen mangler? Så tilbydes de – bogens egne oplysninger røres ikke.

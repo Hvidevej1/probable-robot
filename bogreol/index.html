@@ -224,6 +224,26 @@
     <div class="ark-indhold" id="del-indhold"></div>
   </dialog>
 
+  <!-- ============ E-bogslæser ============ -->
+  <dialog id="dlg-laeser" class="ebog-laeser" aria-label="Læs e-bog">
+    <div class="laeser-top">
+      <button class="ikon-knap" id="laeser-luk" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <b id="laeser-titel"></b>
+      <div class="laeser-vaerktoej">
+        <button class="knap lille" id="laeser-mindre" aria-label="Mindre skrift">A−</button>
+        <button class="knap lille" id="laeser-stoerre" aria-label="Større skrift">A+</button>
+        <button class="knap lille" id="laeser-tema" aria-label="Skift lys/mørk">◐</button>
+      </div>
+    </div>
+    <div class="laeser-flade">
+      <div id="laeser-side"></div>
+      <button class="laeser-zone venstre" id="laeser-forrige" aria-label="Forrige side"></button>
+      <button class="laeser-zone hoejre" id="laeser-naeste" aria-label="Næste side"></button>
+      <p class="laeser-status" id="laeser-status">Åbner bogen …</p>
+    </div>
+    <div class="laeser-bund"><span id="laeser-procent"></span></div>
+  </dialog>
+
   <!-- ============ Vælg forside ============ -->
   <dialog id="dlg-cover" class="ark bred">
     <form method="dialog" class="ark-top"><h2>Find cover</h2><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>

@@ -500,3 +500,21 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 .cover-mulighed:hover, .cover-mulighed:focus-visible { border-color: var(--accent); }
 .cover-mulighed small { font-size: .75rem; overflow-wrap: anywhere; }
 .cover-mulighed .hint { margin: 0; }
+
+/* ---------- e-bogslæser ---------- */
+.ebog-laeser { width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; display: none; flex-direction: column; background: #fbf8f2; color: #2a211a; }
+.ebog-laeser[open] { display: flex; }
+.ebog-laeser.moerk { background: #1b1612; color: #e9e1d6; }
+.laeser-top { display: flex; align-items: center; gap: 10px; padding: calc(8px + env(safe-area-inset-top)) 12px 8px; border-bottom: 1px solid rgba(127,127,127,.25); }
+.laeser-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--serif, Georgia, serif); }
+.ebog-laeser .ikon-knap svg { stroke: currentColor; }
+.laeser-vaerktoej { display: flex; gap: 6px; }
+.laeser-flade { position: relative; flex: 1; min-height: 0; }
+#laeser-side { position: absolute; inset: 8px 4px; }
+.laeser-zone { position: absolute; top: 0; bottom: 0; width: 18%; background: transparent; border: 0; cursor: pointer; z-index: 2; }
+.laeser-zone.venstre { left: 0; } .laeser-zone.hoejre { right: 0; }
+.laeser-status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; pointer-events: none; opacity: .7; }
+.laeser-status:empty { display: none; }
+.laeser-bund { padding: 6px 12px calc(8px + env(safe-area-inset-bottom)); text-align: center; font-size: .8rem; opacity: .7; min-height: 1.4em; }
+.ebog-knapper { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ebog-knapper input[type=file] { display: none; }
