@@ -12,6 +12,7 @@
 //   sos_paa_vej -> den der trykkede SOS: "Anna (5 km væk) kører til dig"
 // Med { tilbud }: tilbud om en opgave til den nærmeste fotograf (se tilbud.sql), "Tag den / Nej tak" i appen
 // Med { kommentar }: ny kommentar -> kontoret og fotografen, der har opgaven (ikke den, der skrev den)
+// Med { heli }: en lægehelikopter er lettet -> kontoret + ledige fotografer inden for 60 km (se helikopter3.sql)
 // Med { test: true } og brugerens login sendes en prøve til brugerens egne telefoner.
 //
 // Nøglesættet til push (VAPID) laver funktionen selv første gang og gemmer i tabellen intern.
@@ -211,6 +212,25 @@ async function kommentar(id: string) {
   return { sendt };
 }
 
+// Lægehelikopter i luften: kontoret og ledige fotografer inden for 60 km af hvor den lettede
+const HELI_RADIUS_KM = 60;
+async function heli(id: string) {
+  const { data: b } = await db.from("heli_begivenheder").select("*").eq("id", id).single();
+  if (!b || b.type !== "lettet" || b.push_sendt || Date.now() - new Date(b.tid).getTime() > NYLIG) return { sendt: 0 };
+  await db.from("heli_begivenheder").update({ push_sendt: true }).eq("id", id);
+  const navn = b.kaldesignal || b.reg || "Lægehelikopter";
+  const kl = new Date(b.tid).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Copenhagen" });
+  const fra = b.sted ? ` fra ${b.sted}` : "";
+  const { data: folk } = await db.from("profiles").select("id, rolle, status, lat, lon");
+  const kontor = (folk ?? []).filter((p) => p.rolle === "kontor").map((p) => p.id);
+  const foto = (folk ?? []).filter((p) => p.rolle === "foto" && p.status === "ledig" && p.lat != null && b.lat != null && km(b, p) <= HELI_RADIUS_KM);
+  let sendt = await send(kontor, { title: `🚁 ${navn} er i luften`, body: `Lettede kl. ${kl}${fra}.`, tag: `heli-${id}`, url: "./kontor.html" });
+  for (const p of foto) {
+    sendt += await send([p.id], { title: `🚁 ${navn} er i luften`, body: `Lettede kl. ${kl}${fra} – ${Math.max(1, Math.round(km(b, p)))} km fra dig.`, tag: `heli-${id}`, url: "./" });
+  }
+  return { sendt };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const body = await req.json().catch(() => ({}));
@@ -228,6 +248,7 @@ Deno.serve(async (req) => {
     if (!korrekt || req.headers.get("x-fotovagt-secret") !== korrekt) return json({ ok: false, fejl: "Ikke adgang" }, 401);
     if (body.init) { await nøgler(); return json({ ok: true }); }   // laver nøglesættet, hvis det mangler
     if (body.kommentar) return json({ ok: true, ...(await kommentar(String(body.kommentar))) });
+    if (body.heli) return json({ ok: true, ...(await heli(String(body.heli))) });
     if (body.tilbud) return json({ ok: true, ...(await tilbud(String(body.tilbud))) });
     if (body.sos && body.slags) return json({ ok: true, ...(await sos(String(body.sos), String(body.slags))) });
     if (!body.id || !body.slags) return json({ ok: false }, 400);
