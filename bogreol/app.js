@@ -1,7 +1,7 @@
 // Hyldest – bruger-dashboard: oversigt, søgning, reolen, ønsker at læse, ønskes købt, læst og rapporter.
 import { Store } from './store.js';
 import * as ISBN from './isbn.js';
-import { metaFraEbogFil } from './ebog-meta.js';
+import { metaFraEbogFil, mistænkeligIsbn, mistænkeligTitel, titelLigner, normTitel as normTitelMeta } from './ebog-meta.js';
 import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv, forberedPDF, hold_opdateret } from './faelles.js';
 
 const STATUS = { ulaest: 'Ikke læst', skal_laeses: 'Ønsker at læse', laeser: 'Læser nu', laest: 'Læst' };
@@ -1232,8 +1232,8 @@ $('#btn-mange').addEventListener('click', async () => {
   } catch (err) { st.textContent = err.message; }
 });
 
-// Masse-upload af e-bogsfiler (EPUB/PDF) – metadata + ISBN-opslag + upload
-const normTitel = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9æøå]+/gi, ' ').trim();
+// Masse-upload af e-bogsfiler (EPUB/PDF) – metadata + ISBN-opslag + cover + upload
+const normTitel = normTitelMeta;
 function findEksisterendeBog(meta) {
   if (meta.isbn) {
     const i13 = ISBN.til13(meta.isbn);
@@ -1250,6 +1250,19 @@ function findEksisterendeBog(meta) {
   }) || null;
 }
 
+/** Hent cover: ISBN-cover, EPUB-billede, ellers første forsidesøgning på titel+forfatter. */
+async function hentCoverTilMeta(meta) {
+  if (meta.cover) return meta.cover;
+  const titel = meta.titel || '';
+  const forf = (meta.forfattere || [])[0] || '';
+  if (titel.length < 2) return '';
+  const covers = await Store.findCovers(titel, forf).catch(() => []);
+  if (covers?.[0]?.cover) return covers[0].cover;
+  const soegt = await ISBN.soeg([titel, forf].filter(Boolean).join(' ')).catch(() => []);
+  const hit = soegt.find(b => b.cover && titelLigner(b.titel, titel));
+  return hit?.cover || soegt.find(b => b.cover)?.cover || '';
+}
+
 $('#ebog-mange').addEventListener('change', async e => {
   const filer = [...(e.target.files || [])].filter(f => /\.(epub|pdf)$/i.test(f.name) || /epub|pdf/.test(f.type));
   e.target.value = '';
@@ -1264,9 +1277,13 @@ $('#ebog-mange').addEventListener('change', async e => {
     try {
       if (fil.size > 50 * 1024 * 1024) throw new Error('Filen er for stor (højst 50 MB).');
       let meta = await metaFraEbogFil(fil);
-      if (meta.isbn) {
+      if (meta.isbn && !mistænkeligIsbn(meta.isbn)) {
         const fuld = await ISBN.opslag(meta.isbn).catch(() => null);
-        if (fuld) {
+        const fuldOk = fuld && !mistænkeligTitel(fuld.titel)
+          && (!meta.titel || mistænkeligTitel(meta.titel) || titelLigner(fuld.titel, meta.titel)
+            || !(meta.forfattere || []).length
+            || (fuld.forfattere || []).some(f => titelLigner(f, (meta.forfattere || [])[0])));
+        if (fuldOk) {
           meta = {
             ...meta,
             titel: (fuld.titel || meta.titel || 'Uden titel').slice(0, 500),
@@ -1274,7 +1291,7 @@ $('#ebog-mange').addEventListener('change', async e => {
             forfattere: (fuld.forfattere?.length ? fuld.forfattere : meta.forfattere),
             forlag: fuld.forlag || meta.forlag,
             udgivet: fuld.udgivet || meta.udgivet,
-            cover: fuld.cover || '',
+            cover: fuld.cover || meta.cover || '',
             beskrivelse: (fuld.beskrivelse || meta.beskrivelse || '').slice(0, 20000),
             sider: fuld.sider || null,
             sprog: fuld.sprog || meta.sprog,
@@ -1284,12 +1301,15 @@ $('#ebog-mange').addEventListener('change', async e => {
             format: 'E-bog',
             kilde: [meta.kilde, fuld.kilde].filter(Boolean).join(' + ').slice(0, 100),
           };
+        } else if (fuld && !titelLigner(fuld.titel, meta.titel)) {
+          // Forkert ISBN i filen – behold filens titel/forfatter, drop ISBN
+          meta = { ...meta, isbn: '', cover: meta.cover || fuld.cover || '' };
         }
       }
+      if (!meta.cover) meta.cover = await hentCoverTilMeta(meta);
       let bog = findEksisterendeBog(meta);
       if (bog) {
         matched++;
-        // Opdatér tomme felter forsigtigt
         const patch = {};
         if (!bog.format) patch.format = 'E-bog';
         if (!bog.isbn && meta.isbn) patch.isbn = meta.isbn;
