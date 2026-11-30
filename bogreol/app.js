@@ -1181,9 +1181,18 @@ $('#forlag-hint').addEventListener('pointerdown', vaelgForlag);
 $('#forlag-hint').addEventListener('click', vaelgForlag);
 
 // ---------- e-bog i "Ret bog" (samme som i bogvisningen) ----------
+let ventendeEbog = null; // e-bog valgt i "Ny bog" – lægges op, når bogen er gemt
 async function visRetEbog(bog) {
   const blok = $('#ret-ebog');
-  if (!bog?.id || !Store.kanEboeger) { blok.hidden = true; blok.innerHTML = ''; return; }
+  if (!bog?.id) ventendeEbog = null;
+  if (!Store.kanEboeger) { blok.hidden = true; blok.innerHTML = ''; return; }
+  if (!bog?.id) {
+    blok.innerHTML = `<span class="felt-navn">E-bog</span><div class="ebog-knapper">
+        <label class="knap lille">📖 ${ventendeEbog ? 'Vælg en anden fil' : 'Tilføj e-bog (EPUB eller PDF)'}<input type="file" id="ret-ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>
+        <small class="hint">${ventendeEbog ? `Valgt: ${esc(ventendeEbog.name)} – lægges op, når du trykker Gem.` : 'Kun dine egne, lovligt købte eller lånte filer uden kopibeskyttelse. Kun du kan se dem.'}</small></div>`;
+    blok.hidden = false;
+    return;
+  }
   const eb = await Store.ebog(bog.id).catch(() => null);
   if (retBog?.id !== bog.id) return;
   blok.innerHTML = `<span class="felt-navn">E-bog</span><div class="ebog-knapper">
@@ -1192,8 +1201,13 @@ async function visRetEbog(bog) {
   blok.hidden = false;
 }
 $('#ret-ebog').addEventListener('change', async e => {
-  if (e.target.id !== 'ret-ebog-fil' || !e.target.files?.[0] || !retBog?.id) return;
+  if (e.target.id !== 'ret-ebog-fil' || !e.target.files?.[0]) return;
   const fil = e.target.files[0], bog = retBog;
+  if (!bog?.id) {
+    if (!/\.(epub|pdf)$/i.test(fil.name) && !/epub|pdf/.test(fil.type)) { toast('Vælg en EPUB- eller PDF-fil.'); return; }
+    if (fil.size > 50 * 1024 * 1024) { toast('Filen er for stor (højst 50 MB).'); return; }
+    ventendeEbog = fil; visRetEbog(bog); return;
+  }
   e.target.closest('label').classList.add('travl');
   toast('Lægger e-bogen op …');
   try { await Store.uploadEbog(bog.id, fil); toast('E-bogen er lagt op – tryk på bogen og vælg 📖 Læs'); }
@@ -1322,6 +1336,11 @@ formRet.addEventListener('submit', async e => {
   const scanNaeste = e.submitter?.value === 'scan';
   try {
     const gemt = await Store.gem(bog);
+    if (ventendeEbog && gemt?.id) {
+      const fil = ventendeEbog; ventendeEbog = null;
+      toast('Lægger e-bogen op …');
+      try { await Store.uploadEbog(gemt.id, fil); } catch (err) { toast(`Bogen er gemt, men e-bogen kunne ikke lægges op: ${err.message}`); }
+    }
     $('#dlg-ret').close();
     toast(retBog?.id ? 'Gemt' : `“${gemt.titel}” er tilføjet – ${HYLDE[gemt.hylde].toLowerCase()}`);
     if (scanNaeste) startScan();
