@@ -80,7 +80,7 @@ begin
   if r.req_id is null or r.status_code is distinct from 200 then return 0; end if;
   nu := to_timestamp(((r.content::jsonb->>'now')::numeric) / 1000);
   for a in select x from jsonb_array_elements(r.content::jsonb->'ac') x
-    where trim(x->>'flight') ~ '^DOC0[0-9]$' and (x->>'lat')::numeric between 54.4 and 57.9 and (x->>'lon')::numeric between 7.8 and 15.4
+    where trim(x->>'flight') ~ '^(DOC0[0-9]|CHXE5)$'   -- CHXE5 = Christoph Europa 5 (Niebüll, flyver også i Sønderjylland) and (x->>'lat')::numeric between 54.4 and 57.9 and (x->>'lon')::numeric between 7.8 and 15.4
   loop
     t := nu - make_interval(secs => coalesce((a->>'seen_pos')::numeric, 0));
     hft := case when a->>'alt_baro' ~ '^-?\d+$' then (a->>'alt_baro')::int end;

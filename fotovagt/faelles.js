@@ -283,6 +283,8 @@ export function fotografIkon(p, migSelv = false) {
 
 // Lægehelikoptere ("Doc") live på kortet – positioner fra adsb.lol via databasen (helikopter.sql).
 // Viser kun helikoptere set inden for 6 timer; ældre end 15 min tegnes blege med "sidst set".
+// Hvilken helikopter er det? DOC0x = de danske akutlægehelikoptere; CHXE5 = tysk-dansk Christoph Europa 5
+export const heliBeskrivelse = k => /^CHXE5$/i.test(k || '') ? 'Christoph Europa 5 – tysk akutlægehelikopter (base i Niebüll), flyver også i Sønderjylland' : 'Dansk akutlægehelikopter';
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
   kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)');
@@ -292,7 +294,7 @@ export function helikopterLag(kort) {
     return {
       z: 1500,
       ikon: L.divIcon({ className: '', html: `<div class="heli-pin${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc(x.kaldesignal || 'Doc')}"><span>🚁</span><b>${esc(x.kaldesignal || '')}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
-      popup: `<b>🚁 Akutlægehelikopter ${esc(x.kaldesignal || '')}</b><br>${esc([x.reg, x.type].filter(Boolean).join(' · '))}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
+      popup: `<b>🚁 ${esc(x.kaldesignal || '')}</b><br><small>${esc(heliBeskrivelse(x.kaldesignal))}</small><br>${esc([x.reg, x.type].filter(Boolean).join(' · '))}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
     };
   });
   store.lyt(tegn); tegn();

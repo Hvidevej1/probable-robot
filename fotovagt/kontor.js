@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBeskrivelse, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -449,6 +449,7 @@ function tegnHelikoptere() {
     const h = landet?.haendelse_id ? H(landet.haendelse_id) : null;
     return `<article class="heli-kort" style="--c:${heliFarve(n)}">
       <div class="heli-navn"><b>🚁 ${esc(n)}</b><small>${esc([live?.reg || landet?.reg, live?.type].filter(Boolean).join(' · '))}</small></div>
+      <p class="lille heli-hvad">${esc(heliBeskrivelse(n))}</p>
       <p class="heli-nu">${iLuften ? `<span class="chip luft">I luften nu</span> ${Math.round((live.hoejde_ft || 0) * 0.3048 / 10) * 10} m · ${Math.round((live.fart_kt || 0) * 1.852)} km/t`
         : live ? `<span class="chip jord">På jorden</span> sidst set for ${siden(live.set)} siden` : `<span class="chip">Intet signal</span> ${landet ? 'står sandsynligvis på jorden' : 'i den valgte periode'}`}</p>
       ${landet ? `<p>🛬 <b>Sidst landet</b> kl. ${klokken(landet.tid)} <small>(for ${siden(landet.tid)} siden)</small><br>${esc(landet.sted || `${landet.lat?.toFixed(4)}, ${landet.lon?.toFixed(4)}`)}${landet.anslaaet ? ' <small title="Signalet forsvandt lavt – sidst kendte position">(anslået)</small>' : ''}</p>` : '<p class="lille">Ingen landing registreret i perioden.</p>'}
@@ -497,7 +498,7 @@ async function åbnHelikoptere() {
     dlg = document.createElement('dialog'); dlg.id = 'dlg-heli'; dlg.className = 'ark bred heli-ark';
     dlg.innerHTML = `<div class="ark-indhold">
       <div class="ark-top"><h2>🚁 Lægehelikoptere</h2><button class="luk" data-luk-heli aria-label="Luk">✕</button></div>
-      <p class="hint">Positioner fra adsb.lol hvert 2. minut og landingsmeldinger fra Pf-upload. En landing registreres, når helikopteren er på jorden eller lavt og langsomt – eller når signalet forsvinder lavt (så er stedet det sidst kendte og markeret "anslået"). Fotovagt kobler landingen til en hændelse inden for 15 km.</p>
+      <p class="hint">De danske akutlægehelikoptere (DOC01–DOC09) og den tysk-danske Christoph Europa 5 (CHXE5, Niebüll). Positioner fra adsb.lol hvert 2. minut og landingsmeldinger fra Pf-upload. En landing registreres, når helikopteren er på jorden eller lavt og langsomt – eller når signalet forsvinder lavt (så er stedet det sidst kendte og markeret "anslået"). Fotovagt kobler landingen til en hændelse inden for 15 km.</p>
       <div class="heli-værktøj"><div class="filter" role="tablist">
         <button data-heli-dage="1" aria-selected="true">Seneste døgn</button><button data-heli-dage="7" aria-selected="false">7 dage</button><button data-heli-dage="30" aria-selected="false">30 dage</button>
       </div></div>
