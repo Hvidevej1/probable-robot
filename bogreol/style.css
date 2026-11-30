@@ -525,6 +525,12 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 .ebog-del-raekke input { margin-top: 3px; flex-shrink: 0; }
 .ebog-del-raekke span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ebog-del-raekke small { color: var(--dæmpet); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; }
+.ebog-masse-gitter { display: grid; gap: 16px; grid-template-columns: 1fr; }
+@media (min-width: 720px) { .ebog-masse-gitter { grid-template-columns: 1fr 1fr; } }
+.ebog-masse-gitter .ebog-del-liste { max-height: min(50vh, 360px); }
+.ebog-masse-hoved { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 12px; margin-bottom: 4px; }
+.ebog-masse-hoved h3 { margin: 0; font-size: 1rem; flex: 1 1 auto; }
+#dlg-ebog-masse .knapper { margin-top: 12px; }
 
 /* ---------- forslag i felter + læs fra foto ---------- */
 .foto-tekst { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 12px; border: 1px dashed var(--linje); border-radius: 12px; }

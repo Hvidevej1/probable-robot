@@ -403,6 +403,42 @@ export const Store = {
   },
 
   /**
+   * Masse-deling: giv valgte brugere adgang til flere af dine e-bøger (kun tilføj – fjerner ikke).
+   * Samme fil deles; mangler brugeren bogen, oprettes den.
+   */
+  async saetEbogAdgangMasse(bogIds, brugerIds) {
+    if (demo || som || profil?.rolle !== 'admin') {
+      throw new Error('Masse-deling kræver admin på din egen reol.');
+    }
+    const boger = [...new Set((bogIds || []).filter(Boolean))];
+    const brugere = [...new Set((brugerIds || []).filter(id => id && id !== profil.id))];
+    if (!boger.length) throw new Error('Vælg mindst én e-bog.');
+    if (!brugere.length) throw new Error('Vælg mindst én bruger.');
+
+    let tilfoejet = 0, allerede = 0, bogFejl = 0;
+    for (const bogId of boger) {
+      try {
+        const { data: kilde, error } = await sb.from('eboeger')
+          .select('sti, ejer').eq('bog_id', bogId).maybeSingle();
+        if (error) throw new Error(fejlTekst(error));
+        if (!kilde?.sti || kilde.ejer !== profil.id) { bogFejl++; continue; }
+        const { data: delte } = await sb.from('eboeger').select('ejer').eq('sti', kilde.sti);
+        const har = new Set((delte || []).map(d => d.ejer));
+        const mangler = brugere.filter(uid => !har.has(uid));
+        allerede += brugere.length - mangler.length;
+        if (!mangler.length) continue;
+        // Genbrug saetEbogAdgang med nuværende + nye (uden at fjerne andre)
+        const nuvIds = [...har].filter(id => id !== profil.id);
+        const r = await this.saetEbogAdgang(bogId, [...new Set([...nuvIds, ...mangler])]);
+        tilfoejet += r.tilfoejet;
+      } catch {
+        bogFejl++;
+      }
+    }
+    return { tilfoejet, allerede, bogFejl, boger: boger.length, brugere: brugere.length };
+  },
+
+  /**
    * Fra din egen bog: sæt hvilke brugere der må læse e-bogen (samme fil, ingen kopi).
    * Opretter bogen på brugerens reol hvis den mangler. Fjerner adgang for fravalgte.
    */

@@ -110,6 +110,8 @@ async function visApp() {
     } catch (e) { toast(e.message); }
   }
   $('#m-del').hidden = !!Store.som;
+  const mEbog = $('#m-ebog-masse');
+  if (mEbog) mEbog.hidden = Store.profil?.rolle !== 'admin' || !!Store.som;
   const hash = location.hash.slice(1);
   if (FANER.includes(hash)) tilstand.fane = hash;
   skiftFane(tilstand.fane, false);
@@ -1798,6 +1800,104 @@ $('#m-logud').addEventListener('click', async () => {
   $('#app').hidden = true;
   visLogin();
 });
+
+// ==================== masse-del e-bøger (admin) ====================
+$('#m-ebog-masse')?.addEventListener('click', () => { $('#dlg-menu').close(); aabnEbogMasseDel(); });
+
+async function aabnEbogMasseDel() {
+  const dlg = $('#dlg-ebog-masse'), D = $('#ebog-masse-indhold');
+  if (!dlg || !D) return;
+  dlg.showModal();
+  D.innerHTML = '<p class="hint">Henter dine e-bøger og brugere …</p>';
+  let eboeger, profiler;
+  try {
+    const [e, b] = await Promise.all([Store.mineEboeger(), Store.brugere()]);
+    eboeger = e;
+    profiler = (b.profiler || []).filter(p => p.id !== Store.profil?.id);
+  } catch (err) {
+    D.innerHTML = `<p class="hint">${esc(err.message)}</p>`;
+    return;
+  }
+  if (!eboeger.length) {
+    D.innerHTML = '<p class="hint">Du har ingen e-bøger på din reol endnu. Læg filerne op først, og del dem bagefter.</p>';
+    return;
+  }
+  if (!profiler.length) {
+    D.innerHTML = '<p class="hint">Der er ingen andre brugere at dele med.</p>';
+    return;
+  }
+  const bogListe = [...eboeger].sort((a, b) => String(a.boeger?.titel || '').localeCompare(String(b.boeger?.titel || ''), 'da'));
+  D.innerHTML = `
+    <p class="hint">Vælg e-bøger og brugere. Filen kopieres ikke – den deles. Mangler brugeren bogen, oprettes den på deres reol. Eksisterende adgang fjernes ikke.</p>
+    <div class="ebog-masse-gitter">
+      <section>
+        <div class="ebog-masse-hoved">
+          <h3>E-bøger (${bogListe.length})</h3>
+          <button type="button" class="link" id="ebog-masse-alle-boger">Vælg alle</button>
+          <button type="button" class="link" id="ebog-masse-ingen-boger">Ingen</button>
+        </div>
+        <div class="ebog-del-liste" id="ebog-masse-boger">${bogListe.map(e => {
+          const t = e.boeger || {};
+          const forf = (t.forfattere || []).join(', ');
+          const mb = e.stoerrelse ? `${(e.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB` : '';
+          return `<label class="ebog-del-raekke">
+            <input type="checkbox" name="ebog-masse-bog" value="${esc(e.bog_id)}">
+            <span><b>${esc(t.titel || 'Uden titel')}</b><small>${esc([forf, (e.format || '').toUpperCase(), mb].filter(Boolean).join(' · '))}</small></span>
+          </label>`;
+        }).join('')}</div>
+      </section>
+      <section>
+        <div class="ebog-masse-hoved">
+          <h3>Brugere (${profiler.length})</h3>
+          <button type="button" class="link" id="ebog-masse-alle-brugere">Vælg alle</button>
+          <button type="button" class="link" id="ebog-masse-ingen-brugere">Ingen</button>
+        </div>
+        <div class="ebog-del-liste" id="ebog-masse-brugere">${profiler.map(u => `
+          <label class="ebog-del-raekke">
+            <input type="checkbox" name="ebog-masse-bruger" value="${esc(u.id)}">
+            <span><b>${esc(u.navn || u.email || 'Bruger')}</b>${u.email ? `<small>${esc(u.email)}</small>` : ''}</span>
+          </label>`).join('')}</div>
+      </section>
+    </div>
+    <p class="hint" id="ebog-masse-status"></p>
+    <div class="knapper">
+      <button type="button" class="knap" id="ebog-masse-luk">Luk</button>
+      <button type="button" class="knap primaer" id="ebog-masse-ok">Giv adgang</button>
+    </div>`;
+
+  const saetAlle = (name, til) => D.querySelectorAll(`input[name="${name}"]`).forEach(el => { el.checked = til; });
+  D.querySelector('#ebog-masse-alle-boger')?.addEventListener('click', () => saetAlle('ebog-masse-bog', true));
+  D.querySelector('#ebog-masse-ingen-boger')?.addEventListener('click', () => saetAlle('ebog-masse-bog', false));
+  D.querySelector('#ebog-masse-alle-brugere')?.addEventListener('click', () => saetAlle('ebog-masse-bruger', true));
+  D.querySelector('#ebog-masse-ingen-brugere')?.addEventListener('click', () => saetAlle('ebog-masse-bruger', false));
+  D.querySelector('#ebog-masse-luk')?.addEventListener('click', () => dlg.close());
+  D.querySelector('#ebog-masse-ok')?.addEventListener('click', async ev => {
+    const btn = ev.currentTarget;
+    const bogIds = [...D.querySelectorAll('input[name="ebog-masse-bog"]:checked')].map(el => el.value);
+    const brugerIds = [...D.querySelectorAll('input[name="ebog-masse-bruger"]:checked')].map(el => el.value);
+    const st = $('#ebog-masse-status');
+    if (!bogIds.length || !brugerIds.length) {
+      if (st) st.textContent = 'Vælg mindst én e-bog og én bruger.';
+      return;
+    }
+    btn.disabled = true;
+    if (st) st.textContent = `Deler ${bogIds.length} e-bog${bogIds.length === 1 ? '' : 'er'} med ${brugerIds.length} bruger${brugerIds.length === 1 ? '' : 'e'} …`;
+    try {
+      const r = await Store.saetEbogAdgangMasse(bogIds, brugerIds);
+      const dele = [];
+      if (r.tilfoejet) dele.push(`${r.tilfoejet} nye adgange`);
+      if (r.allerede) dele.push(`${r.allerede} fandtes allerede`);
+      if (r.bogFejl) dele.push(`${r.bogFejl} bøger sprang over`);
+      if (st) st.textContent = `Færdig: ${dele.join(', ') || 'ingen ændring'}.`;
+      toast(`Masse-deling færdig${r.tilfoejet ? ` – ${r.tilfoejet} nye adgange` : ''}`);
+    } catch (err) {
+      if (st) st.textContent = err.message;
+      toast(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+}
 
 // ==================== del ønskeliste ====================
 $('#m-del').addEventListener('click', () => { $('#dlg-menu').close(); aabnDel(); });

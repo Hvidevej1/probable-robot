@@ -220,6 +220,7 @@
       <p class="hint" id="menu-email"></p>
       <div class="statistik" id="statistik"></div>
       <button class="menu-punkt" id="m-del">💌 Del min ønskeliste</button>
+      <button class="menu-punkt" id="m-ebog-masse" hidden>👥 Masse-del e-bøger</button>
       <button class="menu-punkt" id="m-rapporter">📄 Rapporter</button>
       <a class="menu-punkt" id="m-admin" href="admin.html" hidden>🛡️ Admin-dashboard</a>
       <button class="menu-punkt" id="m-navn">✏️ Skift mit navn</button>
@@ -259,6 +260,14 @@
       <button class="knap lille" id="laeser-tilbage" aria-label="Forrige side">‹ Forrige</button>
       <button class="link" id="laeser-procent" aria-label="Gå til side"></button>
       <button class="knap lille" id="laeser-frem" aria-label="Næste side">Næste ›</button>
+    </div>
+  </dialog>
+
+  <!-- ============ Masse-del e-bøger (admin) ============ -->
+  <dialog id="dlg-ebog-masse" class="ark bred">
+    <form method="dialog" class="ark-top"><h2>Masse-del e-bøger</h2><button class="ikon-knap" aria-label="Luk"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></form>
+    <div class="ark-indhold" id="ebog-masse-indhold">
+      <p class="hint">Henter …</p>
     </div>
   </dialog>
 
