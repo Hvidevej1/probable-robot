@@ -1,6 +1,7 @@
 // Hyldest – bruger-dashboard: oversigt, søgning, reolen, ønsker at læse, ønskes købt, læst og rapporter.
 import { Store } from './store.js';
 import * as ISBN from './isbn.js';
+import { metaFraEbogFil } from './ebog-meta.js';
 import { $, $$, esc, toast, visDato, udgivelse, kommende, dageTil, omDage, iDag, cover, rapportHTML, hentCSV, udskriv, forberedPDF, hold_opdateret } from './faelles.js';
 
 const STATUS = { ulaest: 'Ikke læst', skal_laeses: 'Ønsker at læse', laeser: 'Læser nu', laest: 'Læst' };
@@ -1229,6 +1230,104 @@ $('#btn-mange').addEventListener('click', async () => {
     st.textContent = `${liste.length} bøger tilføjet${linjer.length - gyldige.length ? ` (${linjer.length - gyldige.length} ugyldige sprunget over)` : ''}.`;
     $('#isbn-mange').value = '';
   } catch (err) { st.textContent = err.message; }
+});
+
+// Masse-upload af e-bogsfiler (EPUB/PDF) – metadata + ISBN-opslag + upload
+const normTitel = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9æøå]+/gi, ' ').trim();
+function findEksisterendeBog(meta) {
+  if (meta.isbn) {
+    const i13 = ISBN.til13(meta.isbn);
+    const viaIsbn = Store.boeger.find(b => b.isbn && ISBN.til13(b.isbn) === i13);
+    if (viaIsbn) return viaIsbn;
+  }
+  const t = normTitel(meta.titel);
+  if (!t || t === 'uden titel') return null;
+  const forf0 = normTitel((meta.forfattere || [])[0] || '');
+  return Store.boeger.find(b => {
+    if (normTitel(b.titel) !== t) return false;
+    if (!forf0) return true;
+    return (b.forfattere || []).some(f => normTitel(f).includes(forf0) || forf0.includes(normTitel(f)));
+  }) || null;
+}
+
+$('#ebog-mange').addEventListener('change', async e => {
+  const filer = [...(e.target.files || [])].filter(f => /\.(epub|pdf)$/i.test(f.name) || /epub|pdf/.test(f.type));
+  e.target.value = '';
+  const st = $('#ebog-mange-status');
+  if (!filer.length) { st.textContent = 'Vælg EPUB- eller PDF-filer.'; return; }
+  if (!Store.kanEboeger) { st.textContent = 'E-bøger kan ikke lægges op her.'; return; }
+  let ok = 0, matched = 0, oprettet = 0, fejl = 0;
+  const hylde = hyldeFraValg(tilfoejValg);
+  for (let i = 0; i < filer.length; i++) {
+    const fil = filer[i];
+    st.textContent = `Behandler ${i + 1} af ${filer.length}: ${fil.name} …`;
+    try {
+      if (fil.size > 50 * 1024 * 1024) throw new Error('Filen er for stor (højst 50 MB).');
+      let meta = await metaFraEbogFil(fil);
+      if (meta.isbn) {
+        const fuld = await ISBN.opslag(meta.isbn).catch(() => null);
+        if (fuld) {
+          meta = {
+            ...meta,
+            titel: fuld.titel || meta.titel,
+            undertitel: fuld.undertitel || meta.undertitel,
+            forfattere: (fuld.forfattere?.length ? fuld.forfattere : meta.forfattere),
+            forlag: fuld.forlag || meta.forlag,
+            udgivet: fuld.udgivet || meta.udgivet,
+            cover: fuld.cover || '',
+            beskrivelse: fuld.beskrivelse || meta.beskrivelse,
+            sider: fuld.sider || null,
+            sprog: fuld.sprog || meta.sprog,
+            originaltitel: fuld.originaltitel || '',
+            serie: fuld.serie || '',
+            serie_nr: fuld.serie_nr || '',
+            format: 'E-bog',
+            kilde: [meta.kilde, fuld.kilde].filter(Boolean).join(' + '),
+          };
+        }
+      }
+      let bog = findEksisterendeBog(meta);
+      if (bog) {
+        matched++;
+        // Opdatér tomme felter forsigtigt
+        const patch = {};
+        if (!bog.format) patch.format = 'E-bog';
+        if (!bog.isbn && meta.isbn) patch.isbn = meta.isbn;
+        if (!bog.cover && meta.cover) patch.cover = meta.cover;
+        if (Object.keys(patch).length) bog = await Store.gem({ ...bog, ...patch });
+      } else {
+        bog = await Store.gem({
+          titel: meta.titel,
+          undertitel: meta.undertitel || '',
+          originaltitel: meta.originaltitel || '',
+          forfattere: meta.forfattere,
+          isbn: meta.isbn || null,
+          forlag: meta.forlag || '',
+          udgivet: meta.udgivet || '',
+          cover: meta.cover || '',
+          beskrivelse: meta.beskrivelse || '',
+          sider: meta.sider || null,
+          sprog: meta.sprog || '',
+          serie: meta.serie || '',
+          serie_nr: meta.serie_nr || '',
+          format: 'E-bog',
+          kilde: meta.kilde,
+          ...hylde,
+        });
+        oprettet++;
+      }
+      await Store.uploadEbog(bog.id, fil);
+      ok++;
+    } catch (err) {
+      fejl++;
+      console.error('ebog-mange', fil.name, err);
+      st.textContent = `Fejl ved “${fil.name}”: ${err.message} (fortsætter …)`;
+      await new Promise(r => setTimeout(r, 600));
+    }
+  }
+  st.textContent = `Færdig: ${ok} e-bøger lagt op (${oprettet} nye bøger, ${matched} matchede eksisterende)${fejl ? `, ${fejl} fejlede` : ''}.`;
+  toast(`${ok} e-bøger klar`);
+  render();
 });
 
 // ==================== scanner ====================
