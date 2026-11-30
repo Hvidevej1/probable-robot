@@ -804,7 +804,8 @@ async function laesPdf(b, eb) {
     try { tegner?.cancel(); doc?.destroy(); } catch { /* ok */ }
     document.removeEventListener('keydown', taster);
     window.removeEventListener('resize', nyStr);
-    side.ontouchstart = side.ontouchend = null;
+    side.ontouchstart = side.ontouchend = side.ontouchmove = side.ontouchcancel = null;
+    $('#laeser-procent').onclick = null;
     side.classList.remove('pdf', 'pdf-tekst-tilstand'); side.innerHTML = '';
     $('#laeser-del').hidden = true; knapVis.hidden = true;
     if (dlg.open) dlg.close();
@@ -867,8 +868,13 @@ async function laesPdf(b, eb) {
     await tegn();
     status('');
     document.addEventListener('keydown', taster);
-    $('#laeser-forrige').onclick = () => gaa(nr - 1);
-    $('#laeser-naeste').onclick = () => gaa(nr + 1);
+    $('#laeser-forrige').onclick = $('#laeser-tilbage').onclick = () => gaa(nr - 1);
+    $('#laeser-naeste').onclick = $('#laeser-frem').onclick = () => gaa(nr + 1);
+    $('#laeser-procent').onclick = () => {
+      const v = prompt(`Gå til side (1–${doc.numPages}):`, String(nr));
+      const n = parseInt(v || '', 10);
+      if (n >= 1 && n <= doc.numPages) gaa(n);
+    };
     const stoerrelse = d => {
       if (visning === 'tekst') { ind.str = Math.min(220, Math.max(70, ind.str + d * 10)); gemLaeserIndstillinger(ind); const a = side.querySelector('.pdf-tekst'); if (a) a.style.fontSize = `${(ind.str / 100) * 1.12}rem`; else tegn(); }
       else { zoom = Math.min(3, Math.max(1, Math.round((zoom + d * 0.25) * 100) / 100)); tegn(); }
@@ -879,12 +885,15 @@ async function laesPdf(b, eb) {
     knapVis.onclick = () => { visning = visning === 'tekst' ? 'side' : 'tekst'; ind.pdfVisning = visning; gemLaeserIndstillinger(ind); visKnap(); tegn(); };
     $('#laeser-del').onclick = () => delPdf(b, blob);
     // Stryg vandret for at bladre (lodret rulning af siden påvirkes ikke; ikke når siden er zoomet ind)
-    let x0 = null, y0 = null;
-    side.ontouchstart = e => { const t = e.changedTouches[0]; x0 = visning === 'side' && zoom > 1 ? null : t.screenX; y0 = t.screenY; };
-    side.ontouchend = e => {
+    let x0 = null, y0 = null, x1 = 0, y1 = 0;
+    side.ontouchstart = e => { const t = e.changedTouches[0]; x0 = visning === 'side' && zoom > 1 ? null : t.screenX; y0 = t.screenY; x1 = t.screenX; y1 = t.screenY; };
+    side.ontouchmove = e => { const t = e.changedTouches[0]; x1 = t.screenX; y1 = t.screenY; };
+    // iPhone afbryder ofte berøringen (touchcancel), når den begynder at rulle – derfor bruges sidste kendte position
+    side.ontouchend = side.ontouchcancel = e => {
       if (x0 == null) return;
-      const t = e.changedTouches[0], dx = t.screenX - x0, dy = t.screenY - y0;
-      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) gaa(dx > 0 ? nr - 1 : nr + 1);
+      const t = e.changedTouches?.[0];
+      const dx = (t ? t.screenX : x1) - x0, dy = (t ? t.screenY : y1) - y0;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) gaa(dx > 0 ? nr - 1 : nr + 1);
       x0 = null;
     };
     window.addEventListener('resize', nyStr);
@@ -932,8 +941,9 @@ async function laesEbog(b, eb) {
     await visning.display(eb.position || undefined);
     status('');
     document.addEventListener('keydown', taster);
-    $('#laeser-forrige').onclick = () => visning.prev();
-    $('#laeser-naeste').onclick = () => visning.next();
+    $('#laeser-forrige').onclick = $('#laeser-tilbage').onclick = () => visning.prev();
+    $('#laeser-naeste').onclick = $('#laeser-frem').onclick = () => visning.next();
+    $('#laeser-procent').onclick = null;
     visning.on('keyup', taster);
     $('#laeser-mindre').onclick = () => { ind.str = Math.max(70, ind.str - 10); gemLaeserIndstillinger(ind); tema(); };
     $('#laeser-stoerre').onclick = () => { ind.str = Math.min(200, ind.str + 10); gemLaeserIndstillinger(ind); tema(); };
