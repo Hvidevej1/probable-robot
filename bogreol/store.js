@@ -312,7 +312,6 @@ export const Store = {
     if (!format) throw new Error('Vælg en EPUB- eller PDF-fil.');
     if (fil.size > 50 * 1024 * 1024) throw new Error('Filen er for stor (højst 50 MB).');
     const gammel = await this.ebog(bogId);
-    if (gammel) await sb.storage.from('eboeger').remove([gammel.sti]);
     const sti = `${ejerId}/${bogId}.${format}`;
     const { error } = await sb.storage.from('eboeger').upload(sti, fil, { contentType: format === 'pdf' ? 'application/pdf' : 'application/epub+zip', upsert: true });
     if (error) throw new Error(fejlTekst(error));
@@ -321,6 +320,8 @@ export const Store = {
       position: null, procent: null, opdateret: nu(),
     });
     if (e2) { await sb.storage.from('eboeger').remove([sti]); throw new Error(fejlTekst(e2)); }
+    // Fjern gammel fil kun hvis ingen andre bøger deler den
+    if (gammel?.sti && gammel.sti !== sti) await this._fjernEbogFilHvisLedig(gammel.sti);
   },
   async hentEbog(bogId) {
     const r = await this.ebog(bogId);
@@ -333,7 +334,6 @@ export const Store = {
     if (!this.kanLaeseEbog) return;
     await sb.from('eboeger').update({ position, procent, opdateret: nu() }).eq('bog_id', bogId);
   },
-  // Har bogen en e-bog? (også for admin i "Åbn reol" – kun ja/nej)
   async harEbog(bogId) {
     if (demo) return false;
     if (this.kanEboeger) {
@@ -343,13 +343,47 @@ export const Store = {
     const { data } = await sb.rpc('har_ebog', { p_bog: bogId });
     return !!data;
   },
+  async _fjernEbogFilHvisLedig(sti) {
+    if (!sti) return;
+    const { data: n } = await sb.rpc('ebog_sti_antal', { p_sti: sti });
+    if (Number(n) > 0) return; // andre bøger deler stadig filen
+    await sb.storage.from('eboeger').remove([sti]);
+  },
   async fjernEbog(bogId) {
     if (!this.kanEboeger) throw new Error('E-bogen kan ikke fjernes her.');
     const r = await this.ebog(bogId);
     if (!r) return;
-    await sb.storage.from('eboeger').remove([r.sti]);
     const { error } = await sb.from('eboeger').delete().eq('bog_id', bogId);
     if (error) throw new Error(fejlTekst(error));
+    await this._fjernEbogFilHvisLedig(r.sti);
+  },
+  /** Adminens egne e-bøger (til “aktivér fra min reol” uden at kopiere filen). */
+  async mineEboeger() {
+    if (demo || !profil || profil.rolle !== 'admin') return [];
+    const { data, error } = await sb.from('eboeger')
+      .select('bog_id, sti, format, filnavn, stoerrelse, boeger(id, titel, forfattere, isbn)')
+      .eq('ejer', profil.id)
+      .order('opdateret', { ascending: false });
+    if (error) throw new Error(fejlTekst(error));
+    return data || [];
+  },
+  /** Aktivér samme fil på brugerens bog – ingen ekstra plads. Kun admin i support. */
+  async aktiverEbogFra(fraBogId, tilBogId) {
+    if (demo || !som || profil?.rolle !== 'admin') throw new Error('Kun admin i “Åbn reol” kan aktivere fra egen reol.');
+    const { data: kilde, error } = await sb.from('eboeger')
+      .select('bog_id, sti, format, filnavn, stoerrelse, ejer')
+      .eq('bog_id', fraBogId).maybeSingle();
+    if (error) throw new Error(fejlTekst(error));
+    if (!kilde) throw new Error('Den bog på din reol har ingen e-bog.');
+    if (kilde.ejer !== profil.id) throw new Error('Du kan kun dele e-bøger fra din egen reol.');
+    const ejerId = this.ejer;
+    const gammel = await this.ebog(tilBogId);
+    const { error: e2 } = await sb.from('eboeger').upsert({
+      bog_id: tilBogId, ejer: ejerId, sti: kilde.sti, format: kilde.format,
+      filnavn: kilde.filnavn, stoerrelse: kilde.stoerrelse, position: null, procent: null, opdateret: nu(),
+    });
+    if (e2) throw new Error(fejlTekst(e2));
+    if (gammel?.sti && gammel.sti !== kilde.sti) await this._fjernEbogFilHvisLedig(gammel.sti);
   },
 
   async danskOpslag(isbn) {

@@ -649,8 +649,26 @@ function aabnBog(id, besked = '') {
       return;
     }
     if (e.target.id === 'ebog-laes') { const eb = await Store.ebog(b.id); if (eb) laesEbog(b, eb); return; }
+    if (e.target.id === 'ebog-fra-min') { aabnEbogFraMin(b); return; }
+    if (e.target.id === 'ebog-fra-min-annuller') { const x = $('#ebog-fra-min-boks'); if (x) x.hidden = true; return; }
+    if (e.target.id === 'ebog-fra-min-ok') {
+      const valg = $('#ebog-fra-min-valg')?.value;
+      if (!valg) return;
+      e.target.disabled = true;
+      try {
+        await Store.aktiverEbogFra(valg, b.id);
+        toast('E-bogen er aktiveret – filen er delt (ingen ekstra plads)');
+        visEbog(b);
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+      return;
+    }
     if (e.target.id === 'ebog-fjern') {
-      if (!confirm('Fjern e-bogen fra denne bog? Filen slettes fra Hyldest (ikke fra din computer/telefon).')) return;
+      const eb = await Store.ebog(b.id).catch(() => null);
+      const delt = Store.som && eb && !String(eb.sti || '').startsWith(`${Store.som.id}/`);
+      const msg = delt
+        ? 'Fjern e-bogen fra brugerens bog? Din fil på din egen reol beholdes (andre kan stadig bruge den).'
+        : 'Fjern e-bogen fra denne bog? Filen slettes fra Hyldest, hvis ingen andre deler den.';
+      if (!confirm(msg)) return;
       try { await Store.fjernEbog(b.id); toast('E-bogen er fjernet'); visEbog(b); } catch (err) { toast(err.message); }
       return;
     }
@@ -699,13 +717,15 @@ async function visEbog(b) {
   if ($('#ebog-blok') !== blok) return;
   const vaelg = (tekst) => `<label class="knap lille">${tekst}<input type="file" id="ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>`;
   if (support) {
-    // Admin i "Åbn reol": må tilføje/udskifte/fjerne – læsning er brugerens egen
-    blok.innerHTML = eb
-      ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
-          ${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>
-          <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB · brugeren kan åbne den selv</small></div></div>`
-      : `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">${vaelg('📖 Læg e-bog op for brugeren (EPUB eller PDF)')}</div>
-          <small class="hint">Filen gemmes i brugerens private mappe. Brugeren kan læse den efter upload.</small></div>`;
+    const delt = eb && !String(eb.sti || '').startsWith(`${Store.som.id}/`);
+    const mb = eb ? (eb.stoerrelse / 1048576).toFixed(1).replace('.', ',') : '';
+    blok.innerHTML = `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
+        ${eb ? `${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>` : vaelg('📤 Upload kopi til brugeren')}
+        <button class="knap lille" id="ebog-fra-min" type="button">🔗 Aktivér fra min reol</button>
+        <small class="hint">${eb
+          ? `${esc(eb.format.toUpperCase())} · ${mb} MB${delt ? ' · delt fil (ingen ekstra plads)' : ' · egen kopi'} · brugeren kan åbne den selv`
+          : '“Aktivér fra min reol” deler din fil uden at kopiere den (sparer af de 1 GB). Upload laver en ekstra kopi.'}</small>
+      </div><div id="ebog-fra-min-boks" hidden></div></div>`;
     return;
   }
   blok.innerHTML = eb ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
@@ -714,6 +734,42 @@ async function visEbog(b) {
       <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB</small></div></div>`
     : `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">${vaelg('📖 Tilføj e-bog (EPUB eller PDF)')}</div>
       <small class="hint">Kun dine egne, lovligt købte eller lånte filer. Kun du kan se dem.</small></div>`;
+}
+
+async function aabnEbogFraMin(bog) {
+  const boks = $('#ebog-fra-min-boks');
+  if (!boks) return;
+  boks.hidden = false;
+  boks.innerHTML = '<p class="hint">Henter dine e-bøger …</p>';
+  let liste;
+  try { liste = await Store.mineEboeger(); }
+  catch (err) { boks.innerHTML = `<p class="hint">${esc(err.message)}</p>`; return; }
+  if (!liste.length) {
+    boks.innerHTML = '<p class="hint">Du har ingen e-bøger på din egen reol endnu. Læg filen op hos dig først, og aktivér den her bagefter.</p>';
+    return;
+  }
+  const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  const score = e => {
+    const t = e.boeger || {};
+    let s = 0;
+    if (bog.isbn && t.isbn && bog.isbn === t.isbn) s += 100;
+    if (norm(bog.titel) && norm(t.titel) === norm(bog.titel)) s += 50;
+    else if (norm(bog.titel) && norm(t.titel).includes(norm(bog.titel).slice(0, 12))) s += 20;
+    return s;
+  };
+  const sorteret = [...liste].sort((a, b) => score(b) - score(a) || String(a.boeger?.titel || '').localeCompare(String(b.boeger?.titel || ''), 'da'));
+  const bedst = score(sorteret[0]) >= 20 ? sorteret[0].bog_id : '';
+  boks.innerHTML = `<label class="felt-navn">Vælg e-bog fra din reol (deles – kopieres ikke)
+      <select id="ebog-fra-min-valg">${sorteret.map(e => {
+        const t = e.boeger || {};
+        const forf = (t.forfattere || []).join(', ');
+        const mb = e.stoerrelse ? `${(e.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB` : '';
+        return `<option value="${esc(e.bog_id)}"${e.bog_id === bedst ? ' selected' : ''}>${esc(t.titel || 'Uden titel')}${forf ? ' – ' + esc(forf) : ''} (${esc(e.format || '').toUpperCase()}${mb ? ', ' + mb : ''})</option>`;
+      }).join('')}</select></label>
+    <div class="ebog-knapper" style="margin-top:8px">
+      <button type="button" class="knap primaer" id="ebog-fra-min-ok">Aktivér (del fil)</button>
+      <button type="button" class="knap lille" id="ebog-fra-min-annuller">Annuller</button>
+    </div>`;
 }
 
 const hentScriptEn = src => new Promise((ok, fejl) => {
