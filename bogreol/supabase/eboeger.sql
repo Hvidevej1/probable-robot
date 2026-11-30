@@ -32,3 +32,24 @@ create policy "e-bøger: læg egne op" on storage.objects for insert to authenti
   with check (bucket_id = 'eboeger' and (storage.foldername(name))[1] = (select auth.uid())::text);
 create policy "e-bøger: slet egne" on storage.objects for delete to authenticated
   using (bucket_id = 'eboeger' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+-- En bog med e-bog kan kun slettes af ejeren selv (så filen ikke efterlades usynligt i ejerens private mappe).
+-- Systemet (fx når admin fjerner en hel bruger) må stadig – filerne ryddes op i brugere-funktionen.
+create or replace function public.boeger_ebog_spaerre() returns trigger language plpgsql security definer set search_path to 'public' as $$
+begin
+  if auth.uid() is not null and auth.uid() <> old.ejer and exists (select 1 from eboeger e where e.bog_id = old.id) then
+    raise exception 'Bogen har en e-bog. Kun ejeren kan slette den.' using errcode = 'P0001';
+  end if;
+  return old;
+end $$;
+drop trigger if exists ebog_spaerre on public.boeger;
+create trigger ebog_spaerre before delete on public.boeger for each row execute function public.boeger_ebog_spaerre();
+revoke execute on function public.boeger_ebog_spaerre() from public, anon, authenticated;
+
+-- Har bogen en e-bog? (til admin i "Åbn reol" – svarer kun ja/nej, aldrig filnavn eller indhold)
+create or replace function public.har_ebog(p_bog uuid) returns boolean language sql stable security definer set search_path to 'public' as $$
+  select exists (select 1 from eboeger e join boeger b on b.id = e.bog_id
+                 where e.bog_id = p_bog and (b.ejer = (select auth.uid()) or (select er_admin())))
+$$;
+revoke execute on function public.har_ebog(uuid) from public, anon;
+grant execute on function public.har_ebog(uuid) to authenticated;

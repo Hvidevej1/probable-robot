@@ -326,6 +326,12 @@ export const Store = {
     if (!this.kanEboeger) return;
     await sb.from('eboeger').update({ position, procent, opdateret: nu() }).eq('bog_id', bogId);
   },
+  // Har bogen en e-bog? (også for admin i "Åbn reol" – kun ja/nej, aldrig filen)
+  async harEbog(bogId) {
+    if (demo) return false;
+    const { data } = await sb.rpc('har_ebog', { p_bog: bogId });
+    return !!data;
+  },
   async fjernEbog(bogId) {
     const r = await this.ebog(bogId);
     if (!r) return;

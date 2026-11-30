@@ -657,6 +657,8 @@ function aabnBog(id, besked = '') {
     if (e.target.id === 'bog-luk') dlg.close();
     if (e.target.id === 'bog-ret') { dlg.close(); aabnRet(b); }
     if (e.target.id === 'bog-slet') {
+      // Admin i "Åbn reol": bøger med e-bog kan kun slettes af ejeren (ellers ligger filen tilbage usynligt)
+      if (Store.som && await Store.harEbog(b.id).catch(() => false)) { toast('Bogen har en e-bog, som kun ejeren selv kan slette.'); return; }
       const harEbog = Store.kanEboeger && await Store.ebog(b.id).catch(() => null);
       if (harEbog && !confirm('Bogen har en e-bog. Den slettes også og kan ikke fortrydes. Slet alligevel?')) return;
       if (harEbog) await Store.fjernEbog(b.id).catch(() => {});
@@ -688,7 +690,12 @@ function aabnBog(id, besked = '') {
 async function visEbog(b) {
   const blok = $('#ebog-blok');
   if (!blok) return;
-  if (!Store.kanEboeger) { blok.innerHTML = ''; return; }
+  if (!Store.kanEboeger) {
+    // Admin i "Åbn reol" ser kun, AT der er en e-bog – aldrig filen
+    const har = Store.som && await Store.harEbog(b.id).catch(() => false);
+    blok.innerHTML = har ? '<div class="status-blok"><span>E-bog</span><small class="hint">Brugeren har en e-bog til denne bog. Kun brugeren selv kan åbne, udskifte eller slette den.</small></div>' : '';
+    return;
+  }
   const eb = await Store.ebog(b.id).catch(() => null);
   if ($('#ebog-blok') !== blok) return;
   const vaelg = (tekst) => `<label class="knap lille">${tekst}<input type="file" id="ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>`;

@@ -52,7 +52,12 @@ Deno.serve(async (req) => {
         const { count } = await db.from("profiles").select("id", { count: "exact", head: true }).eq("rolle", "admin");
         if ((count ?? 0) <= 1) return json({ ok: false, fejl: "Der skal være mindst én admin." }, 400);
       }
-      const { error } = await db.auth.admin.deleteUser(id); // profil og bøger slettes med (on delete cascade)
+      // Brugerens egne e-bogsfiler slettes først (de ligger i brugerens private mappe i fillageret)
+      try {
+        const { data: filer } = await db.storage.from("eboeger").list(id, { limit: 1000 });
+        if (filer?.length) await db.storage.from("eboeger").remove(filer.map((f) => `${id}/${f.name}`));
+      } catch { /* oprydning må ikke spærre for at fjerne brugeren */ }
+      const { error } = await db.auth.admin.deleteUser(id); // profil, bøger og e-bogsoplysninger slettes med (on delete cascade)
       if (error) return json({ ok: false, fejl: error.message }, 500);
       if (p.email) await db.from("invitationer").delete().eq("email", p.email);
     } else if (email) {
