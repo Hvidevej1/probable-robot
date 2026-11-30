@@ -434,6 +434,12 @@ function rateOk(uid: string, max = 30, vindueMs = 60_000): boolean {
   cur.n += 1;
   return true;
 }
+// AI kan slås til/fra pr. bruger af admin (profiles.ai_tilladt). Nye brugere starter uden AI.
+async function aiTilladt(uid: string) {
+  const { data } = await db.from("profiles").select("ai_tilladt").eq("id", uid).maybeSingle();
+  return !!data?.ai_tilladt;
+}
+const AI_FRA = "AI er ikke slået til for din bruger. Spørg en admin, hvis du vil bruge det.";
 async function meldGraense(forbrugt: number, graense: number) {
   try { await db.rpc("ai_graense_besked", { p_forbrugt: forbrugt, p_graense: graense }); } catch { /* én besked pr. måned – fejl må ikke spærre */ }
 }
@@ -622,14 +628,16 @@ Deno.serve(async (req) => {
     }
     const alle = [...k];
     for (const x of fraG) if (!alle.some((y) => (x.isbn && y.isbn === x.isbn) || (ligner(y.titel, x.titel) && y.forfattere.some((a) => x.forfattere.some((b) => ligner(a, b)))))) alle.push(x);
-    const budget = ai ? await tjekBudget() : { ok: false, forbrugt: 0, graense: 0 };
+    const maaAi = ai ? await aiTilladt(u.user.id) : false;
+    const budget = maaAi ? await tjekBudget() : { ok: false, forbrugt: 0, graense: 0 };
     return json({
       status: 200,
       forslag: alle.slice(0, 10),
       google: g.status,
-      ai: !!ai && budget.ok,
-      budget: !!ai && !budget.ok,
+      ai: maaAi && budget.ok,
+      budget: maaAi && !budget.ok,
       ai_konfigureret: !!ai,
+      ai_slaaet_fra: !!ai && !maaAi,
     });
   }
 
@@ -638,6 +646,7 @@ Deno.serve(async (req) => {
     const type = ["image/jpeg", "image/png", "image/webp"].includes(body.foto.type) ? body.foto.type : "image/jpeg";
     if (data.length < 1000 || data.length > 3_500_000 || !/^[A-Za-z0-9+/=]+$/.test(data.slice(0, 2000))) return json({ fejl: "Billedet kunne ikke læses. Prøv et andet foto." }, 400);
     if (!ai) return json({ status: 503, felter: {}, fejl: "AI er ikke sat op endnu. Kontakt en admin." });
+    if (!(await aiTilladt(u.user.id))) return json({ status: 403, felter: {}, ai_slaaet_fra: true, fejl: AI_FRA });
     const budget = await reserverBudget(u.user.id);
     if (!budget.ok) {
       await meldGraense(budget.forbrugt, budget.graense);
@@ -665,6 +674,7 @@ Deno.serve(async (req) => {
       console.error("bogopslag: ANTHROPIC_API_KEY mangler i Edge Function secrets");
       return json({ status: 503, tolkning: "", forslag: [], fejl: "AI er ikke sat op endnu. Kontakt en admin." });
     }
+    if (!(await aiTilladt(u.user.id))) return json({ status: 403, tolkning: "", forslag: [], ai_slaaet_fra: true, fejl: AI_FRA });
     const budget = await reserverBudget(u.user.id);
     if (!budget.ok) {
       await meldGraense(budget.forbrugt, budget.graense);

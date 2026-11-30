@@ -545,3 +545,13 @@ input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .laeser-vaerktoej { flex-wrap: wrap; justify-content: flex-end; }
 /* vandret strygning skal bladre, ikke rulle (lodret rulning og knib-zoom virker stadig) */
 #laeser-side.pdf-tekst-tilstand { touch-action: pan-y pinch-zoom; }
+.ai-kontakt { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; font-weight: 550; white-space: nowrap; }
+.ai-kontakt input { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--accent); }
+/* ---------- kom i gang / hjemmeskærm ---------- */
+.hs-faner { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 4px; }
+.hs-faner .knap { text-decoration: none; }
+.hs-trin li { margin: 4px 0; line-height: 1.5; }
+.hs-ikon { display: inline-grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--linje); border-radius: 8px; vertical-align: middle; margin: 0 2px; color: #0a7aff; background: var(--flade); }
+.ops-kort ul { margin: 8px 0 0; padding-left: 1.2rem; }
+.ops-kort ul li { margin: 3px 0; }
+.ops-kort { scroll-margin-top: 12px; }

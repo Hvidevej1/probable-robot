@@ -73,3 +73,16 @@ revoke execute on function public.katalog_feltforslag(text, text, int) from anon
 revoke execute on function public.katalog_forlag_for(text) from anon;
 grant execute on function public.katalog_feltforslag(text, text, int) to authenticated;
 grant execute on function public.katalog_forlag_for(text) to authenticated;
+
+-- AI kan slås til/fra pr. bruger (2026-11-30). Nye brugere: fra. Kun admin kan ændre det.
+alter table public.profiles add column if not exists ai_tilladt boolean not null default false;
+-- (eksisterende brugere fik ai_tilladt = true ved indførelsen)
+create or replace function public.admin_saet_ai(p_id uuid, p_ai boolean) returns void language plpgsql security definer set search_path to 'public' as $$
+begin
+  if not er_admin() then raise exception 'Kun en admin kan slå AI til eller fra.' using errcode = '42501'; end if;
+  update profiles set ai_tilladt = coalesce(p_ai, false) where id = p_id;
+  if not found then raise exception 'Brugeren findes ikke.' using errcode = 'P0002'; end if;
+end $$;
+revoke execute on function public.admin_saet_ai(uuid, boolean) from public, anon;
+grant execute on function public.admin_saet_ai(uuid, boolean) to authenticated;
+-- beskyt_rolle() afviser ændring af ai_tilladt fra andre end admin; admin_oversigt() returnerer ai_tilladt.

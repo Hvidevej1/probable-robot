@@ -176,7 +176,7 @@ function renderBrugere() {
   $('#indhold').innerHTML = `
     <form id="form-inviter" class="inviter">
       <h3>Opret ny bruger</h3>
-      <p class="hint" style="margin:0">Den nye får en mail med et link, logger ind og vælger selv sin adgangskode.</p>
+      <p class="hint" style="margin:0">Den nye får en mail med et link, logger ind og vælger selv sin adgangskode. AI er slået fra for nye brugere – slå det til med <b>AI</b>-fluebenet i listen.</p>
       <div class="felter">
         <label>Navn <input name="navn" maxlength="100" autocomplete="off"></label>
         <label>E-mail <input name="email" type="email" required autocomplete="off"></label>
@@ -192,6 +192,7 @@ function renderBrugere() {
       <div class="bruger" data-id="${esc(b.id)}">
         <div class="bruger-navn"><b>${esc(b.navn || '(uden navn)')}${b.id === mig ? ' <span class="chip">dig</span>' : ''}</b>
           <small>${esc(b.email || '')}<br>Oprettet ${esc(dato(b.oprettet))} · Sidst logget ind: ${esc(sidst(b.sidst_logget_ind))} · ${b.boeger} bøger</small></div>
+        <label class="ai-kontakt" title="Må bruge AI-forslag og læs tekst fra foto"><input type="checkbox" data-ai${b.ai_tilladt ? ' checked' : ''}> AI</label>
         <select data-rolle aria-label="Rolle for ${esc(b.navn)}"><option value="bruger"${b.rolle === 'bruger' ? ' selected' : ''}>Bruger</option><option value="admin"${b.rolle === 'admin' ? ' selected' : ''}>Admin</option></select>
         ${b.sidst_logget_ind ? '' : '<span class="chip">Ikke logget ind endnu</span><button class="knap lille" data-igen-bruger>Send igen</button>'}
         ${b.id === mig ? '' : `<a class="knap lille primaer" href="./?som=${encodeURIComponent(b.id)}#reol">📚 Åbn reol</a>`}
@@ -237,6 +238,15 @@ function bindKopi() {
   $$('[data-kopi]').forEach(k => { k.onclick = async () => { const i = k.previousElementSibling; try { await navigator.clipboard.writeText(i.value); toast('Kopieret'); } catch { i.select(); } }; });
 }
 
+$('#indhold').addEventListener('change', async e => {
+  if (!e.target.matches('[data-ai]')) return;
+  const id = e.target.closest('[data-id]').dataset.id, b = brugere.find(x => x.id === id), til = e.target.checked;
+  try {
+    await Store.saetAi(id, til);
+    toast(`AI er slået ${til ? 'til' : 'fra'} for ${b.navn || b.email}`);
+    b.ai_tilladt = til;
+  } catch (err) { toast(err.message); e.target.checked = !til; }
+});
 $('#indhold').addEventListener('change', async e => {
   if (!e.target.matches('[data-rolle]')) return;
   const id = e.target.closest('[data-id]').dataset.id, b = brugere.find(x => x.id === id);

@@ -1284,6 +1284,7 @@ function aabnRet(bog, { fraScan = false, kilde = '' } = {}) {
   visCover(bog.cover);
   $('#ret-kilde').textContent = kilde;
   $('#forlag-hint').hidden = true;
+  $('.foto-tekst').hidden = !Store.demo && !Store.profil?.ai_tilladt;
   visRetEbog(bog);
   retForslag?.skjul();
   $('#btn-gem-scan').hidden = !fraScan;

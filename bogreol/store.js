@@ -140,7 +140,7 @@ export const Store = {
   },
 
   async hentProfil(user) {
-    const { data: p, error } = await sb.from('profiles').select('id, navn, rolle').eq('id', user.id).maybeSingle();
+    const { data: p, error } = await sb.from('profiles').select('id, navn, rolle, ai_tilladt').eq('id', user.id).maybeSingle();
     if (error) throw new Error(fejlTekst(error));
     profil = { ...(p || { id: user.id, navn: '', rolle: 'bruger' }), email: user.email };
     return profil;
@@ -415,6 +415,11 @@ export const Store = {
   async saetNavn(id, navn) {
     if (demo) throw new Error('Brugerstyring virker ikke i demoen.');
     const { error } = await sb.from('profiles').update({ navn: navn.trim().slice(0, 100) }).eq('id', id);
+    if (error) throw new Error(fejlTekst(error));
+  },
+  async saetAi(id, til) {
+    if (demo) throw new Error('Brugerstyring virker ikke i demoen.');
+    const { error } = await sb.rpc('admin_saet_ai', { p_id: id, p_ai: !!til });
     if (error) throw new Error(fejlTekst(error));
   },
   async saetRolle(id, rolle) {
