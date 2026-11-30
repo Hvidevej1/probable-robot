@@ -727,7 +727,58 @@ async function delPdf(b, blob) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-// PDF i læseren (pdf.js, lagt lokalt i vendor/): én side ad gangen, zoom, mørk tilstand og gemt side
+// PDF i læseren (pdf.js, lagt lokalt i vendor/). To visninger:
+//  • Tekst (standard): sidens tekst trækkes ud og vises som almindelig tekst, der tilpasser sig skærmen (skriftstørrelse A−/A+).
+//  • Side: den originale side, tilpasset skærmens bredde (zoom A−/A+). Sider uden tekst (scannede/billeder) vises altid sådan.
+// Begge: én PDF-side ad gangen, stryg/tryk for at bladre, mørk tilstand, og siden huskes.
+const romertal = /^(?=[ivxlcdm]+$)m{0,3}(cm|cd|d?c{0,3})(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$/i;
+async function pdfSideTekst(p) {
+  const tc = await p.getTextContent();
+  const H = p.getViewport({ scale: 1 }).height;
+  const linjer = [];
+  for (const it of tc.items) {
+    if (typeof it.str !== 'string' || !it.str.trim()) continue;
+    const x = it.transform[4], y = it.transform[5], h = Math.abs(it.transform[3]) || it.height || 10;
+    let l = linjer.find(l => Math.abs(l.y - y) < Math.max(l.h, h) * 0.5);
+    if (!l) { l = { y, h, dele: [] }; linjer.push(l); }
+    l.h = Math.max(l.h, h);
+    l.dele.push({ x, s: it.str, w: it.width || 0 });
+  }
+  linjer.sort((a, b) => b.y - a.y);
+  for (const l of linjer) {
+    l.dele.sort((a, b) => a.x - b.x);
+    let t = '', slut = null;
+    for (const d of l.dele) {
+      if (slut != null && d.x - slut > l.h * 0.12 && !/\s$/.test(t) && !/^\s/.test(d.s)) t += ' ';
+      t += d.s; slut = d.x + d.w;
+    }
+    l.tekst = t.replace(/\s+/g, ' ').trim();
+    l.x0 = l.dele[0].x;
+  }
+  // Sidetal og løbende sidehoveder/-fødder (korte linjer helt øverst/nederst) springes over
+  const brug = linjer.filter((l, i) => {
+    if (/^[\d\s–—-]+$/.test(l.tekst) || romertal.test(l.tekst)) return false;
+    const kant = l.y > H * 0.93 || l.y < H * 0.06;
+    return !(kant && l.tekst.length < 60 && (i === 0 || i === linjer.length - 1));
+  });
+  if (!brug.length) return [];
+  const afstande = brug.slice(1).map((l, i) => brug[i].y - l.y).filter(a => a > 0).sort((a, b) => a - b);
+  const normal = afstande[Math.floor(afstande.length / 2)] || brug[0].h * 1.2;
+  const venstre = Math.min(...brug.map(l => l.x0));
+  const afsnit = [];
+  let cur = '';
+  brug.forEach((l, i) => {
+    const forrige = brug[i - 1];
+    const nyt = i === 0 || (forrige.y - l.y) > normal * 1.5 || (l.x0 - venstre > l.h * 0.8 && /[.!?:"”»]$/.test(forrige.tekst));
+    if (nyt && cur) { afsnit.push(cur); cur = ''; }
+    if (!cur) cur = l.tekst;
+    else if (/[a-zæøåäöü][-\u2010\u2011\u00AD]$/i.test(cur) && /^[a-zæøåäöü]/.test(l.tekst)) cur = cur.slice(0, -1) + l.tekst; // orddeling samles (også typografisk bindestreg)
+    else cur += ' ' + l.tekst;
+  });
+  if (cur) afsnit.push(cur);
+  return afsnit;
+}
+
 async function laesPdf(b, eb) {
   const dlg = $('#dlg-laeser');
   const ind = laeserIndstillinger();
@@ -738,10 +789,15 @@ async function laesPdf(b, eb) {
   side.classList.add('pdf');
   $('#laeser-procent').textContent = '';
   $('#laeser-del').hidden = false;
+  const knapVis = $('#laeser-visning');
+  knapVis.hidden = false;
   dlg.classList.toggle('moerk', ind.moerk);
   status('Åbner bogen …');
   dlg.showModal();
-  let doc = null, nr = 1, zoom = 1, tegner = null, gemTimer = null, blob = null, vis = null, vent = null;
+  let doc = null, nr = 1, zoom = 1, tegner = null, gemTimer = null, blob = null, vent = null, tur = 0;
+  let visning = ind.pdfVisning === 'side' ? 'side' : 'tekst';
+  const tekstCache = new Map();
+  const hentTekst = n => { if (!tekstCache.has(n)) tekstCache.set(n, doc.getPage(n).then(pdfSideTekst).catch(() => [])); return tekstCache.get(n); };
   const nyStr = () => { if (!dlg.open || !doc) return; clearTimeout(vent); vent = setTimeout(tegn, 200); };
   const luk = () => {
     clearTimeout(gemTimer);
@@ -749,8 +805,8 @@ async function laesPdf(b, eb) {
     document.removeEventListener('keydown', taster);
     window.removeEventListener('resize', nyStr);
     side.ontouchstart = side.ontouchend = null;
-    side.classList.remove('pdf'); side.innerHTML = '';
-    $('#laeser-del').hidden = true;
+    side.classList.remove('pdf', 'pdf-tekst-tilstand'); side.innerHTML = '';
+    $('#laeser-del').hidden = true; knapVis.hidden = true;
     if (dlg.open) dlg.close();
     aabnBog(b.id);
   };
@@ -761,45 +817,76 @@ async function laesPdf(b, eb) {
     clearTimeout(gemTimer);
     gemTimer = setTimeout(() => Store.gemLaeseposition(b.id, `side:${nr}`, Math.round(nr / doc.numPages * 1000) / 10).catch(() => {}), 1000);
   };
-  const tegn = async () => {
-    if (!doc) return;
+  const visKnap = () => { knapVis.textContent = visning === 'tekst' ? '📄 Side' : 'Aa Tekst'; knapVis.setAttribute('aria-label', visning === 'tekst' ? 'Vis den originale side' : 'Vis som tekst, der tilpasser sig skærmen'); };
+  const tegnSide = async (min, note = '') => {
     try { tegner?.cancel(); } catch { /* ok */ }
     const p = await doc.getPage(nr);
     const grund = p.getViewport({ scale: 1 });
-    const bredde = side.clientWidth - 8, hoejde = side.clientHeight - 8;
-    const passer = Math.min(bredde / grund.width, hoejde / grund.height);
-    const vp = p.getViewport({ scale: passer * zoom });
+    const vp = p.getViewport({ scale: (side.clientWidth - 8) / grund.width * zoom }); // tilpasset skærmens bredde
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
     const c = document.createElement('canvas');
     c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
     c.style.width = `${Math.floor(vp.width)}px`; c.style.height = `${Math.floor(vp.height)}px`;
     tegner = p.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
     try { await tegner.promise; } catch (e) { if (e?.name === 'RenderingCancelledException') return; throw e; }
-    side.replaceChildren(c);
+    if (min !== tur) return;
+    side.classList.remove('pdf-tekst-tilstand');
+    if (note) { const n = document.createElement('p'); n.className = 'pdf-note'; n.textContent = note; side.replaceChildren(n, c); }
+    else side.replaceChildren(c);
+  };
+  const tegn = async () => {
+    if (!doc) return;
+    const min = ++tur;
+    if (visning === 'tekst') {
+      const afsnit = await hentTekst(nr);
+      if (min !== tur) return;
+      if (afsnit.join('').length < 15) await tegnSide(min, afsnit.length ? '' : 'Siden har ingen tekst (billede eller scanning) – vises som original side.');
+      else {
+        const art = document.createElement('article');
+        art.className = 'pdf-tekst';
+        art.style.fontSize = `${(ind.str / 100) * 1.12}rem`;
+        art.innerHTML = afsnit.map(a => `<p>${esc(a)}</p>`).join('');
+        side.classList.add('pdf-tekst-tilstand');
+        side.replaceChildren(art);
+      }
+      if (nr < doc.numPages) hentTekst(nr + 1); // klar til næste side
+    } else await tegnSide(min);
+    if (min !== tur) return;
     side.scrollTop = 0;
     $('#laeser-procent').textContent = `Side ${nr} af ${doc.numPages}`;
   };
   const gaa = n => { if (!doc || n < 1 || n > doc.numPages || n === nr) return; nr = n; tegn(); gem(); };
   try {
-    vis = await import('./vendor/pdfjs-4.10.38/pdf.min.mjs');
+    const vis = await import('./vendor/pdfjs-4.10.38/pdf.min.mjs');
     vis.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs-4.10.38/pdf.worker.min.mjs';
     ({ blob } = await Store.hentEbog(b.id));
     doc = await vis.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false, standardFontDataUrl: 'vendor/pdfjs-4.10.38/standard_fonts/' }).promise;
     const gemt = /^side:(\d+)$/.exec(eb.position || '');
     nr = Math.min(Math.max(1, gemt ? Number(gemt[1]) : 1), doc.numPages);
+    visKnap();
     await tegn();
     status('');
     document.addEventListener('keydown', taster);
     $('#laeser-forrige').onclick = () => gaa(nr - 1);
     $('#laeser-naeste').onclick = () => gaa(nr + 1);
-    $('#laeser-mindre').onclick = () => { zoom = Math.max(1, Math.round((zoom - 0.25) * 100) / 100); tegn(); };
-    $('#laeser-stoerre').onclick = () => { zoom = Math.min(3, Math.round((zoom + 0.25) * 100) / 100); tegn(); };
+    const stoerrelse = d => {
+      if (visning === 'tekst') { ind.str = Math.min(220, Math.max(70, ind.str + d * 10)); gemLaeserIndstillinger(ind); const a = side.querySelector('.pdf-tekst'); if (a) a.style.fontSize = `${(ind.str / 100) * 1.12}rem`; else tegn(); }
+      else { zoom = Math.min(3, Math.max(1, Math.round((zoom + d * 0.25) * 100) / 100)); tegn(); }
+    };
+    $('#laeser-mindre').onclick = () => stoerrelse(-1);
+    $('#laeser-stoerre').onclick = () => stoerrelse(1);
     $('#laeser-tema').onclick = () => { ind.moerk = !ind.moerk; gemLaeserIndstillinger(ind); dlg.classList.toggle('moerk', ind.moerk); };
+    knapVis.onclick = () => { visning = visning === 'tekst' ? 'side' : 'tekst'; ind.pdfVisning = visning; gemLaeserIndstillinger(ind); visKnap(); tegn(); };
     $('#laeser-del').onclick = () => delPdf(b, blob);
-    // Stryg til siden (kun når siden ikke er zoomet ind)
-    let x0 = null;
-    side.ontouchstart = e => { x0 = zoom === 1 ? e.changedTouches[0].screenX : null; };
-    side.ontouchend = e => { if (x0 == null) return; const d = e.changedTouches[0].screenX - x0; if (d > 50) gaa(nr - 1); else if (d < -50) gaa(nr + 1); x0 = null; };
+    // Stryg vandret for at bladre (lodret rulning af siden påvirkes ikke; ikke når siden er zoomet ind)
+    let x0 = null, y0 = null;
+    side.ontouchstart = e => { const t = e.changedTouches[0]; x0 = visning === 'side' && zoom > 1 ? null : t.screenX; y0 = t.screenY; };
+    side.ontouchend = e => {
+      if (x0 == null) return;
+      const t = e.changedTouches[0], dx = t.screenX - x0, dy = t.screenY - y0;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) gaa(dx > 0 ? nr - 1 : nr + 1);
+      x0 = null;
+    };
     window.addEventListener('resize', nyStr);
   } catch (err) {
     console.error('pdf', err);
@@ -812,6 +899,7 @@ async function laesEbog(b, eb) {
   const status = t => { $('#laeser-status').textContent = t; };
   if (eb.format === 'pdf') return laesPdf(b, eb);
   $('#laeser-del').hidden = true;
+  $('#laeser-visning').hidden = true;
   const dlg = $('#dlg-laeser');
   const ind = laeserIndstillinger();
   $('#laeser-titel').textContent = b.titel;
