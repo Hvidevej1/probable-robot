@@ -46,3 +46,30 @@ begin
 exception when others then
   return new;  -- køen må aldrig spærre for at gemme bogen
 end $function$;
+
+-- Forslag til felterne forfatter / forlag / serie i "Ny bog"/"Ret bog" (tåler Jacob/Jakob via katalog_lyd)
+create or replace function public.katalog_feltforslag(felt text, q text, antal int default 8)
+returns setof text language sql stable set search_path to 'public' as $$
+  with s as (select katalog_lyd(katalog_norm(q)) n where length(katalog_norm(q)) >= 2)
+  select v from (
+    select f.navn v, length(f.navn) l from forfattere f, s where felt = 'forfatter' and katalog_lyd(f.navn_norm) like '%' || s.n || '%'
+    union
+    select u.forlag, length(u.forlag) from udgaver u, s where felt = 'forlag' and u.forlag is not null and katalog_lyd(katalog_norm(u.forlag)) like '%' || s.n || '%'
+    union
+    select w.serie, length(w.serie) from vaerker w, s where felt = 'serie' and w.serie is not null and katalog_lyd(katalog_norm(w.serie)) like '%' || s.n || '%'
+  ) x order by l limit least(greatest(antal, 1), 20)
+$$;
+
+-- Hvilke forlag har en forfatter oftest udgivet på? (forslag, når forfatteren er skrevet)
+create or replace function public.katalog_forlag_for(p_navn text)
+returns table(forlag text, antal bigint) language sql stable set search_path to 'public' as $$
+  select u.forlag, count(*) from forfattere f
+  join vaerk_forfatter vf on vf.forfatter_id = f.id
+  join udgaver u on u.vaerk_id = vf.vaerk_id
+  where katalog_lyd(f.navn_norm) = katalog_lyd(katalog_norm(p_navn)) and u.forlag is not null
+  group by u.forlag order by count(*) desc limit 3
+$$;
+revoke execute on function public.katalog_feltforslag(text, text, int) from anon;
+revoke execute on function public.katalog_forlag_for(text) from anon;
+grant execute on function public.katalog_feltforslag(text, text, int) to authenticated;
+grant execute on function public.katalog_forlag_for(text) to authenticated;

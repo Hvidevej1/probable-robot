@@ -1098,6 +1098,7 @@ function aabnRet(bog, { fraScan = false, kilde = '' } = {}) {
   visStjerner(bog.bedoemmelse);
   visCover(bog.cover);
   $('#ret-kilde').textContent = kilde;
+  $('#forlag-hint').hidden = true;
   retForslag?.skjul();
   $('#btn-gem-scan').hidden = !fraScan;
   $('#dlg-ret').showModal();
@@ -1108,6 +1109,92 @@ $('#ret-stjerner').addEventListener('click', e => {
   if (s) { const n = Number(s.dataset.stjerne); visStjerner(Number(formRet.bedoemmelse.value) === n ? 0 : n); }
 });
 formRet.titel.addEventListener('change', () => { if (!formRet.cover.value) visCover(''); });
+
+// ---------- forslag i felterne (forfatter / forlag / serie): egne bøger + det fælles katalog ----------
+const smaa = s => (s || '').toLowerCase().normalize('NFKD').replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim()
+  .replace(/ph/g, 'f').replace(/th/g, 't').replace(/ch/g, 'k').replace(/c/g, 'k').replace(/w/g, 'v').replace(/z/g, 's').replace(/(.)\1+/g, '$1');
+function egneVaerdier(felt) {
+  const ud = new Set();
+  for (const b of Store.boeger) {
+    if (felt === 'forfatter') (b.forfattere || []).forEach(n => n && ud.add(n));
+    else if (b[felt]) ud.add(b[felt]);
+  }
+  return [...ud];
+}
+function feltForslag(input, felt, liste) {
+  let timer = null, sidst = '';
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const hel = input.value;
+      // Flere forfattere: der foreslås kun for det sidste navn efter kommaet
+      const i = felt === 'forfatter' ? hel.lastIndexOf(',') : -1;
+      const foran = i >= 0 ? hel.slice(0, i + 1) + ' ' : '';
+      const q = (i >= 0 ? hel.slice(i + 1) : hel).trim();
+      if (q.length < 2 || q === sidst) return;
+      sidst = q;
+      const n = smaa(q);
+      const egne = egneVaerdier(felt).filter(v => smaa(v).includes(n));
+      const kat = await Store.feltForslag(felt, q).catch(() => []);
+      if (input.value !== hel) return;
+      const alle = [...new Set([...egne, ...kat])].filter(v => v !== q).slice(0, 10);
+      $(liste).innerHTML = alle.map(v => `<option value="${esc(foran + v)}"></option>`).join('');
+    }, 250);
+  });
+}
+feltForslag(formRet.forfattere, 'forfatter', '#dl-forfatter');
+feltForslag(formRet.forlag, 'forlag', '#dl-forlag');
+feltForslag(formRet.serie, 'serie', '#dl-serie');
+
+// Kender vi forfatteren, foreslås det forlag, forfatteren plejer at udkomme på (egne bøger + kataloget)
+async function visForlagHint() {
+  const hint = $('#forlag-hint');
+  const forf = formRet.forfattere.value.split(',')[0].trim();
+  if (!forf || formRet.forlag.value.trim()) { hint.hidden = true; return; }
+  const optalt = new Map();
+  for (const b of Store.boeger) if (b.forlag && (b.forfattere || []).some(n => smaa(n) === smaa(forf))) optalt.set(b.forlag, (optalt.get(b.forlag) || 0) + 1);
+  for (const r of await Store.forlagFor(forf).catch(() => [])) optalt.set(r.forlag, (optalt.get(r.forlag) || 0) + Number(r.antal || 1));
+  const top = [...optalt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([f]) => f);
+  if (formRet.forlag.value.trim() || !top.length) { hint.hidden = true; return; }
+  const html = `Forslag: ${top.map(f => `<button type="button" data-forlag="${esc(f)}">${esc(f)}</button>`).join('')}`;
+  if (hint.innerHTML !== html) hint.innerHTML = html; // tegnes kun om, hvis forslaget er ændret (ellers rammer et tryk en knap, der lige er udskiftet)
+  hint.hidden = false;
+}
+formRet.forfattere.addEventListener('change', visForlagHint);
+formRet.forlag.addEventListener('input', () => { if (formRet.forlag.value.trim()) $('#forlag-hint').hidden = true; });
+const vaelgForlag = e => {
+  const k = e.target.closest('[data-forlag]');
+  if (!k) return;
+  e.preventDefault();
+  formRet.forlag.value = k.dataset.forlag;
+  $('#forlag-hint').hidden = true;
+};
+$('#forlag-hint').addEventListener('pointerdown', vaelgForlag);
+$('#forlag-hint').addEventListener('click', vaelgForlag);
+
+// ---------- læs tekst fra foto (AI aflæser for-/bagside; kun tomme felter udfyldes) ----------
+$('#foto-tekst').addEventListener('change', async e => {
+  const fil = e.target.files?.[0];
+  e.target.value = '';
+  if (!fil) return;
+  const f = formRet;
+  const knap = e.target.closest('label');
+  knap.classList.add('travl');
+  toast('Læser teksten på billedet …');
+  try {
+    const x = await Store.laesFoto(fil);
+    const udfyldt = [];
+    const saet = (felt, v, navn) => { if (v != null && v !== '' && !String(f[felt].value).trim()) { f[felt].value = v; udfyldt.push(navn); } };
+    saet('titel', x.titel, 'titel'); saet('undertitel', x.undertitel, 'undertitel'); saet('originaltitel', x.originaltitel, 'originaltitel');
+    saet('forfattere', (x.forfattere || []).join(', '), 'forfatter'); saet('forlag', x.forlag, 'forlag'); saet('udgivet', x.udgivet, 'udgivet');
+    saet('serie', x.serie, 'serie'); saet('serie_nr', x.serie_nr, 'nr. i serien'); saet('sprog', x.sprog, 'sprog'); saet('sider', x.sider, 'sider');
+    saet('beskrivelse', x.beskrivelse, 'beskrivelse');
+    if (x.isbn && !f.isbn.value.trim() && ISBN.gyldig(ISBN.rens(x.isbn))) { f.isbn.value = ISBN.vis(ISBN.til13(ISBN.rens(x.isbn))); udfyldt.push('ISBN'); }
+    if (udfyldt.length) { toast(`Udfyldt: ${udfyldt.join(', ')} – tjek og ret, før du gemmer`); visForlagHint(); }
+    else toast(Object.keys(x).length ? 'Felterne var allerede udfyldt – intet ændret' : 'Der blev ikke fundet nogen tekst. Prøv et skarpere foto.');
+  } catch (err) { toast(err.message); }
+  finally { knap.classList.remove('travl'); }
+});
 
 // Forslag under titlen, når man opretter en bog manuelt
 const retForslag = forslagsLister({

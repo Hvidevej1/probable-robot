@@ -265,6 +265,35 @@ export const Store = {
     return error ? [] : (data?.covers || []);
   },
 
+  // ---------- forslag til felterne i "Ny bog"/"Ret bog" (kataloget; tåler Jacob/Jakob) ----------
+  async feltForslag(felt, q) {
+    if (demo || (q || '').trim().length < 2) return [];
+    const { data } = await sb.rpc('katalog_feltforslag', { felt, q, antal: 8 });
+    return (data || []).map(x => typeof x === 'string' ? x : Object.values(x)[0]).filter(Boolean);
+  },
+  async forlagFor(navn) {
+    if (demo || !navn) return [];
+    const { data } = await sb.rpc('katalog_forlag_for', { p_navn: navn });
+    return data || [];
+  },
+  // Læs tekst fra et foto af bogen (AI – tæller med i månedens AI-grænse). Billedet gøres mindre først og gemmes ikke.
+  async laesFoto(fil) {
+    if (demo) throw new Error('Læs fra foto virker, når du er logget ind.');
+    const url = URL.createObjectURL(fil);
+    try {
+      const img = await new Promise((ok, fejl) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => fejl(new Error('Billedet kunne ikke åbnes.')); i.src = url; });
+      const maks = 1600, skala = Math.min(1, maks / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * skala); c.height = Math.round(img.naturalHeight * skala);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      const data = c.toDataURL('image/jpeg', 0.82).split(',')[1];
+      const { data: svar, error } = await sb.functions.invoke('bogopslag', { body: { foto: { data, type: 'image/jpeg' } } });
+      if (error) throw new Error('Billedet kunne ikke læses lige nu.');
+      if (svar?.fejl) throw new Error(svar.fejl);
+      return svar?.felter || {};
+    } finally { URL.revokeObjectURL(url); }
+  },
+
   // ---------- e-bøger: brugerens egne EPUB/PDF-filer (privat fillager – kun ejeren kan se dem) ----------
   get kanEboeger() { return !demo && !som && !!profil; },
   async ebog(bogId) {

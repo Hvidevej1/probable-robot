@@ -163,6 +163,10 @@
         <input type="hidden" name="cover">
       </div>
       <div class="felter">
+        <div class="hel foto-tekst">
+          <label class="knap lille">📷 Læs tekst fra foto<input type="file" accept="image/*" capture="environment" id="foto-tekst" hidden></label>
+          <small class="hint">Fotografér bagsiden eller forsiden – titel, forfatter, forlag, ISBN og bagsideteksten udfyldes (kun tomme felter).</small>
+        </div>
         <label class="hel">ISBN
           <span class="raekke"><input name="isbn" inputmode="numeric" autocomplete="off"><button type="button" class="knap lille" id="btn-ret-opslag">Hent data</button></span>
         </label>
@@ -170,8 +174,8 @@
         <div class="hel forslag-boks" id="ret-forslag" hidden aria-live="polite"></div>
         <label class="hel">Undertitel <input name="undertitel"></label>
         <label class="hel">Originaltitel <input name="originaltitel" placeholder="Hvis bogen er oversat"></label>
-        <label class="hel">Forfatter(e) <input name="forfattere" placeholder="Adskil flere med komma" autocomplete="off"></label>
-        <label>Forlag <input name="forlag"></label>
+        <label class="hel">Forfatter(e) <input name="forfattere" placeholder="Adskil flere med komma" autocomplete="off" list="dl-forfatter"></label>
+        <label>Forlag <input name="forlag" autocomplete="off" list="dl-forlag"><small class="felt-hint" id="forlag-hint" hidden></small></label>
         <label>Udgivet <input name="udgivet" placeholder="ÅÅÅÅ-MM-DD"></label>
         <label>Udgave <input name="udgave" placeholder="fx 3. udgave"></label>
         <label>Format
@@ -179,7 +183,7 @@
         </label>
         <label>Sider <input name="sider" type="number" min="1" inputmode="numeric"></label>
         <label>Sprog <input name="sprog" placeholder="da, en …"></label>
-        <label>Serie <input name="serie"></label>
+        <label>Serie <input name="serie" autocomplete="off" list="dl-serie"></label>
         <label>Nr. i serien <input name="serie_nr"></label>
         <label class="hel">Hvor er bogen?
           <select name="hylde"><option value="reol">På reolen (jeg har den)</option><option value="oensket">Ønskes købt (ønskelisten)</option><option value="andet">Ikke på reolen (lånt / bibliotek)</option></select>
@@ -193,6 +197,7 @@
         <label class="hel">Mine noter <textarea name="noter" rows="3"></textarea></label>
         <label class="hel">Beskrivelse <textarea name="beskrivelse" rows="4"></textarea></label>
       </div>
+      <datalist id="dl-forfatter"></datalist><datalist id="dl-forlag"></datalist><datalist id="dl-serie"></datalist>
       <p class="hint hel" id="ret-kilde"></p>
       <div class="knapper hel">
         <button type="button" class="knap" id="btn-ret-annuller">Annuller</button>
