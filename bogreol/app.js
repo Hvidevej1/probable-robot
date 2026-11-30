@@ -657,8 +657,11 @@ function aabnBog(id, besked = '') {
     if (e.target.id === 'bog-luk') dlg.close();
     if (e.target.id === 'bog-ret') { dlg.close(); aabnRet(b); }
     if (e.target.id === 'bog-slet') {
-      // Admin i "Åbn reol": bøger med e-bog kan kun slettes af ejeren (ellers ligger filen tilbage usynligt)
-      if (Store.som && await Store.harEbog(b.id).catch(() => false)) { toast('Bogen har en e-bog, som kun ejeren selv kan slette.'); return; }
+      // Admin i "Åbn reol": fjern e-bogen først (ellers spærrer databasen sletningen)
+      if (Store.som && await Store.harEbog(b.id).catch(() => false)) {
+        if (!confirm('Bogen har en e-bog. Fjern e-bogen og slet bogen?')) return;
+        try { await Store.fjernEbog(b.id); } catch (err) { toast(err.message); return; }
+      }
       const harEbog = Store.kanEboeger && await Store.ebog(b.id).catch(() => null);
       if (harEbog && !confirm('Bogen har en e-bog. Den slettes også og kan ikke fortrydes. Slet alligevel?')) return;
       if (harEbog) await Store.fjernEbog(b.id).catch(() => {});
@@ -690,15 +693,21 @@ function aabnBog(id, besked = '') {
 async function visEbog(b) {
   const blok = $('#ebog-blok');
   if (!blok) return;
-  if (!Store.kanEboeger) {
-    // Admin i "Åbn reol" ser kun, AT der er en e-bog – aldrig filen
-    const har = Store.som && await Store.harEbog(b.id).catch(() => false);
-    blok.innerHTML = har ? '<div class="status-blok"><span>E-bog</span><small class="hint">Brugeren har en e-bog til denne bog. Kun brugeren selv kan åbne, udskifte eller slette den.</small></div>' : '';
-    return;
-  }
+  if (!Store.kanEboeger) { blok.innerHTML = ''; return; }
+  const support = !!Store.som;
   const eb = await Store.ebog(b.id).catch(() => null);
   if ($('#ebog-blok') !== blok) return;
   const vaelg = (tekst) => `<label class="knap lille">${tekst}<input type="file" id="ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>`;
+  if (support) {
+    // Admin i "Åbn reol": må tilføje/udskifte/fjerne – læsning er brugerens egen
+    blok.innerHTML = eb
+      ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
+          ${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>
+          <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB · brugeren kan åbne den selv</small></div></div>`
+      : `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">${vaelg('📖 Læg e-bog op for brugeren (EPUB eller PDF)')}</div>
+          <small class="hint">Filen gemmes i brugerens private mappe. Brugeren kan læse den efter upload.</small></div>`;
+    return;
+  }
   blok.innerHTML = eb ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
       <button class="knap primaer" id="ebog-laes">📖 ${/^side:\d+$/.test(eb.position || '') ? (eb.position !== 'side:1' ? `Læs videre (side ${eb.position.slice(5)})` : 'Læs') : eb.position ? (eb.procent >= 1 ? `Læs videre (${Math.round(eb.procent)} %)` : 'Læs videre') : 'Læs'}</button>
       ${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>
@@ -1365,18 +1374,21 @@ async function visRetEbog(bog) {
   const blok = $('#ret-ebog');
   if (!bog?.id) ventendeEbog = null;
   if (!Store.kanEboeger) { blok.hidden = true; blok.innerHTML = ''; return; }
+  const support = !!Store.som;
+  const hintEgen = 'Kun dine egne, lovligt købte eller lånte filer uden kopibeskyttelse. Kun du kan se dem.';
+  const hintSupport = 'Filen gemmes i brugerens private mappe – brugeren kan læse den selv.';
   if (!bog?.id) {
     blok.innerHTML = `<span class="felt-navn">E-bog</span><div class="ebog-knapper">
-        <label class="knap lille">📖 ${ventendeEbog ? 'Vælg en anden fil' : 'Tilføj e-bog (EPUB eller PDF)'}<input type="file" id="ret-ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>
-        <small class="hint">${ventendeEbog ? `Valgt: ${esc(ventendeEbog.name)} – lægges op, når du trykker Gem.` : 'Kun dine egne, lovligt købte eller lånte filer uden kopibeskyttelse. Kun du kan se dem.'}</small></div>`;
+        <label class="knap lille">📖 ${ventendeEbog ? 'Vælg en anden fil' : (support ? 'Læg e-bog op for brugeren' : 'Tilføj e-bog (EPUB eller PDF)')}<input type="file" id="ret-ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>
+        <small class="hint">${ventendeEbog ? `Valgt: ${esc(ventendeEbog.name)} – lægges op, når du trykker Gem.` : (support ? hintSupport : hintEgen)}</small></div>`;
     blok.hidden = false;
     return;
   }
   const eb = await Store.ebog(bog.id).catch(() => null);
   if (retBog?.id !== bog.id) return;
   blok.innerHTML = `<span class="felt-navn">E-bog</span><div class="ebog-knapper">
-      <label class="knap lille">📖 ${eb ? 'Udskift e-bog' : 'Tilføj e-bog (EPUB eller PDF)'}<input type="file" id="ret-ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>
-      <small class="hint">${eb ? `${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB – læses fra bogvisningen` : 'Kun dine egne, lovligt købte eller lånte filer uden kopibeskyttelse. Kun du kan se dem.'}</small></div>`;
+      <label class="knap lille">📖 ${eb ? 'Udskift e-bog' : (support ? 'Læg e-bog op for brugeren' : 'Tilføj e-bog (EPUB eller PDF)')}<input type="file" id="ret-ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>
+      <small class="hint">${eb ? `${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB${support ? ' · brugeren kan åbne den selv' : ' – læses fra bogvisningen'}` : (support ? hintSupport : hintEgen)}</small></div>`;
   blok.hidden = false;
 }
 $('#ret-ebog').addEventListener('change', async e => {

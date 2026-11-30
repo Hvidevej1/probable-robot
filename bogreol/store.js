@@ -294,25 +294,32 @@ export const Store = {
     } finally { URL.revokeObjectURL(url); }
   },
 
-  // ---------- e-bøger: brugerens egne EPUB/PDF-filer (privat fillager – kun ejeren kan se dem) ----------
-  get kanEboeger() { return !demo && !som && !!profil; },
+  // ---------- e-bøger: EPUB/PDF i privat fillager (ejer + admin i "Åbn reol") ----------
+  // kanEboeger = må håndtere filer (upload/læs/fjern). Admin i support må også.
+  get kanEboeger() { return !demo && !!profil; }, // egen reol eller admin i "Åbn reol"
+  get kanLaeseEbog() { return !demo && !som && !!profil; }, // læser/læseposition kun på egen reol
   async ebog(bogId) {
     if (!this.kanEboeger) return null;
-    const { data } = await sb.from('eboeger').select('bog_id, sti, format, filnavn, stoerrelse, position, procent').eq('bog_id', bogId).maybeSingle();
+    const { data } = await sb.from('eboeger').select('bog_id, sti, format, filnavn, stoerrelse, position, procent, ejer').eq('bog_id', bogId).maybeSingle();
     return data || null;
   },
   async uploadEbog(bogId, fil) {
-    if (!this.kanEboeger) throw new Error('E-bøger kan kun lægges på din egen reol.');
+    if (!this.kanEboeger) throw new Error('E-bøger kan ikke lægges op her.');
+    const ejerId = this.ejer; // brugerens id i support – ellers egen
+    if (!ejerId) throw new Error('Mangler bruger.');
     const navn = fil.name || '';
     const format = fil.type === 'application/pdf' || /\.pdf$/i.test(navn) ? 'pdf' : fil.type === 'application/epub+zip' || /\.epub$/i.test(navn) ? 'epub' : null;
     if (!format) throw new Error('Vælg en EPUB- eller PDF-fil.');
     if (fil.size > 50 * 1024 * 1024) throw new Error('Filen er for stor (højst 50 MB).');
     const gammel = await this.ebog(bogId);
     if (gammel) await sb.storage.from('eboeger').remove([gammel.sti]);
-    const sti = `${profil.id}/${bogId}.${format}`;
-    const { error } = await sb.storage.from('eboeger').upload(sti, fil, { contentType: format === 'pdf' ? 'application/pdf' : 'application/epub+zip' });
+    const sti = `${ejerId}/${bogId}.${format}`;
+    const { error } = await sb.storage.from('eboeger').upload(sti, fil, { contentType: format === 'pdf' ? 'application/pdf' : 'application/epub+zip', upsert: true });
     if (error) throw new Error(fejlTekst(error));
-    const { error: e2 } = await sb.from('eboeger').upsert({ bog_id: bogId, ejer: profil.id, sti, format, filnavn: navn.slice(0, 200), stoerrelse: fil.size, position: null, procent: null, opdateret: nu() });
+    const { error: e2 } = await sb.from('eboeger').upsert({
+      bog_id: bogId, ejer: ejerId, sti, format, filnavn: navn.slice(0, 200), stoerrelse: fil.size,
+      position: null, procent: null, opdateret: nu(),
+    });
     if (e2) { await sb.storage.from('eboeger').remove([sti]); throw new Error(fejlTekst(e2)); }
   },
   async hentEbog(bogId) {
@@ -323,16 +330,21 @@ export const Store = {
     return { info: r, blob: data };
   },
   async gemLaeseposition(bogId, position, procent) {
-    if (!this.kanEboeger) return;
+    if (!this.kanLaeseEbog) return;
     await sb.from('eboeger').update({ position, procent, opdateret: nu() }).eq('bog_id', bogId);
   },
-  // Har bogen en e-bog? (også for admin i "Åbn reol" – kun ja/nej, aldrig filen)
+  // Har bogen en e-bog? (også for admin i "Åbn reol" – kun ja/nej)
   async harEbog(bogId) {
     if (demo) return false;
+    if (this.kanEboeger) {
+      const r = await this.ebog(bogId).catch(() => null);
+      if (r) return true;
+    }
     const { data } = await sb.rpc('har_ebog', { p_bog: bogId });
     return !!data;
   },
   async fjernEbog(bogId) {
+    if (!this.kanEboeger) throw new Error('E-bogen kan ikke fjernes her.');
     const r = await this.ebog(bogId);
     if (!r) return;
     await sb.storage.from('eboeger').remove([r.sti]);
