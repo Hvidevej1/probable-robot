@@ -700,7 +700,7 @@ async function visEbog(b) {
   if ($('#ebog-blok') !== blok) return;
   const vaelg = (tekst) => `<label class="knap lille">${tekst}<input type="file" id="ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>`;
   blok.innerHTML = eb ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
-      <button class="knap primaer" id="ebog-laes">📖 ${/^side:\d+$/.test(eb.position || '') && eb.position !== 'side:1' ? `Læs videre (side ${eb.position.slice(5)})` : eb.procent ? `Læs videre (${Math.round(eb.procent)} %)` : 'Læs'}</button>
+      <button class="knap primaer" id="ebog-laes">📖 ${/^side:\d+$/.test(eb.position || '') ? (eb.position !== 'side:1' ? `Læs videre (side ${eb.position.slice(5)})` : 'Læs') : eb.position ? (eb.procent >= 1 ? `Læs videre (${Math.round(eb.procent)} %)` : 'Læs videre') : 'Læs'}</button>
       ${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>
       <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB</small></div></div>`
     : `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">${vaelg('📖 Tilføj e-bog (EPUB eller PDF)')}</div>
