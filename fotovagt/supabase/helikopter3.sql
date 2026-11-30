@@ -48,3 +48,15 @@ end $$;
 revoke execute on function heli_naer_tjek() from public, anon, authenticated;
 select cron.unschedule(jobname) from cron.job where jobname = 'fotovagt-heli-naer';
 select cron.schedule('fotovagt-heli-naer', '* * * * *', $$select heli_naer_tjek();$$);
+
+-- 15.53: "Helikopter-push altid" (Min profil): fotografen får push, når en lægehelikopter letter,
+-- uanset status og afstand. Uden indstillingen: kun ledige fotografer inden for 60 km.
+alter table profiles add column if not exists heli_push boolean not null default false;
+create or replace function saet_heli_push(ja boolean) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not er_bruger() then raise exception 'Du er ikke logget ind.'; end if;
+  update profiles set heli_push = coalesce(ja, false) where id = auth.uid();
+end $$;
+revoke execute on function saet_heli_push(boolean) from public, anon;
+grant execute on function saet_heli_push(boolean) to authenticated;

@@ -316,6 +316,7 @@ function supabaseBackend() {
     slip: () => rpc('slip_haendelse'),
     meldPosition: (la, lo) => rpc('meld_position', { la, lo }),
     retProfil: (navn, telefon) => rpc('ret_profil', { nyt_navn: navn, ny_telefon: telefon }),
+    saetHeliPush: ja => rpc('saet_heli_push', { ja: !!ja }),
     tildel: (h, foto) => rpc('tildel_haendelse', { h, foto }),
     luk: (h, status) => rpc('luk_haendelse', { h, ny_status: status }),
     eskaler: (h, ja) => rpc('eskaler', { h, ja: !!ja }),   // kontoret: opgradér til stor hændelse eller afvis
@@ -646,6 +647,7 @@ function demoBackend() {
       if (la != null) Object.assign(m, { lat: la, lon: lo, pos_tid: nu() });
     }),
     retProfil: kør((navn, telefon) => { const m = mig(); if (navn) m.navn = navn; m.telefon = telefon || ''; }),
+    saetHeliPush: kør(ja => { mig().heli_push = !!ja; }),
     tildel: kør((id, foto) => {
       kontor(); const h = H(id);
       const gammel = h.taget_af && P(h.taget_af);

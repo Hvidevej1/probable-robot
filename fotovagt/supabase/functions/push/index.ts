@@ -12,7 +12,7 @@
 //   sos_paa_vej -> den der trykkede SOS: "Anna (5 km væk) kører til dig"
 // Med { tilbud }: tilbud om en opgave til den nærmeste fotograf (se tilbud.sql), "Tag den / Nej tak" i appen
 // Med { kommentar }: ny kommentar -> kontoret og fotografen, der har opgaven (ikke den, der skrev den)
-// Med { heli }: en lægehelikopter er lettet -> kontoret + ledige fotografer inden for 60 km (se helikopter3.sql)
+// Med { heli }: en lægehelikopter er lettet -> kontoret + ledige fotografer inden for 60 km + fotografer med "Helikopter-push altid"
 // Med { test: true } og brugerens login sendes en prøve til brugerens egne telefoner.
 //
 // Nøglesættet til push (VAPID) laver funktionen selv første gang og gemmer i tabellen intern.
@@ -221,12 +221,15 @@ async function heli(id: string) {
   const navn = b.kaldesignal || b.reg || "Lægehelikopter";
   const kl = new Date(b.tid).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Copenhagen" });
   const fra = b.sted ? ` fra ${b.sted}` : "";
-  const { data: folk } = await db.from("profiles").select("id, rolle, status, lat, lon");
+  const { data: folk } = await db.from("profiles").select("id, rolle, status, lat, lon, heli_push");
   const kontor = (folk ?? []).filter((p) => p.rolle === "kontor").map((p) => p.id);
-  const foto = (folk ?? []).filter((p) => p.rolle === "foto" && p.status === "ledig" && p.lat != null && b.lat != null && km(b, p) <= HELI_RADIUS_KM);
+  // Fotografer med "Helikopter-push altid" (Min profil) uanset status og afstand; ellers ledige inden for 60 km
+  const foto = (folk ?? []).filter((p) => p.rolle === "foto" && !kontor.includes(p.id)
+    && (p.heli_push || (p.status === "ledig" && p.lat != null && b.lat != null && km(b, p) <= HELI_RADIUS_KM)));
   let sendt = await send(kontor, { title: `🚁 ${navn} er i luften`, body: `Lettede kl. ${kl}${fra}.`, tag: `heli-${id}`, url: "./kontor.html" });
   for (const p of foto) {
-    sendt += await send([p.id], { title: `🚁 ${navn} er i luften`, body: `Lettede kl. ${kl}${fra} – ${Math.max(1, Math.round(km(b, p)))} km fra dig.`, tag: `heli-${id}`, url: "./" });
+    const afstand = p.lat != null && b.lat != null ? ` – ${Math.max(1, Math.round(km(b, p)))} km fra dig` : "";
+    sendt += await send([p.id], { title: `🚁 ${navn} er i luften`, body: `Lettede kl. ${kl}${fra}${afstand}.`, tag: `heli-${id}`, url: "./" });
   }
   return { sendt };
 }

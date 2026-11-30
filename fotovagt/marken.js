@@ -480,6 +480,7 @@ async function start() {
     sel.onchange = () => prøv(() => store.skiftOmraade(sel.value), `Dit område er nu ${sel.selectedOptions[0].textContent}.`);
     f.position.checked = pref.get('position', false); f.lyd.checked = pref.get('lyd', true);
     f.push.checked = pref.get('push', false);
+    f.heli_push.checked = !!(store.state.profiler.find(p => p.id === mig.id) || mig).heli_push;
     const grund = store.demo ? 'Push-beskeder virker først, når Fotovagt er sat op med Supabase.' : pushKanBruges();
     $('#push-hint').hidden = !grund; $('#push-hint').textContent = grund;
     f.push.disabled = !!grund;
@@ -498,6 +499,8 @@ async function start() {
       await prøv(() => f.push.checked ? slåPushTil() : slåPushFra(), f.push.checked ? 'Push-beskeder er slået til.' : 'Push-beskeder er slået fra.');
       visPushBanner();
     }
+    const varHeli = !!(store.state.profiler.find(p => p.id === mig.id) || mig).heli_push;
+    if (f.heli_push.checked !== varHeli) await prøv(() => store.saetHeliPush(f.heli_push.checked), f.heli_push.checked ? 'Du får push, når en lægehelikopter letter.' : 'Helikopter-push er slået fra.');
     await prøv(() => store.retProfil(f.navn.value.trim(), f.telefon.value.trim()), 'Gemt.');
   };
   $('#btn-logud').onclick = async () => {
