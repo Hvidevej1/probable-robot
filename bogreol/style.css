@@ -531,3 +531,8 @@ input[type="search"]::-webkit-search-cancel-button { -webkit-appearance: none; a
 input[type=date] { min-width: 0; max-width: 100%; width: 100%; -webkit-appearance: none; appearance: none; display: block; }
 input[type=date]::-webkit-date-and-time-value { text-align: left; }
 .felt-navn { display: block; font-size: .85rem; color: var(--dæmpet); font-weight: 550; margin-bottom: 6px; }
+
+/* PDF i læseren */
+#laeser-side.pdf { overflow: auto; display: flex; align-items: flex-start; justify-content: center; -webkit-overflow-scrolling: touch; }
+#laeser-side.pdf canvas { box-shadow: 0 2px 12px rgba(0,0,0,.18); background: #fff; flex: none; }
+.ebog-laeser.moerk #laeser-side.pdf canvas { filter: invert(.88) hue-rotate(180deg); }

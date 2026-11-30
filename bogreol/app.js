@@ -700,7 +700,7 @@ async function visEbog(b) {
   if ($('#ebog-blok') !== blok) return;
   const vaelg = (tekst) => `<label class="knap lille">${tekst}<input type="file" id="ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>`;
   blok.innerHTML = eb ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
-      <button class="knap primaer" id="ebog-laes">📖 ${eb.procent ? `Læs videre (${Math.round(eb.procent)} %)` : 'Læs'}</button>
+      <button class="knap primaer" id="ebog-laes">📖 ${/^side:\d+$/.test(eb.position || '') && eb.position !== 'side:1' ? `Læs videre (side ${eb.position.slice(5)})` : eb.procent ? `Læs videre (${Math.round(eb.procent)} %)` : 'Læs'}</button>
       ${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>
       <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB</small></div></div>`
     : `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">${vaelg('📖 Tilføj e-bog (EPUB eller PDF)')}</div>
@@ -715,23 +715,103 @@ const LAESER = 'hyldest-laeser';
 function laeserIndstillinger() { try { return { str: 100, moerk: false, ...JSON.parse(localStorage.getItem(LAESER) || '{}') }; } catch { return { str: 100, moerk: false }; } }
 function gemLaeserIndstillinger(x) { try { localStorage.setItem(LAESER, JSON.stringify(x)); } catch { /* privat vindue */ } }
 
+// Åbn/gem PDF i telefonens egen visning (bruges fra læserens ⤴-knap)
+async function delPdf(b, blob) {
+  const navn = (b.titel || 'e-bog').replace(/[^\wæøåÆØÅ.-]+/g, '-') + '.pdf';
+  const fil = new File([blob], navn, { type: 'application/pdf' });
+  if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && navigator.canShare?.({ files: [fil] })) {
+    try { await navigator.share({ files: [fil], title: b.titel }); return; } catch (e) { if (e?.name === 'AbortError') return; }
+  }
+  const url = URL.createObjectURL(blob);
+  if (!window.open(url, '_blank')) { const a = document.createElement('a'); a.href = url; a.download = navn; document.body.appendChild(a); a.click(); a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+// PDF i læseren (pdf.js, lagt lokalt i vendor/): én side ad gangen, zoom, mørk tilstand og gemt side
+async function laesPdf(b, eb) {
+  const dlg = $('#dlg-laeser');
+  const ind = laeserIndstillinger();
+  const status = t => { $('#laeser-status').textContent = t; };
+  const side = $('#laeser-side');
+  $('#laeser-titel').textContent = b.titel;
+  side.innerHTML = '';
+  side.classList.add('pdf');
+  $('#laeser-procent').textContent = '';
+  $('#laeser-del').hidden = false;
+  dlg.classList.toggle('moerk', ind.moerk);
+  status('Åbner bogen …');
+  dlg.showModal();
+  let doc = null, nr = 1, zoom = 1, tegner = null, gemTimer = null, blob = null, vis = null, vent = null;
+  const nyStr = () => { if (!dlg.open || !doc) return; clearTimeout(vent); vent = setTimeout(tegn, 200); };
+  const luk = () => {
+    clearTimeout(gemTimer);
+    try { tegner?.cancel(); doc?.destroy(); } catch { /* ok */ }
+    document.removeEventListener('keydown', taster);
+    window.removeEventListener('resize', nyStr);
+    side.ontouchstart = side.ontouchend = null;
+    side.classList.remove('pdf'); side.innerHTML = '';
+    $('#laeser-del').hidden = true;
+    if (dlg.open) dlg.close();
+    aabnBog(b.id);
+  };
+  const taster = e => { if (e.key === 'ArrowRight') gaa(nr + 1); if (e.key === 'ArrowLeft') gaa(nr - 1); };
+  $('#laeser-luk').onclick = luk;
+  dlg.oncancel = e => { e.preventDefault(); luk(); };
+  const gem = () => {
+    clearTimeout(gemTimer);
+    gemTimer = setTimeout(() => Store.gemLaeseposition(b.id, `side:${nr}`, Math.round(nr / doc.numPages * 1000) / 10).catch(() => {}), 1000);
+  };
+  const tegn = async () => {
+    if (!doc) return;
+    try { tegner?.cancel(); } catch { /* ok */ }
+    const p = await doc.getPage(nr);
+    const grund = p.getViewport({ scale: 1 });
+    const bredde = side.clientWidth - 8, hoejde = side.clientHeight - 8;
+    const passer = Math.min(bredde / grund.width, hoejde / grund.height);
+    const vp = p.getViewport({ scale: passer * zoom });
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const c = document.createElement('canvas');
+    c.width = Math.floor(vp.width * dpr); c.height = Math.floor(vp.height * dpr);
+    c.style.width = `${Math.floor(vp.width)}px`; c.style.height = `${Math.floor(vp.height)}px`;
+    tegner = p.render({ canvasContext: c.getContext('2d'), viewport: vp, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
+    try { await tegner.promise; } catch (e) { if (e?.name === 'RenderingCancelledException') return; throw e; }
+    side.replaceChildren(c);
+    side.scrollTop = 0;
+    $('#laeser-procent').textContent = `Side ${nr} af ${doc.numPages}`;
+  };
+  const gaa = n => { if (!doc || n < 1 || n > doc.numPages || n === nr) return; nr = n; tegn(); gem(); };
+  try {
+    vis = await import('./vendor/pdfjs-4.10.38/pdf.min.mjs');
+    vis.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs-4.10.38/pdf.worker.min.mjs';
+    ({ blob } = await Store.hentEbog(b.id));
+    doc = await vis.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false, standardFontDataUrl: 'vendor/pdfjs-4.10.38/standard_fonts/' }).promise;
+    const gemt = /^side:(\d+)$/.exec(eb.position || '');
+    nr = Math.min(Math.max(1, gemt ? Number(gemt[1]) : 1), doc.numPages);
+    await tegn();
+    status('');
+    document.addEventListener('keydown', taster);
+    $('#laeser-forrige').onclick = () => gaa(nr - 1);
+    $('#laeser-naeste').onclick = () => gaa(nr + 1);
+    $('#laeser-mindre').onclick = () => { zoom = Math.max(1, Math.round((zoom - 0.25) * 100) / 100); tegn(); };
+    $('#laeser-stoerre').onclick = () => { zoom = Math.min(3, Math.round((zoom + 0.25) * 100) / 100); tegn(); };
+    $('#laeser-tema').onclick = () => { ind.moerk = !ind.moerk; gemLaeserIndstillinger(ind); dlg.classList.toggle('moerk', ind.moerk); };
+    $('#laeser-del').onclick = () => delPdf(b, blob);
+    // Stryg til siden (kun når siden ikke er zoomet ind)
+    let x0 = null;
+    side.ontouchstart = e => { x0 = zoom === 1 ? e.changedTouches[0].screenX : null; };
+    side.ontouchend = e => { if (x0 == null) return; const d = e.changedTouches[0].screenX - x0; if (d > 50) gaa(nr - 1); else if (d < -50) gaa(nr + 1); x0 = null; };
+    window.addEventListener('resize', nyStr);
+  } catch (err) {
+    console.error('pdf', err);
+    status(/password/i.test(err?.name || err?.message || '') ? 'PDF\'en er beskyttet med adgangskode og kan ikke åbnes her.' : 'PDF\'en kunne ikke åbnes her. Tryk ⤴ for at åbne den i en anden app.');
+    if (blob) $('#laeser-del').onclick = () => delPdf(b, blob);
+  }
+}
+
 async function laesEbog(b, eb) {
   const status = t => { $('#laeser-status').textContent = t; };
-  if (eb.format === 'pdf') {
-    try {
-      toast('Henter PDF …');
-      const { blob } = await Store.hentEbog(b.id);
-      const navn = (b.titel || 'e-bog').replace(/[^\wæøåÆØÅ.-]+/g, '-') + '.pdf';
-      const fil = new File([blob], navn, { type: 'application/pdf' });
-      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent) && navigator.canShare?.({ files: [fil] })) {
-        try { await navigator.share({ files: [fil], title: b.titel }); return; } catch (e) { if (e?.name === 'AbortError') return; }
-      }
-      const url = URL.createObjectURL(blob);
-      if (!window.open(url, '_blank')) { const a = document.createElement('a'); a.href = url; a.download = navn; document.body.appendChild(a); a.click(); a.remove(); }
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
-    } catch (err) { toast(err.message); }
-    return;
-  }
+  if (eb.format === 'pdf') return laesPdf(b, eb);
+  $('#laeser-del').hidden = true;
   const dlg = $('#dlg-laeser');
   const ind = laeserIndstillinger();
   $('#laeser-titel').textContent = b.titel;
