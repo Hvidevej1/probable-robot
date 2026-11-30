@@ -372,19 +372,133 @@ export const Store = {
   /** Aktivér samme fil på brugerens bog – ingen ekstra plads. Kun admin i support. */
   async aktiverEbogFra(fraBogId, tilBogId) {
     if (demo || !som || profil?.rolle !== 'admin') throw new Error('Kun admin i “Åbn reol” kan aktivere fra egen reol.');
+    await this._saetEbogPaaBog(fraBogId, tilBogId, this.ejer);
+  },
+
+  /** Hvem har adgang til e-bog-filen på din bog? (admin, egen reol) */
+  async ebogAdgang(fraBogId) {
+    if (demo || profil?.rolle !== 'admin') return { sti: '', brugere: [] };
+    const { data: kilde, error } = await sb.from('eboeger')
+      .select('sti, ejer').eq('bog_id', fraBogId).maybeSingle();
+    if (error) throw new Error(fejlTekst(error));
+    if (!kilde?.sti) return { sti: '', brugere: [] };
+    const [{ data: profiler }, { data: delte }] = await Promise.all([
+      sb.from('profiles').select('id, navn, email, rolle').order('navn'),
+      sb.from('eboeger').select('bog_id, ejer').eq('sti', kilde.sti),
+    ]);
+    if (!profiler) return { sti: kilde.sti, brugere: [] };
+    const har = new Map((delte || []).map(d => [d.ejer, d.bog_id]));
+    return {
+      sti: kilde.sti,
+      brugere: profiler
+        .filter(p => p.id !== profil.id)
+        .map(p => ({
+          id: p.id,
+          navn: p.navn || p.email || 'Bruger',
+          email: p.email || '',
+          harAdgang: har.has(p.id),
+          bogId: har.get(p.id) || null,
+        })),
+    };
+  },
+
+  /**
+   * Fra din egen bog: sæt hvilke brugere der må læse e-bogen (samme fil, ingen kopi).
+   * Opretter bogen på brugerens reol hvis den mangler. Fjerner adgang for fravalgte.
+   */
+  async saetEbogAdgang(fraBogId, brugerIds) {
+    if (demo || som || profil?.rolle !== 'admin') {
+      throw new Error('Del e-bog med brugere fra din egen reol (som admin).');
+    }
+    const { data: kilde, error } = await sb.from('eboeger')
+      .select('bog_id, sti, format, filnavn, stoerrelse, ejer')
+      .eq('bog_id', fraBogId).maybeSingle();
+    if (error) throw new Error(fejlTekst(error));
+    if (!kilde) throw new Error('Bogen har ingen e-bog.');
+    if (kilde.ejer !== profil.id) throw new Error('Du kan kun dele e-bøger fra din egen reol.');
+
+    const { data: minBog, error: eBog } = await sb.from('boeger')
+      .select('id, titel, undertitel, forfattere, isbn, cover, forlag, udgivet, beskrivelse, sprog, serie, serie_nr, originaltitel')
+      .eq('id', fraBogId).maybeSingle();
+    if (eBog) throw new Error(fejlTekst(eBog));
+    if (!minBog) throw new Error('Bogen blev ikke fundet.');
+
+    const ønsket = new Set((brugerIds || []).filter(id => id && id !== profil.id));
+    const { data: nuv } = await sb.from('eboeger').select('bog_id, ejer, sti').eq('sti', kilde.sti);
+    const nuvMap = new Map((nuv || []).filter(r => r.ejer !== profil.id).map(r => [r.ejer, r]));
+
+    // Fjern adgang for fravalgte (filen beholdes så længe du har den)
+    for (const [ejer, r] of nuvMap) {
+      if (ønsket.has(ejer)) continue;
+      const { error: eSlet } = await sb.from('eboeger').delete().eq('bog_id', r.bog_id);
+      if (eSlet) throw new Error(fejlTekst(eSlet));
+    }
+
+    let tilfoejet = 0, beholdholdt = 0, fjernet = [...nuvMap.keys()].filter(id => !ønsket.has(id)).length;
+    for (const uid of ønsket) {
+      if (nuvMap.has(uid)) { beholdt++; continue; }
+      const tilBogId = await this._findEllerOpretBogTilBruger(uid, minBog);
+      await this._saetEbogPaaBog(fraBogId, tilBogId, uid);
+      tilfoejet++;
+    }
+    return { tilfoejet, beholdt, fjernet };
+  },
+
+  async _findEllerOpretBogTilBruger(brugerId, kildeBog) {
+    const { data: egne, error } = await sb.from('boeger')
+      .select('id, titel, isbn, forfattere')
+      .eq('ejer', brugerId);
+    if (error) throw new Error(fejlTekst(error));
+    const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9æøå]+/gi, ' ').trim();
+    const isbn = kildeBog.isbn || '';
+    const t = norm(kildeBog.titel);
+    const forf0 = norm((kildeBog.forfattere || [])[0] || '');
+    const hit = (egne || []).find(b => {
+      if (isbn && b.isbn && isbn === b.isbn) return true;
+      if (!t || norm(b.titel) !== t) return false;
+      if (!forf0) return true;
+      return (b.forfattere || []).some(f => norm(f).includes(forf0) || forf0.includes(norm(f)));
+    });
+    if (hit) return hit.id;
+    const raekke = tilRaekke({
+      titel: kildeBog.titel,
+      undertitel: kildeBog.undertitel || '',
+      originaltitel: kildeBog.originaltitel || '',
+      forfattere: kildeBog.forfattere || [],
+      isbn: kildeBog.isbn || null,
+      cover: kildeBog.cover || '',
+      forlag: kildeBog.forlag || '',
+      udgivet: kildeBog.udgivet || '',
+      beskrivelse: kildeBog.beskrivelse || '',
+      sprog: kildeBog.sprog || '',
+      serie: kildeBog.serie || '',
+      serie_nr: kildeBog.serie_nr || '',
+      format: 'E-bog',
+      hylde: 'reol',
+      laesestatus: 'ulaest',
+      kilde: 'Delt e-bog',
+    });
+    const { data: ny, error: e2 } = await sb.from('boeger')
+      .insert({ ...raekke, ejer: brugerId })
+      .select('id').single();
+    if (e2) throw new Error(fejlTekst(e2));
+    return ny.id;
+  },
+
+  async _saetEbogPaaBog(fraBogId, tilBogId, tilEjer) {
     const { data: kilde, error } = await sb.from('eboeger')
       .select('bog_id, sti, format, filnavn, stoerrelse, ejer')
       .eq('bog_id', fraBogId).maybeSingle();
     if (error) throw new Error(fejlTekst(error));
     if (!kilde) throw new Error('Den bog på din reol har ingen e-bog.');
     if (kilde.ejer !== profil.id) throw new Error('Du kan kun dele e-bøger fra din egen reol.');
-    const ejerId = this.ejer;
-    const gammel = await this.ebog(tilBogId);
+
+    const { data: gammel } = await sb.from('eboeger')
+      .select('sti').eq('bog_id', tilBogId).maybeSingle();
     const raekke = {
-      bog_id: tilBogId, ejer: ejerId, sti: kilde.sti, format: kilde.format,
+      bog_id: tilBogId, ejer: tilEjer, sti: kilde.sti, format: kilde.format,
       filnavn: kilde.filnavn, stoerrelse: kilde.stoerrelse, position: null, procent: null, opdateret: nu(),
     };
-    // Upsert kan ramme forvirrende RLS; insert → ved konflikt update
     let e2 = (await sb.from('eboeger').insert(raekke)).error;
     if (e2 && /duplicate|unique|23505/i.test(e2.message + (e2.code || ''))) {
       e2 = (await sb.from('eboeger').update({

@@ -663,6 +663,23 @@ function aabnBog(id, besked = '') {
       } catch (err) { toast(err.message); e.target.disabled = false; }
       return;
     }
+    if (e.target.id === 'ebog-del-brugere') { aabnEbogDelBrugere(b); return; }
+    if (e.target.id === 'ebog-del-annuller') { const x = $('#ebog-del-boks'); if (x) x.hidden = true; return; }
+    if (e.target.id === 'ebog-del-ok') {
+      const boks = $('#ebog-del-boks');
+      const ids = [...(boks?.querySelectorAll('input[name="ebog-del"]:checked') || [])].map(el => el.value);
+      e.target.disabled = true;
+      try {
+        const r = await Store.saetEbogAdgang(b.id, ids);
+        const dele = [];
+        if (r.tilfoejet) dele.push(`${r.tilfoejet} fik adgang`);
+        if (r.fjernet) dele.push(`${r.fjernet} mistede adgang`);
+        if (!dele.length) dele.push('ingen ændring');
+        toast(`E-bog delt – ${dele.join(', ')} (samme fil)`);
+        visEbog(b);
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+      return;
+    }
     if (e.target.id === 'ebog-fjern') {
       const eb = await Store.ebog(b.id).catch(() => null);
       const delt = Store.som && eb && !String(eb.sti || '').startsWith(`${Store.som.id}/`);
@@ -729,12 +746,50 @@ async function visEbog(b) {
       </div><div id="ebog-fra-min-boks" hidden></div></div>`;
     return;
   }
+  const erAdmin = Store.profil?.rolle === 'admin';
+  let delHint = '';
+  if (eb && erAdmin) {
+    try {
+      const adg = await Store.ebogAdgang(b.id);
+      const n = (adg.brugere || []).filter(u => u.harAdgang).length;
+      delHint = n ? ` · delt med ${n} bruger${n === 1 ? '' : 'e'}` : ' · ikke delt med andre';
+    } catch { /* ignorer */ }
+    if ($('#ebog-blok') !== blok) return;
+  }
   blok.innerHTML = eb ? `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">
       <button class="knap primaer" id="ebog-laes">📖 ${/^side:\d+$/.test(eb.position || '') ? (eb.position !== 'side:1' ? `Læs videre (side ${eb.position.slice(5)})` : 'Læs') : eb.position ? (eb.procent >= 1 ? `Læs videre (${Math.round(eb.procent)} %)` : 'Læs videre') : 'Læs'}</button>
       ${vaelg('Udskift fil')}<button class="knap lille fare" id="ebog-fjern">Fjern</button>
-      <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB</small></div></div>`
+      ${erAdmin ? '<button class="knap lille" id="ebog-del-brugere" type="button">👥 Del med brugere</button>' : ''}
+      <small class="hint">${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB${delHint}</small></div>
+      <div id="ebog-del-boks" hidden></div></div>`
     : `<div class="status-blok"><span>E-bog</span><div class="ebog-knapper">${vaelg('📖 Tilføj e-bog (EPUB eller PDF)')}</div>
       <small class="hint">Kun dine egne, lovligt købte eller lånte filer. Kun du kan se dem.</small></div>`;
+}
+
+async function aabnEbogDelBrugere(bog) {
+  const boks = $('#ebog-del-boks');
+  if (!boks) return;
+  boks.hidden = false;
+  boks.innerHTML = '<p class="hint">Henter brugere …</p>';
+  let adg;
+  try { adg = await Store.ebogAdgang(bog.id); }
+  catch (err) { boks.innerHTML = `<p class="hint">${esc(err.message)}</p>`; return; }
+  const liste = adg.brugere || [];
+  if (!liste.length) {
+    boks.innerHTML = '<p class="hint">Der er ingen andre brugere at dele med endnu.</p>';
+    return;
+  }
+  boks.innerHTML = `
+    <p class="hint" style="margin:0 0 8px">Vælg hvem der skal kunne læse denne e-bog. Filen kopieres ikke – den deles (sparer plads). Mangler brugeren bogen, oprettes den automatisk på deres reol.</p>
+    <div class="ebog-del-liste">${liste.map(u => `
+      <label class="ebog-del-raekke">
+        <input type="checkbox" name="ebog-del" value="${esc(u.id)}"${u.harAdgang ? ' checked' : ''}>
+        <span><b>${esc(u.navn)}</b>${u.email ? `<small>${esc(u.email)}</small>` : ''}</span>
+      </label>`).join('')}</div>
+    <div class="ebog-knapper" style="margin-top:10px">
+      <button type="button" class="knap primaer" id="ebog-del-ok">Gem adgang</button>
+      <button type="button" class="knap lille" id="ebog-del-annuller">Annuller</button>
+    </div>`;
 }
 
 async function aabnEbogFraMin(bog) {
