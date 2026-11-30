@@ -1106,6 +1106,7 @@ function aabnRet(bog, { fraScan = false, kilde = '' } = {}) {
   visCover(bog.cover);
   $('#ret-kilde').textContent = kilde;
   $('#forlag-hint').hidden = true;
+  visRetEbog(bog);
   retForslag?.skjul();
   $('#btn-gem-scan').hidden = !fraScan;
   $('#dlg-ret').showModal();
@@ -1178,6 +1179,27 @@ const vaelgForlag = e => {
 };
 $('#forlag-hint').addEventListener('pointerdown', vaelgForlag);
 $('#forlag-hint').addEventListener('click', vaelgForlag);
+
+// ---------- e-bog i "Ret bog" (samme som i bogvisningen) ----------
+async function visRetEbog(bog) {
+  const blok = $('#ret-ebog');
+  if (!bog?.id || !Store.kanEboeger) { blok.hidden = true; blok.innerHTML = ''; return; }
+  const eb = await Store.ebog(bog.id).catch(() => null);
+  if (retBog?.id !== bog.id) return;
+  blok.innerHTML = `<span class="felt-navn">E-bog</span><div class="ebog-knapper">
+      <label class="knap lille">📖 ${eb ? 'Udskift e-bog' : 'Tilføj e-bog (EPUB eller PDF)'}<input type="file" id="ret-ebog-fil" accept=".epub,.pdf,application/epub+zip,application/pdf"></label>
+      <small class="hint">${eb ? `${esc(eb.format.toUpperCase())} · ${(eb.stoerrelse / 1048576).toFixed(1).replace('.', ',')} MB – læses fra bogvisningen` : 'Kun dine egne, lovligt købte eller lånte filer uden kopibeskyttelse. Kun du kan se dem.'}</small></div>`;
+  blok.hidden = false;
+}
+$('#ret-ebog').addEventListener('change', async e => {
+  if (e.target.id !== 'ret-ebog-fil' || !e.target.files?.[0] || !retBog?.id) return;
+  const fil = e.target.files[0], bog = retBog;
+  e.target.closest('label').classList.add('travl');
+  toast('Lægger e-bogen op …');
+  try { await Store.uploadEbog(bog.id, fil); toast('E-bogen er lagt op – tryk på bogen og vælg 📖 Læs'); }
+  catch (err) { toast(err.message); }
+  visRetEbog(bog);
+});
 
 // ---------- læs tekst fra foto (AI aflæser for-/bagside; kun tomme felter udfyldes) ----------
 $('#foto-tekst').addEventListener('change', async e => {
