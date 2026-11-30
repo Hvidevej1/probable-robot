@@ -1269,20 +1269,20 @@ $('#ebog-mange').addEventListener('change', async e => {
         if (fuld) {
           meta = {
             ...meta,
-            titel: fuld.titel || meta.titel,
-            undertitel: fuld.undertitel || meta.undertitel,
+            titel: (fuld.titel || meta.titel || 'Uden titel').slice(0, 500),
+            undertitel: (fuld.undertitel || meta.undertitel || '').slice(0, 500),
             forfattere: (fuld.forfattere?.length ? fuld.forfattere : meta.forfattere),
             forlag: fuld.forlag || meta.forlag,
             udgivet: fuld.udgivet || meta.udgivet,
             cover: fuld.cover || '',
-            beskrivelse: fuld.beskrivelse || meta.beskrivelse,
+            beskrivelse: (fuld.beskrivelse || meta.beskrivelse || '').slice(0, 20000),
             sider: fuld.sider || null,
             sprog: fuld.sprog || meta.sprog,
-            originaltitel: fuld.originaltitel || '',
-            serie: fuld.serie || '',
-            serie_nr: fuld.serie_nr || '',
+            originaltitel: (fuld.originaltitel || '').slice(0, 500),
+            serie: (fuld.serie || '').slice(0, 300),
+            serie_nr: (fuld.serie_nr || '').slice(0, 20),
             format: 'E-bog',
-            kilde: [meta.kilde, fuld.kilde].filter(Boolean).join(' + '),
+            kilde: [meta.kilde, fuld.kilde].filter(Boolean).join(' + ').slice(0, 100),
           };
         }
       }

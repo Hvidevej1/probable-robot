@@ -34,11 +34,13 @@ const FELTER = ['isbn', 'titel', 'undertitel', 'originaltitel', 'forfattere', 'f
 function tilRaekke(b) {
   const r = {};
   for (const f of FELTER) if (f in b) r[f] = tomTilNull(b[f]);
-  r.forfattere = (b.forfattere || []).filter(Boolean);
-  r.tags = (b.tags || []).filter(Boolean);
+  r.forfattere = (b.forfattere || []).filter(Boolean).map(String).slice(0, 30);
+  r.tags = (b.tags || []).filter(Boolean).map(String).slice(0, 50);
   r.sider = b.sider ? Number(b.sider) || null : null;
   r.bedoemmelse = b.bedoemmelse ? Number(b.bedoemmelse) : null;
-  r.titel = (b.titel || '').trim() || 'Uden titel';
+  r.titel = ((b.titel || '').trim() || 'Uden titel').slice(0, 500);
+  if (r.undertitel != null) r.undertitel = String(r.undertitel).slice(0, 500) || null;
+  if (r.beskrivelse != null) r.beskrivelse = String(r.beskrivelse).slice(0, 20000) || null;
   // Tillad kun sikre covers (https eller data:image) – blokér javascript:/data:text m.m.
   if (r.cover) {
     const c = String(r.cover);
