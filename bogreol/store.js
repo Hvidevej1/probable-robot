@@ -378,10 +378,18 @@ export const Store = {
     if (kilde.ejer !== profil.id) throw new Error('Du kan kun dele e-bøger fra din egen reol.');
     const ejerId = this.ejer;
     const gammel = await this.ebog(tilBogId);
-    const { error: e2 } = await sb.from('eboeger').upsert({
+    const raekke = {
       bog_id: tilBogId, ejer: ejerId, sti: kilde.sti, format: kilde.format,
       filnavn: kilde.filnavn, stoerrelse: kilde.stoerrelse, position: null, procent: null, opdateret: nu(),
-    });
+    };
+    // Upsert kan ramme forvirrende RLS; insert → ved konflikt update
+    let e2 = (await sb.from('eboeger').insert(raekke)).error;
+    if (e2 && /duplicate|unique|23505/i.test(e2.message + (e2.code || ''))) {
+      e2 = (await sb.from('eboeger').update({
+        sti: kilde.sti, format: kilde.format, filnavn: kilde.filnavn, stoerrelse: kilde.stoerrelse,
+        position: null, procent: null, opdateret: nu(),
+      }).eq('bog_id', tilBogId)).error;
+    }
     if (e2) throw new Error(fejlTekst(e2));
     if (gammel?.sti && gammel.sti !== kilde.sti) await this._fjernEbogFilHvisLedig(gammel.sti);
   },

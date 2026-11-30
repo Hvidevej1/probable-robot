@@ -2,6 +2,15 @@
 -- Flere eboeger-rækker kan pege på samme sti. Læseposition er stadig pr. bog/bruger.
 -- Kan køres igen.
 
+-- Undgå RLS-rekursion: tjek eksisterende sti via security definer
+create or replace function public.ebog_sti_findes(p_sti text)
+returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from eboeger where sti = p_sti);
+$$;
+revoke execute on function public.ebog_sti_findes(text) from public, anon;
+grant execute on function public.ebog_sti_findes(text) to authenticated;
+
 -- Admin må oprette e-bog-række for bruger, der peger på adminens (eller egen) fil
 drop policy if exists "skriv for bruger (admin)" on public.eboeger;
 create policy "skriv for bruger (admin)" on public.eboeger for insert to authenticated
@@ -11,7 +20,7 @@ create policy "skriv for bruger (admin)" on public.eboeger for insert to authent
     and (
       sti like ejer::text || '/%'
       or sti like (select auth.uid())::text || '/%'
-      or exists (select 1 from public.eboeger x where x.sti = eboeger.sti)
+      or public.ebog_sti_findes(sti)
     )
   );
 
