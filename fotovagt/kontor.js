@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBeskrivelse, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBeskrivelse, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -1070,7 +1070,12 @@ async function start() {
   };
   // Push på kontorets computer (SOS-alarmer, også når fanen ikke er fremme)
   const pushTekst = async () => {
-    const sub = await (await navigator.serviceWorker?.ready)?.pushManager?.getSubscription().catch(() => null);
+    let sub = await (await navigator.serviceWorker?.ready)?.pushManager?.getSubscription().catch(() => null);
+    // Fjernet fra listen "Enheder med push" på en anden enhed: så er push reelt slået fra her
+    if (sub && !store.demo) {
+      const [liste, id] = await Promise.all([store.minePush().catch(() => null), denneEnhedId()]);
+      if (liste && id && !liste.some(x => x.id === id)) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    }
     $('#push-tekst').textContent = sub ? 'til' : 'fra';
     $('#btn-push').setAttribute('aria-checked', String(!!sub)); sætPrik('push', sub ? 'grøn' : 'grå');
     return !!sub;
@@ -1106,6 +1111,7 @@ async function start() {
   $('#btn-laes').onclick = læsBesked;
   $('#btn-pushover').onclick = åbnPushover;
   $('#btn-logud').onclick = async () => { await store.logout(); location.reload(); };
+  $('#btn-push-enheder').onclick = () => åbnPushEnheder();
   $('#btn-kode').onclick = () => åbnSkiftKode();
   $('#btn-rapport').onclick = () => åbnRapport();
   $('#btn-stedviden').onclick = () => åbnStedviden();

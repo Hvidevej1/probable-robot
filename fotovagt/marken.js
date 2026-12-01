@@ -6,7 +6,7 @@ import {
   pushKanBruges, abonnérPush, afmeldPush, SOS_RADIUS_KM, aktiveSos, sosBoks, sosIkon, alarm, påVejTekst, nedtælling, set,
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, åbnSkiftKode,
   PRIO, prioAf, efterPrio, indsigt, indsigtHtml,
-  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
+  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml, åbnPushEnheder,
 } from './faelles.js';
 
 const pref = {
@@ -503,9 +503,11 @@ async function start() {
     if (f.heli_push.checked !== varHeli) await prøv(() => store.saetHeliPush(f.heli_push.checked), f.heli_push.checked ? 'Du får push, når en lægehelikopter letter.' : 'Helikopter-push er slået fra.');
     await prøv(() => store.retProfil(f.navn.value.trim(), f.telefon.value.trim()), 'Gemt.');
   };
+  $('#btn-push-enheder').onclick = () => åbnPushEnheder();
   $('#btn-logud').onclick = async () => {
     if (mig.haendelse_id && !confirm('Du har en opgave. Log ud alligevel?')) return;
     await prøv(() => store.meldStatus('offline'));
+    pref.set('push', false);
     await store.logout(); location.reload();
   };
 

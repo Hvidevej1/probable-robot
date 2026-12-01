@@ -937,3 +937,10 @@ dialog.heli-ark .ark-indhold { max-width: 1000px; }
   .heli-tabel td { border: 0; padding: 0; }
   .heli-tabel td:nth-child(4), .heli-tabel td:nth-child(5) { grid-column: 1 / -1; }
 }
+/* Enheder med push */
+.push-enheder { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.push-enhed { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--kant); border-radius: var(--radius-s); background: var(--flade); }
+.push-enhed.denne { border-color: color-mix(in srgb, var(--primaer, #2f80ff) 50%, var(--kant)); }
+.pe-ikon { font-size: 1.4rem; }
+.pe-tekst small { display: block; color: var(--dæmpet); font-size: .8rem; margin-top: 2px; }
+.push-enheder .tom { color: var(--dæmpet); }

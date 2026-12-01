@@ -6,6 +6,14 @@ import { parseBesked, geokod, findMatch, flet, række, skalIgnoreres } from './s
 const cfg = window.FOTOVAGT_CONFIG || {};
 const cloud = !!(cfg.supabaseUrl && cfg.supabaseAnonKey) && !/[?&]demo\b/.test(location.search);
 const lyttere = new Set();
+// Kort navn på denne enhed til push-listen, fx "Chrome på Windows" eller "Safari på iPhone"
+export function enhedNavn(ua = navigator.userAgent) {
+  const b = /Edg\//.test(ua) ? 'Edge' : /OPR\//.test(ua) ? 'Opera' : /Firefox\//.test(ua) ? 'Firefox' : /SamsungBrowser/.test(ua) ? 'Samsung Internet'
+    : /CriOS|Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? 'iPad' : /Android/.test(ua) ? 'Android'
+    : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '';
+  return os ? `${b} på ${os}` : b;
+}
 const state = { haendelser: [], profiler: [], log: [], sos: [], tilbud: [], kommentarer: [], omraader: [], fotos: {}, indst: {}, helikoptere: [], varsler: [], mig: null };
 const fejlTekst = e => (e && (e.message || e.error_description)) || String(e);
 const ændret = () => lyttere.forEach(f => f(state));
@@ -308,7 +316,15 @@ function supabaseBackend() {
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.href.split('#')[0] });
       if (error) throw new Error(error.message);
     },
-    async logout() { kanal?.unsubscribe(); await sb.auth.signOut(); },
+    async logout() {
+      // Denne enheds push fjernes først – ellers bliver computeren/telefonen ved med at få beskeder efter log ud
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        const sub = await reg?.pushManager?.getSubscription();
+        if (sub) { await rpc('slet_push', { ep: sub.endpoint }).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
+      } catch { /* ingen push på denne enhed */ }
+      kanal?.unsubscribe(); await sb.auth.signOut();
+    },
     hentAlt,
     tag: h => rpc('tag_haendelse', { h }),
     meldStatus: s => rpc('meld_status', { s }),
@@ -391,7 +407,10 @@ function supabaseBackend() {
       if (error) throw new Error(error.message);
       return data;
     },
-    gemPush: s => rpc('gem_push', { ep: s.endpoint, nøgle: s.keys.p256dh, hemmelig: s.keys.auth }),
+    gemPush: s => rpc('gem_push', { ep: s.endpoint, nøgle: s.keys.p256dh, hemmelig: s.keys.auth, enhed: enhedNavn() }),
+    // Enheder med push for den, der er logget ind (id = sha256 af adressen)
+    minePush: () => rpc('mine_push'),
+    fjernPush: id => rpc('fjern_push', { id }),
     sletPush: endpoint => rpc('slet_push', { ep: endpoint }),
     async testPush() {
       const { data, error } = await sb.functions.invoke('push', { body: { test: true } });
@@ -612,6 +631,8 @@ function demoBackend() {
     }),
     async gemPush() { throw new Error('Push-beskeder virker først, når Fotovagt er sat op med Supabase.'); },
     async sletPush() {},
+    async minePush() { return []; },
+    async fjernPush() {},
     async testPush() { throw new Error('Push-beskeder virker først, når Fotovagt er sat op med Supabase.'); },
     tag: kør(id => {
       const m = mig(), h = H(id);

@@ -144,6 +144,56 @@ export async function afmeldPush() {
   if (sub) { await store.sletPush(sub.endpoint).catch(() => {}); await sub.unsubscribe().catch(() => {}); }
 }
 
+// Push-enheder: liste over de computere/telefoner, der får push på denne bruger, med "Fjern"
+const TJENESTE = { 'fcm.googleapis.com': 'Chrome, Edge eller Android', 'web.push.apple.com': 'Safari (iPhone, iPad eller Mac)',
+  'updates.push.services.mozilla.com': 'Firefox' };
+export async function denneEnhedId() {
+  try {
+    const sub = await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription();
+    if (!sub) return null;
+    const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
+    return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+  } catch { return null; }
+}
+export async function åbnPushEnheder() {
+  let dlg = document.getElementById('dlg-push-enheder');
+  if (!dlg) {
+    dlg = document.createElement('dialog'); dlg.id = 'dlg-push-enheder'; dlg.className = 'ark';
+    dlg.innerHTML = `<div class="ark-indhold">
+      <div class="ark-top"><h2>🔔 Enheder med push</h2><button class="luk" data-luk-pe aria-label="Luk">✕</button></div>
+      <p class="hint">Computere og telefoner, der får push-beskeder på denne bruger. Fjern dem, der ikke skal have beskeder længere – fx en lånt computer. Når du logger ud, fjernes push på den enhed automatisk.</p>
+      <ul class="push-enheder"></ul></div>`;
+    document.body.append(dlg);
+    dlg.addEventListener('click', async e => {
+      if (e.target === dlg || e.target.closest('[data-luk-pe]')) return dlg.close();
+      const b = e.target.closest('[data-fjern-push]'); if (!b) return;
+      const denne = b.dataset.denne === '1';
+      if (!confirm(denne ? 'Slå push fra på denne enhed?' : 'Fjern push fra den enhed? Den får ingen beskeder, før push slås til igen på den.')) return;
+      b.disabled = true;
+      await prøv(() => denne ? afmeldPush() : store.fjernPush(b.dataset.fjernPush), 'Enheden får ikke længere push.');
+      tegnPushEnheder();
+    });
+  }
+  dlg.showModal();
+  tegnPushEnheder();
+}
+async function tegnPushEnheder() {
+  const ul = document.querySelector('#dlg-push-enheder .push-enheder'); if (!ul) return;
+  ul.innerHTML = '<li class="tom">Henter …</li>';
+  try {
+    const [liste, mit] = await Promise.all([store.minePush(), denneEnhedId()]);
+    const dato = d => d ? new Date(d).toLocaleString('da-DK', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    ul.innerHTML = liste.length ? liste.map(x => {
+      const denne = x.id === mit, navn = x.enhed || TJENESTE[x.tjeneste] || x.tjeneste || 'Ukendt enhed';
+      const ikon = /iPhone|Android/.test(navn) ? '📱' : /iPad/.test(navn) ? '📱' : '💻';
+      return `<li class="push-enhed${denne ? ' denne' : ''}"><span class="pe-ikon">${ikon}</span>
+        <span class="pe-tekst"><b>${esc(navn)}</b>${denne ? ' <span class="chip">denne enhed</span>' : ''}
+          <small>Slået til ${dato(x.oprettet)}${x.fornyet ? ` · sidst aktiv ${dato(x.fornyet)}` : ''}</small></span>
+        <button class="secondary lille-knap" data-fjern-push="${esc(x.id)}" data-denne="${denne ? 1 : 0}">${denne ? 'Slå fra' : 'Fjern'}</button></li>`;
+    }).join('') : '<li class="tom">Ingen enheder får push på denne bruger.</li>';
+  } catch (e) { ul.innerHTML = `<li class="tom">Kunne ikke hente listen: ${esc(store.fejlTekst ? store.fejlTekst(e) : e.message)}</li>`; }
+}
+
 // ------------------------------------------------------------------------------------
 // SOS: rød boks med fotografens navn, telefon og placering + alarmlyd
 export const SOS_RADIUS_KM = 20;

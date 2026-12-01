@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.54 | Push-enheder: "Enheder med push" (kontoret: Værktøjer; fotograf: Min profil) viser alle computere og telefoner, der får push på brugeren – med type (fx Chrome på Windows), hvornår push blev slået til og sidst aktiv – og de kan fjernes én ad gangen. Rettet: Log ud fjerner nu push på den enhed (før blev en computer ved med at få beskeder efter log ud). |
 | 15.53 | "🚁 Push når en lægehelikopter letter – altid" i Min profil: fotografen får helikopter-push uanset status og afstand (ellers kun når ledig og inden for 60 km). Slået til for Hans. |
 | 15.52 | Lægehelikoptere: push når en helikopter letter – til kontoret og til ledige fotografer inden for 60 km ("🚁 DOC03 er i luften – lettede kl. 19.04 fra …"). Lander en helikopter et sted, der ikke er et hospital eller en lufthavn, får aktive hændelser inden for 10 km "Stor hændelse?" med push til kontoret ("lægehelikopter DOC03 landet 2,1 km væk"). Rettet: en helikopter, der har stået stille i over 6 timer, fik ikke registreret letningen. |
 | 15.51 | Christoph Europa 5 (CHXE5) – den tysk-danske akutlægehelikopter fra Niebüll, der også flyver i Sønderjylland – følges nu live på kortet og i helikopterfanen sammen med de danske DOC-helikoptere. Hver helikopter viser, hvad den er. |
