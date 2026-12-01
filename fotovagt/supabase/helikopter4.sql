@@ -81,11 +81,11 @@ begin
   end loop;
   -- Lær baser: står en helikopter samme sted over 3 timer (ikke ved hospital), er det en base
   insert into heli_baser (navn, lat, lon, kilde)
-  select 'Base ved ' || coalesce(split_part(b.sted, ',', 2), b.sted, b.kaldesignal), b.lat, b.lon, 'lært ' || to_char(now(), 'DD/MM-YYYY')
+  select 'Base ved ' || coalesce(nullif(trim(split_part(sl.sted, ',', 2)), ''), sl.sted, sl.kaldesignal), sl.lat, sl.lon, 'lært ' || to_char(now(), 'DD/MM-YYYY')
     from helikoptere x
-    join lateral (select * from heli_begivenheder e where e.hex = x.hex and e.type = 'landet' order by e.tid desc limit 1) b on true
-   where not x.luft and x.set < now() - interval '3 hours' and b.sted_type = 'felt' and b.lat is not null
-     and not exists (select 1 from heli_baser s where heli_afstand(s.lat, s.lon, b.lat, b.lon) <= s.radius_km);
+    join lateral (select * from heli_begivenheder e where e.hex = x.hex and e.type = 'landet' order by e.tid desc limit 1) sl on true
+   where not x.luft and x.set < now() - interval '3 hours' and sl.sted_type = 'felt' and sl.lat is not null
+     and not exists (select 1 from heli_baser s where heli_afstand(s.lat, s.lon, sl.lat, sl.lon) <= s.radius_km);
   return n;
 end $$;
 revoke execute on function heli_klassificer() from public, anon, authenticated;
