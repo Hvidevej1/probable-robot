@@ -416,12 +416,13 @@ export const Store = {
     if (!brugere.length) throw new Error('Vælg mindst én bruger.');
 
     let tilfoejet = 0, allerede = 0, bogFejl = 0;
+    const fejlListe = [];
     for (const bogId of boger) {
       try {
         const { data: kilde, error } = await sb.from('eboeger')
           .select('sti, ejer').eq('bog_id', bogId).maybeSingle();
         if (error) throw new Error(fejlTekst(error));
-        if (!kilde?.sti || kilde.ejer !== profil.id) { bogFejl++; continue; }
+        if (!kilde?.sti || kilde.ejer !== profil.id) { bogFejl++; fejlListe.push('En bog mangler e-bog-fil'); continue; }
         const { data: delte } = await sb.from('eboeger').select('ejer').eq('sti', kilde.sti);
         const har = new Set((delte || []).map(d => d.ejer));
         const mangler = brugere.filter(uid => !har.has(uid));
@@ -431,11 +432,12 @@ export const Store = {
         const nuvIds = [...har].filter(id => id !== profil.id);
         const r = await this.saetEbogAdgang(bogId, [...new Set([...nuvIds, ...mangler])]);
         tilfoejet += r.tilfoejet;
-      } catch {
+      } catch (err) {
         bogFejl++;
+        fejlListe.push(err?.message || 'Ukendt fejl');
       }
     }
-    return { tilfoejet, allerede, bogFejl, boger: boger.length, brugere: brugere.length };
+    return { tilfoejet, allerede, bogFejl, boger: boger.length, brugere: brugere.length, fejl: fejlListe[0] || '' };
   },
 
   /**
@@ -535,10 +537,11 @@ export const Store = {
       bog_id: tilBogId, ejer: tilEjer, sti: kilde.sti, format: kilde.format,
       filnavn: kilde.filnavn, stoerrelse: kilde.stoerrelse, position: null, procent: null, opdateret: nu(),
     };
-    let e2 = (await sb.from('eboeger').insert(raekke)).error;
-    if (e2 && /duplicate|unique|23505/i.test(e2.message + (e2.code || ''))) {
+    // Upsert undgår “duplicate key” når bogen allerede har en e-bog-række
+    let e2 = (await sb.from('eboeger').upsert(raekke, { onConflict: 'bog_id' })).error;
+    if (e2 && /duplicate|unique|23505/i.test(String(e2.message || '') + String(e2.code || ''))) {
       e2 = (await sb.from('eboeger').update({
-        sti: kilde.sti, format: kilde.format, filnavn: kilde.filnavn, stoerrelse: kilde.stoerrelse,
+        ejer: tilEjer, sti: kilde.sti, format: kilde.format, filnavn: kilde.filnavn, stoerrelse: kilde.stoerrelse,
         position: null, procent: null, opdateret: nu(),
       }).eq('bog_id', tilBogId)).error;
     }

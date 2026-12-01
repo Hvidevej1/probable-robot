@@ -665,21 +665,23 @@ function aabnBog(id, besked = '') {
       } catch (err) { toast(err.message); e.target.disabled = false; }
       return;
     }
-    if (e.target.id === 'ebog-del-brugere') { aabnEbogDelBrugere(b); return; }
-    if (e.target.id === 'ebog-del-annuller') { const x = $('#ebog-del-boks'); if (x) x.hidden = true; return; }
-    if (e.target.id === 'ebog-del-ok') {
+    if (e.target.id === 'ebog-del-brugere' || e.target.closest?.('#ebog-del-brugere')) { aabnEbogDelBrugere(b); return; }
+    if (e.target.id === 'ebog-del-annuller' || e.target.closest?.('#ebog-del-annuller')) { const x = $('#ebog-del-boks'); if (x) x.hidden = true; return; }
+    if (e.target.id === 'ebog-del-ok' || e.target.closest?.('#ebog-del-ok')) {
+      const btn = e.target.closest?.('#ebog-del-ok') || e.target;
       const boks = $('#ebog-del-boks');
-      const ids = [...(boks?.querySelectorAll('input[name="ebog-del"]:checked') || [])].map(el => el.value);
-      e.target.disabled = true;
+      const ids = [...(boks?.querySelectorAll('input[name="ebog-del"]:checked') || [])].map(el => el.value).filter(Boolean);
+      const navne = [...(boks?.querySelectorAll('input[name="ebog-del"]:checked') || [])]
+        .map(el => el.closest('label')?.querySelector('b')?.textContent || '').filter(Boolean);
+      if (!ids.length) { toast('Sæt flueben ved mindst én bruger'); return; }
+      btn.disabled = true;
       try {
         const r = await Store.saetEbogAdgang(b.id, ids);
-        const dele = [];
-        if (r.tilfoejet) dele.push(`${r.tilfoejet} fik adgang`);
-        if (r.fjernet) dele.push(`${r.fjernet} mistede adgang`);
-        if (!dele.length) dele.push('ingen ændring');
-        toast(`E-bog delt – ${dele.join(', ')} (samme fil)`);
+        if (r.tilfoejet) toast(`Delt med ${navne.join(', ') || 'brugere'} – ${r.tilfoejet} ny${r.tilfoejet === 1 ? '' : 'e'} (samme fil)`);
+        else if (r.fjernet) toast(`Adgang opdateret – ${r.fjernet} fjernet`);
+        else toast(`Ingen ny adgang – ${navne.join(', ') || 'de valgte'} havde den allerede`);
         visEbog(b);
-      } catch (err) { toast(err.message); e.target.disabled = false; }
+      } catch (err) { toast(err.message); btn.disabled = false; }
       return;
     }
     if (e.target.id === 'ebog-fjern') {
@@ -782,16 +784,24 @@ async function aabnEbogDelBrugere(bog) {
     return;
   }
   boks.innerHTML = `
-    <p class="hint" style="margin:0 0 8px">Vælg hvem der skal kunne læse denne e-bog. Filen kopieres ikke – den deles (sparer plads). Mangler brugeren bogen, oprettes den automatisk på deres reol.</p>
+    <p class="hint" style="margin:0 0 8px">Sæt flueben ved dem der skal kunne læse e-bogen. Filen kopieres ikke. Mangler brugeren bogen, oprettes den på deres reol.</p>
     <div class="ebog-del-liste">${liste.map(u => `
       <label class="ebog-del-raekke">
         <input type="checkbox" name="ebog-del" value="${esc(u.id)}"${u.harAdgang ? ' checked' : ''}>
-        <span><b>${esc(u.navn)}</b>${u.email ? `<small>${esc(u.email)}</small>` : ''}</span>
+        <span><b>${esc(u.navn)}</b>${u.email ? `<small>${esc(u.email)}</small>` : ''}${u.harAdgang ? '<small>har adgang</small>' : ''}</span>
       </label>`).join('')}</div>
+    <p class="hint" id="ebog-del-status" style="margin:8px 0 0"></p>
     <div class="ebog-knapper" style="margin-top:10px">
       <button type="button" class="knap primaer" id="ebog-del-ok">Gem adgang</button>
       <button type="button" class="knap lille" id="ebog-del-annuller">Annuller</button>
     </div>`;
+  const opdaterStatus = () => {
+    const n = boks.querySelectorAll('input[name="ebog-del"]:checked').length;
+    const st = $('#ebog-del-status');
+    if (st) st.textContent = n ? `${n} bruger${n === 1 ? '' : 'e'} valgt` : 'Ingen brugere valgt';
+  };
+  boks.addEventListener('change', opdaterStatus);
+  opdaterStatus();
 }
 
 async function aabnEbogFraMin(bog) {
@@ -1887,9 +1897,10 @@ async function aabnEbogMasseDel() {
       const dele = [];
       if (r.tilfoejet) dele.push(`${r.tilfoejet} nye adgange`);
       if (r.allerede) dele.push(`${r.allerede} fandtes allerede`);
-      if (r.bogFejl) dele.push(`${r.bogFejl} bøger sprang over`);
+      if (r.bogFejl) dele.push(`${r.bogFejl} fejlede${r.fejl ? ` (${r.fejl})` : ''}`);
       if (st) st.textContent = `Færdig: ${dele.join(', ') || 'ingen ændring'}.`;
-      toast(`Masse-deling færdig${r.tilfoejet ? ` – ${r.tilfoejet} nye adgange` : ''}`);
+      if (r.bogFejl && r.fejl) toast(r.fejl);
+      else toast(`Masse-deling færdig${r.tilfoejet ? ` – ${r.tilfoejet} nye adgange` : ''}`);
     } catch (err) {
       if (st) st.textContent = err.message;
       toast(err.message);
