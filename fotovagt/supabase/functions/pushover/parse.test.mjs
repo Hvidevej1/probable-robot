@@ -5,6 +5,9 @@ const B = {
   aba112: { app: '1-1-2 Århus', message: 'ABA12 CI-M1 + CI  S1 Ny Munkegade 114 8000 Aarhus C Aarhus Kommune' },
   abaMast: { app: 'Mast', title: '🚒 Aarhus C', message: '🔥 ABA12 CI-M1 + CI-S1\nBeredskab: Østjyllands Brandvæsen\nStation: Aarhus C\nAdresse: Ny Munkegade 114, 8000 Aarhus C\n24-11-2026 15:51' },
   ass112: { app: '1-1-2 Århus', message: '@0 Ass.-A-sprøjte og tankvogn OD-M1 + OD V1 Byvej 63 8330 Beder' },
+  bymEft: { app: '1-1-2 Århus', message: '01-12 26 Eftersyn ISL NO bymosevej 55 a 8210 aarhus v' },
+  bymAss: { app: '1-1-2 Århus', message: 'Ass.-A-sprøjte CI M1 bymosevej 55 a 8210 aarhus v' },
+  bymMast: { app: 'Mast', message: '🔥 Eftersyn ISL NO\nBeredskab: Østjyllands Brandvæsen\nStation: Aarhus C\nAdresse: bymosevej 55a, 8210 aarhus v\n01-12-2026 13:45' },
   aba112b: { app: '1-1-2 Århus', message: 'ABA11 SY-M1 + SY V1 Byvej 63 8330 Beder' },
   assMast: { app: 'Mast', title: '🚒 Assistance - Aarhus Syd', message: '🔥 Assistance: @0 Ass.-A-sprøjte og tankvogn OD-M1 + OD-V1\nBeredskab: Østjyllands Brandvæsen\nStation: Aarhus Syd\nAdresse: Byvej 63, 8330 Beder' },
   viby: { app: '1-1-2 Århus', message: 'ABA41 ISL NO(22-06) + SY-M1 + SY S1 Skovlundgårdsvej 53 8260 Viby J Aarhus Kommune' },
@@ -64,6 +67,8 @@ const forvent = {
   aba112: { titel: 'ABA12 CI-M1 + CI S1 – automatisk brandalarm', adresse: 'Ny Munkegade 114, 8000 Aarhus C', kategori: 'Brand', cirka: false },
   abaMast: { titel: 'ABA12 CI-M1 + CI-S1 – automatisk brandalarm', adresse: 'Ny Munkegade 114, 8000 Aarhus C', kategori: 'Brand' },
   ass112: { titel: 'Ass.-A-sprøjte og tankvogn OD-M1 + OD V1 – assistance', adresse: 'Byvej 63, 8330 Beder', kategori: 'Brand' },
+  bymEft: { titel: 'Eftersyn', adresse: 'Bymosevej 55A, 8210 Aarhus V', kategori: 'Brand' },
+  bymAss: { titel: 'Ass.-A-sprøjte CI M1 – assistance', adresse: 'Bymosevej 55A, 8210 Aarhus V', kategori: 'Brand' },
   aba112b: { titel: 'ABA11 SY-M1 + SY V1 – automatisk brandalarm', adresse: 'Byvej 63, 8330 Beder' },
   assMast: { adresse: 'Byvej 63, 8330 Beder', kategori: 'Brand' },
   viby: { adresse: 'Skovlundgårdsvej 53, 8260 Viby J' },
@@ -99,6 +104,8 @@ tjek('Busbeskeder ignoreres med kontorets liste "(Bus)"', skalIgnoreres(P.bus, [
 tjek('Mast lægges sammen med 1-1-2 (samme ABA-kode)', findMatch(P.abaMast, [aktiv(P.aba112)]));
 tjek('ABA11 og Ass.-A-sprøjte på Byvej 63 lægges sammen (samme adresse)', findMatch(P.aba112b, [aktiv(P.ass112)]));
 tjek('Mast-assistance på Byvej 63 lægges sammen', findMatch(P.assMast, [aktiv(P.ass112)]));
+tjek('Bymosevej: 1-1-2 Århus med små bogstaver og dato lægges sammen med Mast', findMatch(P.bymEft, [aktiv(P.bymMast)]));
+tjek('Bymosevej: assistance med små bogstaver lægges sammen med Mast', findMatch(P.bymAss, [aktiv(P.bymMast)]));
 tjek('Vejle-assistance og den skæve Mast-besked lægges sammen', findMatch(P.vejleSkæv, [aktiv({ ...P.vejle, lat: 55.70, lon: 9.53 })]));
 tjek('Trafik Server og PF-Upload om samme uheld lægges sammen', findMatch(P.pfUheld, [aktiv(P.trafikUheld)]));
 tjek('ABA12 i Aarhus og ABA41 i Viby holdes adskilt', !findMatch(P.viby, [aktiv(P.aba112)]));

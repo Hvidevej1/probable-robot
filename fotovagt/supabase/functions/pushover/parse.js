@@ -19,7 +19,7 @@ const KATEGORIER = [
   ['Forsyning', /vandafbrydelse|varmeafbrydelse|strømafbrydelse|fjernvarme|vandledning|elnet|ledningsbrud|\bforsyning\b/i],
   // Redningskoder fra beredskabet (fx "Redn.-Silo/Brønd") vinder over 🔥, som alle beredskabsbeskeder har
   ['Redning', /\bredn\.|(?<!(?:&|\bog)\s?)\bredning\b|\bsilo\b|brønd|drukn|person i vand(?:et)?|fastklemt|vandredning|dyreredning/i],
-  ['Brand', /🔥|🚒|\bABA\d*|bygn\.?\s?brand|brand(?!væsen)|\bild\b|røg|eksplosion|brænd|skorsten|sprøjte|tankvogn|\bass\.|\bassistance\b/i],
+  ['Brand', /🔥|🚒|\bABA\d*|bygn\.?\s?brand|brand(?!væsen)|\bild\b|røg|eksplosion|brænd|skorsten|sprøjte|tankvogn|\bass\.|\bassistance\b|\beftersyn\b/i],
   ['Trafik', /🚗|🚙|🚘|trafik|færdsel|uheld|ulykke|påkørsel|motorvej|frontal|lastbil|(?:^|[\s,.])kø(?=$|[\s,.])|\bE\d{2}\b|spærret|vejarbejde|dyr på vejen/i],
   ['Politi', /🚓|👮|efterlys|varetægt|voldtægt|politi(?! og redning)|anholdt|skud|skyd|knivstik|røveri|indbrud|vold|drab|bevæbnet|aktion/i],
   ['Redning', /🚁|\bfly\b|sikkerhedslanding|nødlanding|flystyrt|🚑|lægehelikopter|akuthjælper|hjertestop|udkald til|redning|drukn|eftersøg|savnet|person i vand|helikopter|ambulance|fastklemt/i],
@@ -73,6 +73,7 @@ export function findKoordinater(...tekster) {
 // Links, serveren skal åbne for at finde koordinater (112meldinger.dk, korte Google-links)
 export const skalSlåsOp = u => /112meldinger\.dk\/map|goo\.gl|maps\.app/i.test(u || '');
 
+const VEJENDELSER = 'vej|gade|allé|alle|stræde|torv|plads|boulevard|vænget|parken|park|stien|sti|vangen|have|bakken|toften|toft|engen|ager|agre|marken|høj|højen|holm|lund|skoven|dalen|kær|bjerg|gården|bro|kaj|leddet|banke|krogen|haven|tværvej|vang|løkke|lunden|hegn|strand|strandvej|dige|mose|bakke|eng';
 const VEJ = "[A-ZÆØÅ][A-Za-zÆØÅæøåéüö.'\\- ]{2,40}?";
 const BY = '[A-ZÆØÅ][A-Za-zÆØÅæøå\\-]+(?:\\s(?!Kommune\\b)(?![A-Za-zÆØÅæøå]+\\sKommune\\b)(?:[A-ZÆØÅ][a-zæøå]+|[A-ZÆØÅ]{1,2}(?![A-Za-zÆØÅæøå])))?';
 const STEDNAVN = '[A-ZÆØÅ][a-zæøå]+(?:\\s(?:[A-ZÆØÅ][a-zæøå]+|[A-Z]{1,2}\\b))?';
@@ -120,7 +121,12 @@ export function findAdresse(linjer, station, byHint = '', kendteVeje = []) {
     if (m) {
       const a = m[1].trim().replace(/[.;]+$/, '').replace(/\s+,/g, ',').replace(/,?\s*[A-ZÆØÅ][a-zæøå]+ Kommune$/, '')
         .replace(/([A-ZÆØÅ][\wæøåÆØÅ .\-]*?)\s*\((\d{4})\)$/, '$2 $1');
-      return { adresse: a, linje: -1, start: -1, cirka: !/\d/.test(a) };
+      // Kun små bogstaver (fx Mast: "bymosevej 55a, 8210 aarhus v") -> "Bymosevej 55A, 8210 Aarhus V"
+      const pæn = /[a-zæøå]/.test(a) && a === a.toLowerCase()
+        ? a.replace(/(^|[\s,(-])([a-zæøå])([a-zæøåé.'-]*)/g, (_, f, b, r) => f + b.toUpperCase() + r).replace(/(\d)([a-z])\b/g, (_, t, b) => t + b.toUpperCase())
+           .replace(/(\d{4} [A-ZÆØÅ][a-zæøå]+ )([A-ZÆØÅ][a-zæøå])$/, (_, x, y) => x + y.toUpperCase())
+        : a;
+      return { adresse: pæn, linje: -1, start: -1, cirka: !/\d/.test(pæn) };
     }
   }
   // 2) Motorvej i beredskabets kortform: "MTV Ø 501 M61 166 8362 Hørning". MTV = motorvej,
@@ -145,6 +151,16 @@ export function findAdresse(linjer, station, byHint = '', kendteVeje = []) {
     }
     const vej = ord.slice(k).join(' ');
     return { adresse: `${vej}, ${m[2]} ${m[3].trim()}`, linje: i, start: L[i].indexOf(vej), cirka: false };
+  }
+  // 3a) Samme med små bogstaver og bogstav med mellemrum (1-1-2 Århus): "bymosevej 55 a 8210 aarhus v"
+  //     -> "Bymosevej 55A, 8210 Aarhus V"
+  const stor = o => o.split(/(\s|-)/).map(d => d.length <= 2 && /^[a-zæøå]+$/.test(d) && d !== 'og' ? d.toUpperCase() : d ? d[0].toUpperCase() + d.slice(1) : d).join('');
+  const lille = new RegExp(`(?:^|\\s)((?:[a-zæøå][a-zæøåé.'\\-]+\\s){0,2}[a-zæøå][a-zæøåé.'\\-]*?(?:${VEJENDELSER}))\\s(\\d{1,4})(?:\\s?([a-zA-Z])(?![a-zæøå]))?\\s+(\\d{4})\\s+([a-zæøå][a-zæøå\\-]+(?:\\s(?!kommune\\b)[a-zæøå]{1,2}(?![a-zæøå])|\\s(?!kommune\\b)[a-zæøå]{3,}(?=\\s*$))?)`);
+  for (let i = 0; i < L.length; i++) {
+    const m = L[i].match(lille);
+    if (!m || +m[4] < 1000) continue;
+    const vej = `${stor(m[1])} ${m[2]}${m[3] ? m[3].toUpperCase() : ''}`;
+    return { adresse: `${vej}, ${m[4]} ${stor(m[5].trim())}`, linje: i, start: L[i].indexOf(m[1]), cirka: false };
   }
   // 3b) "Postnummer: 8600" og "By: Silkeborg" i hver sin linje
   const pnLinje = L.find(l => /^postnummer:\s*\d{4}\s*$/i.test(l));
@@ -230,7 +246,7 @@ export function parseBesked({ title, message, url, priority, app, kendteVeje = [
   if (url) links.unshift(url);
 
   const tekst = alle.filter(l => l && !/^featureid:/i.test(l) && !/^se på google maps$/i.test(l)).join('\n');
-  const rene = alle.map(l => renEmoji(l).replace(/^assistance:\s*(?=(?:@\d+\s*)?(?:assistance|ass\.))/i, '').replace(/^@\d+\s*/, '').replace(NYHEDSKILDE, '')).filter(Boolean);
+  const rene = alle.map(l => renEmoji(l).replace(/^assistance:\s*(?=(?:@\d+\s*)?(?:assistance|ass\.))/i, '').replace(/^@\d+\s*/, '').replace(/^\d{2}-\d{2} \d{2}\s+(?=\S)/, '').replace(NYHEDSKILDE, '')).filter(Boolean);
   let rentitel = renEmoji(title).replace(/^@\d+\s*/, '');
   if (/^breaking\b/i.test(rentitel)) rentitel = rentitel.replace(NYHEDSKILDE, '').replace(/^breaking:?\s*/i, '') || 'Breaking';
   const stationLinje = rene.find(l => /^station:/i.test(l))?.replace(/^station:\s*/i, '');

@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.60 | Sammenlægning: 1-1-2 Århus-meldinger med adressen i små bogstaver og husnummer med mellemrum ("bymosevej 55 a 8210 aarhus v") får nu adressen "Bymosevej 55A, 8210 Aarhus V", og datoen foran ("01-12 26") fjernes – så de lægges sammen med Mast-meldingen om samme alarm. Mast-adresser i små bogstaver skrives pænt. "Eftersyn" får kategorien Brand. Kortet: Station Stoholm og Station Karup (Midtjysk Brand & Redning) tilføjet, Falck Viborg flyttet til ambulance; stationer, der var lært forkert som nærmeste station i en anden by (fx Stoholm = Falck Skive), er ryddet op. |
 | 15.59 | Rettet: på telefon lå helikopterfanen og nyhedsvinduet skævt (klos op ad venstre kant med tomt felt til højre). De fylder nu hele bredden som de andre vinduer. |
 | 15.58 | Rettet: på telefon gik kontorets hændelses- og fotografkolonne ud over højre kant (fotografpanelets knapper gjorde kolonnen 445 px på en 390 px skærm), så tekst blev skåret af. Kolonnen følger nu skærmbredden, og knapperne bryder om. |
 | 15.57 | Sekundære hændelser: forsyningsbrud (vand/varme/el – ikke gasledningsbrud fra beredskabet) og nødalarmer ("Mød på brandstationen") står i deres egen sammenfoldelige liste nederst på kontoret, tæller ikke med i "Nye", giver ingen lyd, ingen push til fotograferne og ingen tilbud. Fotografer ser dem kun, hvis kontoret giver dem opgaven. Rettet: Værktøjer-menuen gik ud over højre kant på telefon. |
