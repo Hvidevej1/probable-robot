@@ -963,3 +963,7 @@ dialog.heli-ark .ark-indhold { max-width: 1000px; }
   .panel-knapper { flex-wrap: wrap; }
   .logbog li { overflow-wrap: anywhere; }
 }
+/* Telefon: brede ark (nyheder, helikoptere) fylder hele bredden som de andre ark – før lå de skævt mod venstre */
+@media (max-width: 600px) {
+  dialog.ark.bred, dialog.ark.heli-ark { width: 100%; max-width: 100%; }
+}
