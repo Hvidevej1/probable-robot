@@ -967,3 +967,9 @@ dialog.heli-ark .ark-indhold { max-width: 1000px; }
 @media (max-width: 600px) {
   dialog.ark.bred, dialog.ark.heli-ark { width: 100%; max-width: 100%; }
 }
+/* Søgbar telefonliste */
+.tlf-søg { width: 100%; margin: 4px 0 6px; font-size: 1rem; }
+.tlf-resultat { min-height: 1.2em; margin: 0 0 6px; }
+.tlf-område { display: block; color: var(--dæmpet); font-size: .78rem; margin: 2px 0 4px; }
+.tlf-række.tlf-region { opacity: .8; border-left: 3px dashed var(--kant2, #ccc); }
+.tlf-række.tlf-region::after { content: "samme region – tjek dækningsområdet"; display: block; font-size: .75rem; color: var(--dæmpet); margin-top: 2px; }

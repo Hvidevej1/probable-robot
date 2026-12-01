@@ -905,6 +905,21 @@ export const POLITI = [
   { navn: 'Østjyllands Politi', match: /(?<!syd)østjylland/i, tlf: [['Kredsen', '87 31 14 48'], ['Presse (hverdage i kontortid)', '22 69 10 87'], ['Vagtchef efter kl. 16 og i weekenden', '86 18 28 77']] },
 ];
 export const BEREDSKABSLISTE = BEREDSKABER;
+// Kommunerne i hver politikreds (politi.dk) – så telefonlisten kan søges på by/postnummer
+const POLITI_KOMMUNER = {
+  'Bornholms Politi': 'Bornholm',
+  'Fyns Politi': 'Assens Faaborg-Midtfyn Kerteminde Langeland Middelfart Nordfyns Nyborg Odense Svendborg Ærø',
+  'Københavns Politi': 'København Frederiksberg Tårnby Dragør',
+  'Københavns Vestegns Politi': 'Albertslund Ballerup Brøndby Glostrup Herlev Hvidovre Høje-Taastrup Ishøj Rødovre Vallensbæk',
+  'Midt- og Vestjyllands Politi': 'Herning Holstebro Ikast-Brande Lemvig Ringkøbing-Skjern Silkeborg Skive Struer Viborg',
+  'Midt- og Vestsjællands Politi': 'Greve Holbæk Kalundborg Køge Lejre Odsherred Ringsted Roskilde Slagelse Solrød Sorø',
+  'Nordjyllands Politi': 'Brønderslev Frederikshavn Hjørring Jammerbugt Læsø Mariagerfjord Morsø Rebild Thisted Vesthimmerland Aalborg',
+  'Nordsjællands Politi': 'Allerød Egedal Fredensborg Frederikssund Furesø Gentofte Gladsaxe Gribskov Halsnæs Helsingør Hillerød Hørsholm Lyngby-Taarbæk Rudersdal',
+  'Syd- og Sønderjyllands Politi': 'Esbjerg Fanø Haderslev Sønderborg Tønder Varde Vejen Aabenraa',
+  'Sydsjællands og Lolland-Falsters Politi': 'Faxe Guldborgsund Lolland Næstved Stevns Vordingborg',
+  'Sydøstjyllands Politi': 'Billund Fredericia Hedensted Horsens Kolding Vejle',
+  'Østjyllands Politi': 'Aarhus Favrskov Norddjurs Odder Randers Samsø Skanderborg Syddjurs',
+};
 export const tlfLinks = tlf => tlf.map(([hvad, nr]) => `<a href="tel:+45${nr.replace(/\s/g, '')}">📞 ${esc(nr)}</a> <small>${esc(hvad)}</small>`).join('<br>');
 
 export function beredskabFor(h) {
@@ -1460,24 +1475,67 @@ export function stationsKontrol(kort) {
   opdater();
 }
 
-// Telefonliste: politikredse og beredskaber med lokale numre (ikke 112)
+// Telefonliste: politikredse og beredskaber med lokale numre (ikke 112). Søgbar på navn, nummer, kommune,
+// by og postnummer: "Stoholm" eller "7850" -> Viborg Kommune -> Midt- og Vestjyllands Politi + Midtjysk Brand & Redning.
+let PN_KOMMUNER = null;
+const hentPnKommuner = () => PN_KOMMUNER ||= fetch(new URL('./postnr-kommuner.json', import.meta.url)).then(r => r.ok ? r.json() : {}).catch(() => ({}));
+const lav = s => String(s || '').toLowerCase();
 export function åbnTelefonliste() {
   let dlg = $('#dlg-tlfliste');
   if (!dlg) {
     dlg = document.createElement('dialog'); dlg.id = 'dlg-tlfliste'; dlg.className = 'ark';
-    const sekt = (titel, liste) => `<h3>${titel}</h3><div class="tlf-liste">${liste.map(x => `<div class="tlf-række"><b>${esc(x.navn)}</b><div>${tlfLinks(x.tlf)}</div></div>`).join('')}</div>`;
+    const række = (x, type) => `<div class="tlf-række" data-type="${type}" data-region="${esc(x.region || '')}"
+        data-søg="${esc(lav([x.navn, x.region, x.tekst, type === 'politi' ? POLITI_KOMMUNER[x.navn] : '', ...x.tlf.flat(), ...x.tlf.map(t => t[1].replace(/\s/g, ''))].join(' ')))}">
+        <b>${esc(x.navn)}</b>${x.region ? ` <small>${esc(x.region)}</small>` : ''}
+        ${type === 'politi' && POLITI_KOMMUNER[x.navn] ? `<small class="tlf-område">${esc(POLITI_KOMMUNER[x.navn].split(' ').join(', '))}</small>` : ''}
+        <div>${tlfLinks(x.tlf)}</div></div>`;
     dlg.innerHTML = `<div class="ark-indhold">
       <div class="ark-top"><h2>☎ Telefonliste</h2><button class="luk" data-luk-tlf aria-label="Luk">✕</button></div>
+      <input type="search" class="tlf-søg" placeholder="Søg: by, postnummer, kommune, navn eller nummer" aria-label="Søg i telefonlisten" autocomplete="off">
+      <p class="tlf-resultat lille" aria-live="polite"></p>
       <p class="hint">Lokale numre – ikke 112. Ved akut fare: ring 112. Politiets døgnnummer er 114. Numrene er fra politi.dk og beredskabernes egne kontaktsider.</p>
-      ${sekt('👮 Politikredse', POLITI)}
-      ${sekt('🚒 Beredskaber', BEREDSKABER.filter(b => b.tlf.length))}
-      <p class="hint">Beredskaber uden offentligt vagtcentralnummer: ${BEREDSKABER.filter(b => !b.tlf.length).map(b => esc(b.navn)).join(', ')}.
+      <section data-sekt="politi"><h3>👮 Politikredse</h3><div class="tlf-liste">${POLITI.map(x => række(x, 'politi')).join('')}</div></section>
+      <section data-sekt="brand"><h3>🚒 Beredskaber</h3><div class="tlf-liste">${BEREDSKABER.filter(b => b.tlf.length).map(x => række(x, 'brand')).join('')}</div></section>
+      <p class="hint tlf-uden">Beredskaber uden offentligt vagtcentralnummer: ${BEREDSKABER.filter(b => !b.tlf.length).map(b => esc(b.navn)).join(', ')}.
         Ambulancer styres af regionernes AMK-vagtcentraler, som ikke har offentlige numre.</p>
     </div>`;
     document.body.append(dlg);
     dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-luk-tlf]')) dlg.close(); });
+    const felt = dlg.querySelector('.tlf-søg'), res = dlg.querySelector('.tlf-resultat'), udenTekst = dlg.querySelector('.tlf-uden').innerHTML;
+    const filtrér = async () => {
+      const q = lav(felt.value.trim());
+      const rækker = [...dlg.querySelectorAll('.tlf-række')];
+      if (!q) { rækker.forEach(r => { r.hidden = false; r.classList.remove('tlf-region'); }); dlg.querySelectorAll('section[data-sekt]').forEach(s => s.hidden = false); res.textContent = ''; const u = dlg.querySelector('.tlf-uden'); u.hidden = false; u.innerHTML = udenTekst; return; }
+      // By/postnummer -> kommune(r) og region
+      const pnk = await hentPnKommuner(), pn = await postnumre();
+      // Præcist bynavn vinder ("Rønne" er ikke "Rønnede"; "Aarhus" giver Aarhus C/N/V …)
+      const præcis = q.length >= 3 ? Object.keys(pn).filter(nr => lav(pn[nr]) === q || lav(pn[nr]).startsWith(q + ' ')) : [];
+      const numre = /^\d{4}$/.test(q) ? [q] : præcis.length ? præcis : q.length >= 3 ? Object.keys(pn).filter(nr => lav(pn[nr]).startsWith(q)) : [];
+      const kommuner = [...new Set(numre.flatMap(nr => pnk[nr] || []))].map(lav);
+      const regioner = new Set(numre.map(nr => regionFraPostnr(nr)).filter(Boolean));
+      const tal = q.replace(/\s/g, '');
+      let antal = 0;
+      const direkte = r => { const t = r.dataset.søg; return t.includes(q) || (/^\d{3,}$/.test(tal) && t.includes(tal)) || kommuner.some(k => t.includes(k)); };
+      // Beredskabet for området uden offentligt nummer (fx Bornholm): så vises ikke andre beredskaber i regionen
+      const udenNr = kommuner.length ? BEREDSKABER.filter(b => !b.tlf.length && kommuner.some(k => lav(`${b.navn} ${b.tekst || ''}`).includes(k))) : [];
+      const brandFundet = rækker.some(r => r.dataset.type === 'brand' && direkte(r)) || udenNr.length;
+      for (const r of rækker) {
+        const d = direkte(r);
+        // Intet beredskab med kommunen i beskrivelsen: vis dem i samme region (markeret "samme region")
+        const iRegion = !d && !brandFundet && r.dataset.type === 'brand' && regioner.has(r.dataset.region);
+        r.hidden = !d && !iRegion; r.classList.toggle('tlf-region', iRegion);
+        if (!r.hidden) antal++;
+      }
+      dlg.querySelector('.tlf-uden').hidden = !!q && !udenNr.length;
+      if (udenNr.length) dlg.querySelector('.tlf-uden').textContent = `${udenNr.map(b => b.navn).join(', ')}: intet offentligt vagtcentralnummer – ring 112 ved akut hjælp.`;
+      dlg.querySelectorAll('section[data-sekt]').forEach(s => s.hidden = !s.querySelector('.tlf-række:not([hidden])'));
+      const sted = numre.length && !/^\d{4}$/.test(q) ? ` (${numre.slice(0, 3).map(nr => `${nr} ${pn[nr]}`).join(', ')}${numre.length > 3 ? ' …' : ''})` : '';
+      res.textContent = antal ? `${antal} fundet${kommuner.length ? ` – ${[...new Set(numre.flatMap(nr => pnk[nr] || []))].join(', ')} Kommune${sted}` : ''}` : 'Intet fundet – prøv en by, et postnummer eller en kommune.';
+    };
+    felt.addEventListener('input', filtrér);
   }
   dlg.showModal();
+  const felt = dlg.querySelector('.tlf-søg'); felt.value = ''; felt.dispatchEvent(new Event('input')); setTimeout(() => felt.focus(), 50);
 }
 
 // Region ud fra postnummer (samme regler som region_fra_postnr i supabase/regioner.sql)
