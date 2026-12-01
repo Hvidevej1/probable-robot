@@ -110,3 +110,13 @@ end $do$;
 
 select cron.unschedule(jobname) from cron.job where jobname = 'fotovagt-heli-klass';
 select cron.schedule('fotovagt-heli-klass', '* * * * *', $$select heli_klassificer();$$);
+
+-- Hospitalerne (gentag sjældent, fx en gang om året – Overpass er en delt, gratis tjeneste):
+-- 1) select net.http_get(url := 'https://overpass-api.de/api/interpreter', params := jsonb_build_object('data',
+--      '[out:json][timeout:60];(nwr["amenity"="hospital"](54.55,8.0,57.8,12.7);nwr["amenity"="hospital"](54.95,14.6,55.35,15.2);nwr["amenity"="hospital"](54.6,8.5,54.95,9.6););out center tags;'),
+--      headers := '{"User-Agent":"Fotovagt/15"}'::jsonb, timeout_milliseconds := 100000);
+-- 2) insert into hospitaler (id, navn, lat, lon)
+--      select e->>'type' || '/' || (e->>'id'), coalesce(e->'tags'->>'name', 'Hospital'), coalesce((e->>'lat')::float8, (e->'center'->>'lat')::float8),
+--             coalesce((e->>'lon')::float8, (e->'center'->>'lon')::float8)
+--        from net._http_response r, jsonb_array_elements(r.content::jsonb->'elements') e where r.id = <id fra trin 1>
+--      on conflict (id) do update set navn = excluded.navn, lat = excluded.lat, lon = excluded.lon;
