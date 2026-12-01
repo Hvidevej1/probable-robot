@@ -21,6 +21,9 @@ export const ikonFor = h => /helikopter/i.test(h?.titel || '') ? '🚁'
   : erTog(h) ? '🚆'
   : /^\s*(?:ISL\b|indsatsleder)/i.test(h?.titel || '') ? '🧑‍🚒' : (KATEGORI_IKON[h?.kategori] || '📍');
 // Togmeldinger (DSB, Banedanmark, Arriva, letbane …) – samme regel som er_tog() i databasen
+// Sekundære hændelser: forsyningsbrud (ikke gas fra beredskabet) og nødalarmer ("Mød på brandstationen").
+// Kontoret vurderer selv nyhedsværdien – egen liste, ingen push/tilbud/lyd. Samme regel i supabase/sekundaer.sql.
+export const erSekundær = h => (h?.kategori === 'Forsyning' && !/gas/i.test(h?.titel || '')) || /\bnødalarm\b|mød på (brand)?station/i.test(h?.titel || '');
 export const erTog = h => /^tog:/i.test(h?.titel || '') || /\b(?:dsb|banedanmark|arriva|letbane|s-tog|regionaltog|lyntog|intercity)\b|\(tog\)/i.test(`${h?.titel || ''} ${h?.tekst || ''}`);
 const TOG_ALVORLIG = /påkør|personulykke|ulykke|afspor|brand|røgudvikling|\brøg\b|evakuer|sammenstød|kollision|eksplosion|bombe|politi/i;
 // "Hvad sker der" for en togmelding: forsinkelse/aflysning/stop, årsag og vurdering

@@ -6,7 +6,7 @@ import {
   pushKanBruges, abonnérPush, afmeldPush, SOS_RADIUS_KM, aktiveSos, sosBoks, sosIkon, alarm, påVejTekst, nedtælling, set,
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, åbnSkiftKode,
   PRIO, prioAf, efterPrio, indsigt, indsigtHtml,
-  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml, åbnPushEnheder,
+  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml, åbnPushEnheder, erSekundær,
 } from './faelles.js';
 
 const pref = {
@@ -108,8 +108,9 @@ function sorterAktive(liste) {
 
 function tegnListe() {
   const alle = store.state.haendelser;
-  const aktive = sorterAktive(alle.filter(aktiv));
-  const afsluttede = alle.filter(h => !aktiv(h)).slice(0, 15);
+  // Sekundære (forsyningsbrud, nødalarmer) vises kun, hvis kontoret har givet dig dem
+  const aktive = sorterAktive(alle.filter(h => aktiv(h) && (!erSekundær(h) || h.taget_af === mig.id)));
+  const afsluttede = alle.filter(h => !aktiv(h) && (!erSekundær(h) || h.taget_af === mig.id)).slice(0, 15);
   const nye = aktive.filter(h => h.status === 'ny').length;
   const t = $('#antal-nye'); t.hidden = !nye; t.textContent = nye;
   const nær = sorterNær();
@@ -144,7 +145,7 @@ function kollegaListe() {
 
 function tegnKort() {
   if (!kort) return;
-  const aktive = store.state.haendelser.filter(aktiv);
+  const aktive = store.state.haendelser.filter(h => aktiv(h) && (!erSekundær(h) || h.taget_af === mig.id));
   hLag.opdater(aktive, h => ({ ikon: haendelsesIkon(h, h.taget_af === mig.id), klik: () => visHaendelse(h.id), z: 1000 }));
   const kolleger = store.state.profiler.filter(p => p.rolle === 'foto' && p.status !== 'offline' && p.lat != null);
   const medMig = kolleger.map(p => p.id === mig.id && minPos ? { ...p, ...minPos } : p);

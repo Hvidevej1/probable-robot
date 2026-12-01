@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBeskrivelse, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBeskrivelse, erSekundær, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -59,7 +59,7 @@ function visSos(id) {
 function tegnNøgletal() {
   const h = S().haendelser, f = S().profiler.filter(p => p.rolle === 'foto');
   const tal = [
-    ['Nye', h.filter(x => x.status === 'ny').length, 'ny'],
+    ['Nye', h.filter(x => x.status === 'ny' && !erSekundær(x)).length, 'ny'],
     ['I gang', h.filter(x => x.status === 'taget' || x.status === 'ankommet').length, 'taget'],
     ['Ledige', f.filter(p => p.status === 'ledig').length, 'ledig'],
     ['Aktive fotografer', f.filter(p => p.status !== 'offline').length, ''],
@@ -224,10 +224,16 @@ function haendelseKort(h) {
     </article>`;
 }
 
+let sekÅben = false;
 function tegnHaendelser() {
   const liste = S().haendelser.filter(h => filter === 'alle' || aktiv(h))
     .sort((a, b) => aktiv(a) && aktiv(b) ? efterPrio(a, b) : b.oprettet.localeCompare(a.oprettet));
-  $('#haendelser').innerHTML = liste.length ? liste.map(haendelseKort).join('') : '<p class="tom">Ingen hændelser.</p>';
+  // Sekundære (forsyningsbrud, nødalarmer) i deres egen sammenfoldelige liste nederst
+  const primære = liste.filter(h => !erSekundær(h)), sek = liste.filter(erSekundær);
+  $('#haendelser').innerHTML = (primære.length ? primære.map(haendelseKort).join('') : '<p class="tom">Ingen hændelser.</p>')
+    + (sek.length ? `<details class="sek-liste" data-sek${sekÅben || sek.some(h => h.id === valgtId) ? ' open' : ''}>
+        <summary>🔧 Sekundære hændelser <span class="tæller">${sek.length}</span><small>forsyningsbrud og nødalarmer – vurdér selv nyhedsværdien</small></summary>
+        ${sek.map(haendelseKort).join('')}</details>` : '');
 }
 
 function tegnLog() {
@@ -989,7 +995,7 @@ async function start() {
 
   store.lyt(s => {
     tegn(); tegnNyheder(); tegnNyhedsAntal();
-    if (s.nyHaendelse) { bip(); toast(`Ny hændelse: ${s.nyHaendelse.titel}`, 'ny'); hentForslagSammen(); }
+    if (s.nyHaendelse && !erSekundær(s.nyHaendelse)) { bip(); toast(`Ny hændelse: ${s.nyHaendelse.titel}`, 'ny'); hentForslagSammen(); }
     // Nye forslag om opgradering: lyd og besked
     const nuForslag = s.haendelser.filter(forslag).map(h => h.id);
     const nyeF = nuForslag.filter(id => !kendteForslag.has(id));
@@ -1123,6 +1129,7 @@ async function start() {
   $('#btn-pushover').onclick = åbnPushover;
   $('#btn-logud').onclick = async () => { await store.logout(); location.reload(); };
   $('#btn-push-enheder').onclick = () => åbnPushEnheder();
+  $('#haendelser').addEventListener('toggle', e => { if (e.target.matches?.('details[data-sek]')) sekÅben = e.target.open; }, true);
   $('#btn-kode').onclick = () => åbnSkiftKode();
   $('#btn-rapport').onclick = () => åbnRapport();
   $('#btn-stedviden').onclick = () => åbnStedviden();
@@ -1136,7 +1143,11 @@ async function start() {
   // Telefon: knapperne ligger i en menu, så toppen ikke fylder halvdelen af skærmen
   const menuKnap = $('#btn-menu'), menu = $('#top-menu');
   const lukMenu = () => { document.body.classList.remove('menu-åben'); menuKnap.setAttribute('aria-expanded', 'false'); };
-  menuKnap.onclick = e => { e.stopPropagation(); const åben = document.body.classList.toggle('menu-åben'); menuKnap.setAttribute('aria-expanded', String(åben)); };
+  menuKnap.onclick = e => {
+    e.stopPropagation(); const åben = document.body.classList.toggle('menu-åben'); menuKnap.setAttribute('aria-expanded', String(åben));
+    // Telefon: menuen lægges lige under knappen og inden for skærmen (den gik ud over højre kant)
+    if (åben) document.documentElement.style.setProperty('--menu-top', `${Math.round(menuKnap.getBoundingClientRect().bottom + 8)}px`);
+  };
   menu.addEventListener('click', e => { if (e.target.closest('button')) setTimeout(lukMenu, 0); });
   document.addEventListener('click', e => { if (!e.target.closest('#top-menu, #btn-menu')) lukMenu(); });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('menu-åben')) { lukMenu(); menuKnap.focus(); } });

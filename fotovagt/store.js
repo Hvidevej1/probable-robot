@@ -461,6 +461,7 @@ function demoBackend() {
       h('h2', 18, 'Større politiaktion', 'Politiet har afspærret området. Bevæbnet indsats.', 'Nørrebrogade 45, 2200 København N', 'Politi', 55.6905, 12.5527, { status: 'taget', taget_af: 'f2', taget_tid: minSiden(15) }),
       h('h3', 7, 'Færdselsuheld E45', 'Trafikuheld E45 ved Vejle, to biler involveret. Kø nordgående.', 'E45 ved Vejle', 'Trafik', 55.7255, 9.5007),
       h('h4', 40, 'Skybrud – oversvømmede veje', 'Beredskabet pumper vand i flere kældre.', 'Torvegade 1, 6700 Esbjerg', 'Vejr', 55.4677, 8.4519, { status: 'ankommet', taget_af: 'f5', taget_tid: minSiden(35), ankommet_tid: minSiden(10) }),
+      h('h9s', 5, 'Varmeafbrydelse - Ledningsbrud', 'Varmeafbrydelse pga. ledningsbrud. Forventet udbedret kl. 16.', '5330 Munkebo', 'Forsyning', 55.455, 10.556, { app: '112Meldinger', cirka: true }),
       h('h5', 1, 'Person i vandet', 'Redningsaktion ved havnen. Helikopter tilkaldt.', 'Havnegade, 5000 Odense C', 'Redning', 55.4085, 10.3866),
       h('h6', 200, 'Containerbrand', 'Brand i container ved skole. Slukket.', '9000 Aalborg', 'Brand', 57.0488, 9.9217, { status: 'afsluttet', taget_af: 'f4', afsluttet_tid: minSiden(150), note: '12 billeder sendt' }),
     ];

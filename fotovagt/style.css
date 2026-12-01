@@ -944,3 +944,14 @@ dialog.heli-ark .ark-indhold { max-width: 1000px; }
 .pe-ikon { font-size: 1.4rem; }
 .pe-tekst small { display: block; color: var(--dæmpet); font-size: .8rem; margin-top: 2px; }
 .push-enheder .tom { color: var(--dæmpet); }
+/* Værktøjer-menuen på telefon: fast placeret inden for skærmen, under knappen, kan rulles */
+@media (max-width: 700px) {
+  .top-menu { position: fixed; left: 10px; right: 10px; top: var(--menu-top, 120px); min-width: 0; max-height: calc(100dvh - var(--menu-top, 120px) - 12px); overflow-y: auto; }
+}
+/* Sekundære hændelser (forsyningsbrud, nødalarmer) */
+.sek-liste { margin-top: 14px; border: 1px dashed var(--kant); border-radius: var(--radius); padding: 4px 10px 6px; background: var(--flade2); }
+.sek-liste summary { cursor: pointer; padding: 8px 2px; font-weight: 700; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.sek-liste summary small { flex-basis: 100%; font-weight: 400; color: var(--dæmpet); font-size: .8rem; }
+.sek-liste .tæller { background: var(--flade3, #ddd); color: var(--tekst); border-radius: 99px; padding: 1px 8px; font-size: .8rem; }
+.sek-liste .h-kort { box-shadow: none; }
+.sek-liste .h-kort::before { background: var(--offline); }
