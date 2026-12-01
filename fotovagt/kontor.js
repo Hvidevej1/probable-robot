@@ -437,6 +437,16 @@ let heliDage = 1, heliKort = null, heliLag = null, heliData = null;
 const HELI_FARVER = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c'];
 const heliFarve = k => HELI_FARVER[(parseInt(String(k || '').replace(/\D/g, ''), 10) || 0) % HELI_FARVER.length];
 const heliNavn = b => b.kaldesignal || b.reg || b.hex;
+// Hvor landede den? ulykkessted (mark/vej), hospital (med patient fra et ulykkessted?) eller base
+function landingTekst(b, alle) {
+  if (b.type !== 'landet') return '🛫 Lettet';
+  if (b.sted_type === 'hospital') {
+    const fra = b.fra_begivenhed ? alle.find(x => x.id === b.fra_begivenhed) : null;
+    return `🏥 Landet ved <b>${esc(b.hospital || 'hospital')}</b>${fra ? `<br><small>patient fløjet fra ${esc(fra.sted || 'ulykkesstedet')} (kl. ${klokken(fra.tid)})</small>` : '<br><small>uden ulykkessted før – fx patienttransport</small>'}`;
+  }
+  if (b.sted_type === 'base') return '🏠 Hjemme på basen';
+  return `🚑 Landet ved ulykkessted${b.sted_type ? '' : ' <small>(vurderes …)</small>'}`;
+}
 function tegnHelikoptere() {
   const dlg = $('#dlg-heli'); if (!dlg?.open || !heliData) return;
   const { begivenheder: bv, spor } = heliData;
@@ -452,7 +462,8 @@ function tegnHelikoptere() {
       <p class="lille heli-hvad">${esc(heliBeskrivelse(n))}</p>
       <p class="heli-nu">${iLuften ? `<span class="chip luft">I luften nu</span> ${Math.round((live.hoejde_ft || 0) * 0.3048 / 10) * 10} m · ${Math.round((live.fart_kt || 0) * 1.852)} km/t`
         : live ? `<span class="chip jord">På jorden</span> sidst set for ${siden(live.set)} siden` : `<span class="chip">Intet signal</span> ${landet ? 'står sandsynligvis på jorden' : 'i den valgte periode'}`}</p>
-      ${landet ? `<p>🛬 <b>Sidst landet</b> kl. ${klokken(landet.tid)} <small>(for ${siden(landet.tid)} siden)</small><br>${esc(landet.sted || `${landet.lat?.toFixed(4)}, ${landet.lon?.toFixed(4)}`)}${landet.anslaaet ? ' <small title="Signalet forsvandt lavt – sidst kendte position">(anslået)</small>' : ''}</p>` : '<p class="lille">Ingen landing registreret i perioden.</p>'}
+      ${landet ? `<p>🛬 <b>Sidst landet</b> kl. ${klokken(landet.tid)} <small>(for ${siden(landet.tid)} siden)</small><br>${esc(landet.sted || `${landet.lat?.toFixed(4)}, ${landet.lon?.toFixed(4)}`)}${landet.anslaaet ? ' <small title="Signalet forsvandt lavt – sidst kendte position">(anslået)</small>' : ''}<br>${landingTekst(landet, bv)}</p>` : '<p class="lille">Ingen landing registreret i perioden.</p>'}
+      ${(p => p ? `<p class="lille">🏥 Seneste patientflyvning: kl. ${klokken(p.tid)} til <b>${esc(p.hospital)}</b></p>` : '')(bv.find(b => heliNavn(b) === n && b.sted_type === 'hospital' && b.fra_begivenhed && b !== landet))}
       ${h ? `<p class="lille">🔗 Sandsynligvis til <button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button></p>` : ''}
       <div class="knap-række">${landet ? `<button class="secondary lille-knap" data-heli-vis="${landet.lat},${landet.lon}">Vis landingsstedet</button>` : ''}
         ${live ? `<button class="secondary lille-knap" data-heli-vis="${live.lat},${live.lon}" data-heli-hoved="1">Vis på hovedkortet</button>` : ''}</div>
@@ -482,7 +493,7 @@ function tegnHelikoptere() {
     ${bv.map(b => { const h = b.haendelse_id ? H(b.haendelse_id) : null; return `<tr>
       <td>${dag(b.tid)} kl. ${klokken(b.tid)}</td>
       <td><span class="heli-prik" style="--c:${heliFarve(heliNavn(b))}"></span><b>${esc(heliNavn(b))}</b>${b.reg && b.reg !== heliNavn(b) ? ` <small>${esc(b.reg)}</small>` : ''}</td>
-      <td>${b.type === 'landet' ? '🛬 Landet' : '🛫 Lettet'}${b.anslaaet ? ' <small>(anslået)</small>' : ''}<br><small>${esc(b.kilde || '')}</small></td>
+      <td>${landingTekst(b, bv)}${b.anslaaet ? ' <small>(anslået)</small>' : ''}<br><small>${esc(b.kilde || '')}</small></td>
       <td>${b.lat != null ? `<button class="link" data-heli-vis="${b.lat},${b.lon}">${esc(b.sted || 'Vis på kortet')}</button>` : esc(b.sted || '')}</td>
       <td>${h ? `<button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button>` : ''}</td></tr>`; }).join('')}
     </tbody></table>` : '<p class="tom">Ingen landinger eller letninger registreret i perioden.</p>';
@@ -498,7 +509,7 @@ async function åbnHelikoptere() {
     dlg = document.createElement('dialog'); dlg.id = 'dlg-heli'; dlg.className = 'ark bred heli-ark';
     dlg.innerHTML = `<div class="ark-indhold">
       <div class="ark-top"><h2>🚁 Lægehelikoptere</h2><button class="luk" data-luk-heli aria-label="Luk">✕</button></div>
-      <p class="hint">De danske akutlægehelikoptere (DOC01–DOC09) og den tysk-danske Christoph Europa 5 (CHXE5, Niebüll). Positioner fra adsb.lol hvert 2. minut og landingsmeldinger fra Pf-upload. En landing registreres, når helikopteren er på jorden eller lavt og langsomt – eller når signalet forsvinder lavt (så er stedet det sidst kendte og markeret "anslået"). Fotovagt kobler landingen til en hændelse inden for 15 km.</p>
+      <p class="hint">🚑 = landet ved et ulykkessted (push), 🏥 = landet ved hospital (push, når patienten kom fra et ulykkessted), 🏠 = hjemme på basen. De danske akutlægehelikoptere (DOC01–DOC09) og den tysk-danske Christoph Europa 5 (CHXE5, Niebüll). Positioner fra adsb.lol hvert 2. minut og landingsmeldinger fra Pf-upload. En landing registreres, når helikopteren er på jorden eller lavt og langsomt – eller når signalet forsvinder lavt (så er stedet det sidst kendte og markeret "anslået"). Fotovagt kobler landingen til en hændelse inden for 5 km.</p>
       <div class="heli-værktøj"><div class="filter" role="tablist">
         <button data-heli-dage="1" aria-selected="true">Seneste døgn</button><button data-heli-dage="7" aria-selected="false">7 dage</button><button data-heli-dage="30" aria-selected="false">30 dage</button>
       </div></div>

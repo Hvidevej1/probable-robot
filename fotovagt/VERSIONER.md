@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.56 | Lægehelikopterens tur forstås ud fra, hvor den lander: 🚑 mark/vej = ulykkessted (push "DOC03 landet ved …", også når den omdirigeres på vej hjem), 🏥 hospital efter et ulykkessted = patient fløjet (push "DOC03 fløj patient fra Holsted til Sydvestjysk Sygehus Esbjerg" og linje på hændelsens tidslinje – kan bruges i nyheden), 🏠 base eller hospital uden ulykkessted (patienttransport) = ingen push. Push ved letning er fjernet. Hospitaler fra OpenStreetMap (218), baser kendte + lært. Landinger kobles kun til hændelser inden for 5 km. Helikopterfanen viser ulykkessted/hospital/base og patientflyvninger. |
 | 15.55 | Rettet: "Enheder med push" viste fejlen "undefined is not an object" i stedet for listen. |
 | 15.54 | Push-enheder: "Enheder med push" (kontoret: Værktøjer; fotograf: Min profil) viser alle computere og telefoner, der får push på brugeren – med type (fx Chrome på Windows), hvornår push blev slået til og sidst aktiv – og de kan fjernes én ad gangen. Rettet: Log ud fjerner nu push på den enhed (før blev en computer ved med at få beskeder efter log ud). |
 | 15.53 | "🚁 Push når en lægehelikopter letter – altid" i Min profil: fotografen får helikopter-push uanset status og afstand (ellers kun når ledig og inden for 60 km). Slået til for Hans. |

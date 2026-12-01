@@ -12,7 +12,10 @@
 //   sos_paa_vej -> den der trykkede SOS: "Anna (5 km væk) kører til dig"
 // Med { tilbud }: tilbud om en opgave til den nærmeste fotograf (se tilbud.sql), "Tag den / Nej tak" i appen
 // Med { kommentar }: ny kommentar -> kontoret og fotografen, der har opgaven (ikke den, der skrev den)
-// Med { heli }: en lægehelikopter er lettet -> kontoret + ledige fotografer inden for 60 km + fotografer med "Helikopter-push altid"
+// Med { heli_landet }: en lægehelikopter er landet (se helikopter4.sql):
+//   på mark/vej (ulykkessted)        -> kontoret + "Helikopter-push altid" + ledige fotografer inden for 60 km
+//   på hospital efter et ulykkessted -> kontoret + "Helikopter-push altid" + fotografen på hændelsen ("fløj patient til …")
+// Med { heli }: (ikke brugt længere) lettet
 // Med { test: true } og brugerens login sendes en prøve til brugerens egne telefoner.
 //
 // Nøglesættet til push (VAPID) laver funktionen selv første gang og gemmer i tabellen intern.
@@ -234,6 +237,43 @@ async function heli(id: string) {
   return { sendt };
 }
 
+// Lægehelikopter landet: ulykkessted (mark/vej) eller hospital med patient fra et ulykkessted
+async function heliLandet(id: string) {
+  const { data: b } = await db.from("heli_begivenheder").select("*").eq("id", id).single();
+  if (!b || b.type !== "landet" || b.push_sendt || Date.now() - new Date(b.tid).getTime() > 20 * 60e3) return { sendt: 0 };
+  await db.from("heli_begivenheder").update({ push_sendt: true }).eq("id", id);
+  const navn = b.kaldesignal || b.reg || "Lægehelikopter";
+  const klok = (t: string) => new Date(t).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Copenhagen" });
+  const { data: folk } = await db.from("profiles").select("id, rolle, status, lat, lon, heli_push");
+  const kontor = (folk ?? []).filter((p) => p.rolle === "kontor").map((p) => p.id);
+  const altid = (folk ?? []).filter((p) => p.rolle === "foto" && p.heli_push && !kontor.includes(p.id));
+  let sendt = 0;
+  if (b.sted_type === "hospital" && b.fra_begivenhed) {
+    const { data: fra } = await db.from("heli_begivenheder").select("*").eq("id", b.fra_begivenhed).single();
+    const { data: h } = fra?.haendelse_id ? await db.from("haendelser").select("id, titel, status, taget_af").eq("id", fra.haendelse_id).single() : { data: null };
+    const title = `🏥 ${navn} fløj patient til ${b.hospital}`;
+    const body = `Fra ${fra?.sted || "ulykkesstedet"}${fra ? ` (landede kl. ${klok(fra.tid)})` : ""} · ankom kl. ${klok(b.tid)}${h ? ` · ${h.titel}` : ""}`;
+    sendt += await send(kontor, { title, body, tag: `heli-${id}`, url: h ? `./kontor.html?h=${h.id}` : "./kontor.html" });
+    const foto = new Set(altid.map((p) => p.id));
+    if (h?.taget_af && ["taget", "ankommet"].includes(h.status) && !kontor.includes(h.taget_af)) foto.add(h.taget_af);
+    for (const pid of foto) sendt += await send([pid], { title, body, tag: `heli-${id}`, url: h ? `./?h=${h.id}` : "./" });
+    return { sendt };
+  }
+  if (b.sted_type === "felt") {
+    const { data: h } = b.haendelse_id ? await db.from("haendelser").select("id, titel").eq("id", b.haendelse_id).single() : { data: null };
+    const title = `🚁 ${navn} landet ved ${b.sted || "ukendt sted"}`;
+    const body = `Kl. ${klok(b.tid)}${b.anslaaet ? " (anslået – signalet forsvandt lavt)" : ""}${h ? ` · ved ${h.titel}` : ""}`;
+    sendt += await send(kontor, { title, body, tag: `heli-${id}`, url: h ? `./kontor.html?h=${h.id}` : "./kontor.html" });
+    const foto = (folk ?? []).filter((p) => p.rolle === "foto" && !kontor.includes(p.id)
+      && (p.heli_push || (p.status === "ledig" && p.lat != null && b.lat != null && km(b, p) <= HELI_RADIUS_KM)));
+    for (const p of foto) {
+      const afstand = p.lat != null && b.lat != null ? ` · ${Math.max(1, Math.round(km(b, p)))} km fra dig` : "";
+      sendt += await send([p.id], { title, body: body + afstand, tag: `heli-${id}`, url: h ? `./?h=${h.id}` : "./" });
+    }
+  }
+  return { sendt };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   const body = await req.json().catch(() => ({}));
@@ -251,6 +291,7 @@ Deno.serve(async (req) => {
     if (!korrekt || req.headers.get("x-fotovagt-secret") !== korrekt) return json({ ok: false, fejl: "Ikke adgang" }, 401);
     if (body.init) { await nøgler(); return json({ ok: true }); }   // laver nøglesættet, hvis det mangler
     if (body.kommentar) return json({ ok: true, ...(await kommentar(String(body.kommentar))) });
+    if (body.heli_landet) return json({ ok: true, ...(await heliLandet(String(body.heli_landet))) });
     if (body.heli) return json({ ok: true, ...(await heli(String(body.heli))) });
     if (body.tilbud) return json({ ok: true, ...(await tilbud(String(body.tilbud))) });
     if (body.sos && body.slags) return json({ ok: true, ...(await sos(String(body.sos), String(body.slags))) });

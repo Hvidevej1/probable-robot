@@ -345,7 +345,7 @@ function supabaseBackend() {
     async hentHeliHistorik(dage = 7) {
       const fra = new Date(Date.now() - dage * 864e5).toISOString(), sporFra = new Date(Date.now() - Math.min(dage, 2) * 864e5).toISOString();
       const [b, sp] = await Promise.all([
-        sb.from('heli_begivenheder').select('id, hex, kaldesignal, reg, type, tid, lat, lon, anslaaet, sted, kilde, haendelse_id').gt('tid', fra).order('tid', { ascending: false }).limit(500),
+        sb.from('heli_begivenheder').select('id, hex, kaldesignal, reg, type, tid, lat, lon, anslaaet, sted, kilde, haendelse_id, sted_type, hospital, fra_begivenhed').gt('tid', fra).order('tid', { ascending: false }).limit(500),
         sb.from('heli_spor').select('hex, kaldesignal, tid, lat, lon, hoejde_ft').gt('tid', sporFra).order('tid').limit(5000),
       ]);
       if (b.error) throw new Error(b.error.message);
@@ -746,7 +746,8 @@ function demoBackend() {
       const t = m => new Date(Date.now() - m * 60e3).toISOString();
       const spor = [[56.17, 10.19], [56.25, 10.0], [56.36, 9.6], [56.44, 9.25], [56.449, 9.115]].map(([lat, lon], i) => ({ hex: '47c1a3', kaldesignal: 'DOC03', tid: t(40 - i * 5), lat, lon, hoejde_ft: i === 4 ? 0 : 1500 }));
       return { spor, begivenheder: [
-        { id: 3, hex: '47c1a3', kaldesignal: 'DOC03', reg: 'LN-OTS', type: 'landet', tid: t(20), lat: 56.449, lon: 9.115, anslaaet: false, sted: 'Lånumvej, 7850 Stoholm Jyll', kilde: 'adsb.lol', haendelse_id: 'h0' },
+        { id: 4, hex: '47c1a3', kaldesignal: 'DOC03', reg: 'LN-OTS', type: 'landet', tid: t(2), lat: 56.4494, lon: 9.3940, anslaaet: false, sted: 'Heibergs Allé, 8800 Viborg', kilde: 'adsb.lol', haendelse_id: null, sted_type: 'hospital', hospital: 'Regionshospital Viborg', fra_begivenhed: 3 },
+        { id: 3, hex: '47c1a3', kaldesignal: 'DOC03', reg: 'LN-OTS', type: 'landet', tid: t(20), lat: 56.449, lon: 9.115, anslaaet: false, sted: 'Lånumvej, 7850 Stoholm Jyll', kilde: 'adsb.lol', haendelse_id: 'h0', sted_type: 'felt' },
         { id: 2, hex: '47c1a3', kaldesignal: 'DOC03', reg: 'LN-OTS', type: 'lettet', tid: t(40), lat: 56.17, lon: 10.19, anslaaet: false, sted: 'Aarhus Universitetshospital, Palle Juul-Jensens Boulevard, 8200 Aarhus N', kilde: 'adsb.lol', haendelse_id: null },
         { id: 1, hex: '47c0f1', kaldesignal: 'DOC05', reg: 'LN-OTQ', type: 'landet', tid: t(300), lat: 56.7404, lon: 9.2937, anslaaet: true, sted: 'Dammergårdsvej, Ullits (9640)', kilde: 'Pf-upload', haendelse_id: null },
       ] };
