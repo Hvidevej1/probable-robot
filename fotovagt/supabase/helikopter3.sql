@@ -60,3 +60,13 @@ begin
 end $$;
 revoke execute on function saet_heli_push(boolean) from public, anon;
 grant execute on function saet_heli_push(boolean) to authenticated;
+
+-- 15.56: en landing kobles kun til en hændelse inden for 5 km (før 15 km – landingen i Holsted blev koblet til et
+-- eftersyn i Agerbæk 11 km væk). En lægehelikopter lander tæt på stedet.
+do $do$ declare def text; f text; begin
+  foreach f in array array['public.heli_begivenhed(text, text, text, text, timestamptz, double precision, double precision, boolean)', 'public.heli_landing_fra_tekst(text, timestamptz, text)'] loop
+    def := pg_get_functiondef(f::regprocedure);
+    def := replace(def, ', 2)) < 15', ', 2)) < 5');
+    execute def;
+  end loop;
+end $do$;
