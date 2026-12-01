@@ -666,24 +666,6 @@ function aabnBog(id, besked = '') {
       return;
     }
     if (e.target.id === 'ebog-del-brugere' || e.target.closest?.('#ebog-del-brugere')) { aabnEbogDelBrugere(b); return; }
-    if (e.target.id === 'ebog-del-annuller' || e.target.closest?.('#ebog-del-annuller')) { const x = $('#ebog-del-boks'); if (x) x.hidden = true; return; }
-    if (e.target.id === 'ebog-del-ok' || e.target.closest?.('#ebog-del-ok')) {
-      const btn = e.target.closest?.('#ebog-del-ok') || e.target;
-      const boks = $('#ebog-del-boks');
-      const ids = [...(boks?.querySelectorAll('input[name="ebog-del"]:checked') || [])].map(el => el.value).filter(Boolean);
-      const navne = [...(boks?.querySelectorAll('input[name="ebog-del"]:checked') || [])]
-        .map(el => el.closest('label')?.querySelector('b')?.textContent || '').filter(Boolean);
-      if (!ids.length) { toast('Sæt flueben ved mindst én bruger'); return; }
-      btn.disabled = true;
-      try {
-        const r = await Store.saetEbogAdgang(b.id, ids);
-        if (r.tilfoejet) toast(`Delt med ${navne.join(', ') || 'brugere'} – ${r.tilfoejet} ny${r.tilfoejet === 1 ? '' : 'e'} (samme fil)`);
-        else if (r.fjernet) toast(`Adgang opdateret – ${r.fjernet} fjernet`);
-        else toast(`Ingen ny adgang – ${navne.join(', ') || 'de valgte'} havde den allerede`);
-        visEbog(b);
-      } catch (err) { toast(err.message); btn.disabled = false; }
-      return;
-    }
     if (e.target.id === 'ebog-fjern') {
       const eb = await Store.ebog(b.id).catch(() => null);
       const delt = Store.som && eb && !String(eb.sti || '').startsWith(`${Store.som.id}/`);
@@ -797,11 +779,32 @@ async function aabnEbogDelBrugere(bog) {
     </div>`;
   const opdaterStatus = () => {
     const n = boks.querySelectorAll('input[name="ebog-del"]:checked').length;
-    const st = $('#ebog-del-status');
-    if (st) st.textContent = n ? `${n} bruger${n === 1 ? '' : 'e'} valgt` : 'Ingen brugere valgt';
+    const st = boks.querySelector('#ebog-del-status');
+    if (st) st.textContent = n ? `${n} bruger${n === 1 ? '' : 'e'} valgt – tryk Gem adgang` : 'Ingen valgt = alle mister adgang ved Gem';
   };
   boks.addEventListener('change', opdaterStatus);
   opdaterStatus();
+  boks.querySelector('#ebog-del-annuller')?.addEventListener('click', () => { boks.hidden = true; });
+  boks.querySelector('#ebog-del-ok')?.addEventListener('click', async ev => {
+    const btn = ev.currentTarget;
+    const valgte = [...boks.querySelectorAll('input[name="ebog-del"]:checked')];
+    const ids = valgte.map(el => el.value).filter(Boolean);
+    const navne = valgte.map(el => el.closest('label')?.querySelector('b')?.textContent || '').filter(Boolean);
+    btn.disabled = true;
+    const st = boks.querySelector('#ebog-del-status');
+    if (st) st.textContent = 'Gemmer …';
+    try {
+      const r = await Store.saetEbogAdgang(bog.id, ids);
+      if (r.tilfoejet) toast(`Delt med ${navne.join(', ') || 'brugere'} – ${r.tilfoejet} ny${r.tilfoejet === 1 ? '' : 'e'}`);
+      else if (r.fjernet) toast(`Adgang opdateret – ${r.fjernet} fjernet`);
+      else toast(ids.length ? `Ingen ændring – ${navne.join(', ') || 'de valgte'} havde adgang` : 'Adgang fjernet for alle andre');
+      visEbog(bog);
+    } catch (err) {
+      toast(err.message || 'Kunne ikke gemme adgang');
+      if (st) st.textContent = err.message || 'Fejl ved gem';
+      btn.disabled = false;
+    }
+  });
 }
 
 async function aabnEbogFraMin(bog) {

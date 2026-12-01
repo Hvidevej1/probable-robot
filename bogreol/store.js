@@ -443,43 +443,21 @@ export const Store = {
   /**
    * Fra din egen bog: sæt hvilke brugere der må læse e-bogen (samme fil, ingen kopi).
    * Opretter bogen på brugerens reol hvis den mangler. Fjerner adgang for fravalgte.
+   * Kører via RPC (security definer), så delingen ikke fejler midt i klient-RLS.
    */
   async saetEbogAdgang(fraBogId, brugerIds) {
     if (demo || som || profil?.rolle !== 'admin') {
       throw new Error('Del e-bog med brugere fra din egen reol (som admin).');
     }
-    const { data: kilde, error } = await sb.from('eboeger')
-      .select('bog_id, sti, format, filnavn, stoerrelse, ejer')
-      .eq('bog_id', fraBogId).maybeSingle();
+    const ids = [...new Set((brugerIds || []).filter(id => id && id !== profil.id))];
+    const { data, error } = await sb.rpc('admin_del_ebog', { p_bog: fraBogId, p_brugere: ids });
     if (error) throw new Error(fejlTekst(error));
-    if (!kilde) throw new Error('Bogen har ingen e-bog.');
-    if (kilde.ejer !== profil.id) throw new Error('Du kan kun dele e-bøger fra din egen reol.');
-
-    const { data: minBog, error: eBog } = await sb.from('boeger')
-      .select('id, titel, undertitel, forfattere, isbn, cover, forlag, udgivet, beskrivelse, sprog, serie, serie_nr, originaltitel')
-      .eq('id', fraBogId).maybeSingle();
-    if (eBog) throw new Error(fejlTekst(eBog));
-    if (!minBog) throw new Error('Bogen blev ikke fundet.');
-
-    const ønsket = new Set((brugerIds || []).filter(id => id && id !== profil.id));
-    const { data: nuv } = await sb.from('eboeger').select('bog_id, ejer, sti').eq('sti', kilde.sti);
-    const nuvMap = new Map((nuv || []).filter(r => r.ejer !== profil.id).map(r => [r.ejer, r]));
-
-    // Fjern adgang for fravalgte (filen beholdes så længe du har den)
-    for (const [ejer, r] of nuvMap) {
-      if (ønsket.has(ejer)) continue;
-      const { error: eSlet } = await sb.from('eboeger').delete().eq('bog_id', r.bog_id);
-      if (eSlet) throw new Error(fejlTekst(eSlet));
-    }
-
-    let tilfoejet = 0, beholdholdt = 0, fjernet = [...nuvMap.keys()].filter(id => !ønsket.has(id)).length;
-    for (const uid of ønsket) {
-      if (nuvMap.has(uid)) { beholdt++; continue; }
-      const tilBogId = await this._findEllerOpretBogTilBruger(uid, minBog);
-      await this._saetEbogPaaBog(fraBogId, tilBogId, uid);
-      tilfoejet++;
-    }
-    return { tilfoejet, beholdt, fjernet };
+    const r = data || {};
+    return {
+      tilfoejet: Number(r.tilfoejet || 0),
+      beholdt: Number(r.beholdt || 0),
+      fjernet: Number(r.fjernet || 0),
+    };
   },
 
   async _findEllerOpretBogTilBruger(brugerId, kildeBog) {
