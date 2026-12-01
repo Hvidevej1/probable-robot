@@ -261,13 +261,18 @@ async function heliLandet(id: string) {
   }
   if (b.sted_type === "felt") {
     const { data: h } = b.haendelse_id ? await db.from("haendelser").select("id, titel").eq("id", b.haendelse_id).single() : { data: null };
-    const title = `🚁 ${navn} landet ved ${b.sted || "ukendt sted"}`;
-    const body = `Kl. ${klok(b.tid)}${b.anslaaet ? " (anslået – signalet forsvandt lavt)" : ""}${h ? ` · ved ${h.titel}` : ""}`;
+    // Signalet forsvandt i fart (helikopter5.sql): sidst kendte punkt er ikke landingsstedet – nævn byen fremme på kursen
+    const title = b.mod_by ? `🚁 ${navn} formentlig landet ved ${b.mod_by}` : `🚁 ${navn} landet ved ${b.sted || "ukendt sted"}`;
+    const tabt = b.mod_by
+      ? ` – signalet forsvandt ved ${b.sted || "ukendt sted"} på vej mod ${b.mod_retning}; ${b.mod_by} ligger ${String(b.mod_km).replace(".", ",")} km fremme`
+      : b.anslaaet ? " (anslået – signalet forsvandt lavt)" : "";
+    const body = `Kl. ${klok(b.tid)}${tabt}${h ? ` · ved ${h.titel}` : ""}`;
+    const sted = b.mod_by && b.mod_lat != null ? { lat: b.mod_lat, lon: b.mod_lon } : b;
     sendt += await send(kontor, { title, body, tag: `heli-${id}`, url: h ? `./kontor.html?h=${h.id}` : "./kontor.html" });
     const foto = (folk ?? []).filter((p) => p.rolle === "foto" && !kontor.includes(p.id)
-      && (p.heli_push || (p.status === "ledig" && p.lat != null && b.lat != null && km(b, p) <= HELI_RADIUS_KM)));
+      && (p.heli_push || (p.status === "ledig" && p.lat != null && sted.lat != null && km(sted, p) <= HELI_RADIUS_KM)));
     for (const p of foto) {
-      const afstand = p.lat != null && b.lat != null ? ` · ${Math.max(1, Math.round(km(b, p)))} km fra dig` : "";
+      const afstand = p.lat != null && sted.lat != null ? ` · ${Math.max(1, Math.round(km(sted, p)))} km fra dig` : "";
       sendt += await send([p.id], { title, body: body + afstand, tag: `heli-${id}`, url: h ? `./?h=${h.id}` : "./" });
     }
   }
