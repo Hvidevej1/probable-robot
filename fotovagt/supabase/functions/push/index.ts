@@ -261,13 +261,14 @@ async function heliLandet(id: string) {
   }
   if (b.sted_type === "felt") {
     const { data: h } = b.haendelse_id ? await db.from("haendelser").select("id, titel").eq("id", b.haendelse_id).single() : { data: null };
-    // Signalet forsvandt i fart (helikopter5.sql): sidst kendte punkt er ikke landingsstedet – nævn byen fremme på kursen
-    const title = b.mod_by ? `🚁 ${navn} formentlig landet ved ${b.mod_by}` : `🚁 ${navn} landet ved ${b.sted || "ukendt sted"}`;
-    const tabt = b.mod_by
-      ? ` – signalet forsvandt ved ${b.sted || "ukendt sted"} på vej mod ${b.mod_retning}; ${b.mod_by} ligger ${String(b.mod_km).replace(".", ",")} km fremme`
+    // Signalet forsvandt mens den fløj hurtigt (helikopter6.sql): landingsstedet kendes ikke – sig det, gæt ikke
+    const tabt = b.anslaaet && (b.sidst_kt ?? 0) >= 60;
+    const title = tabt ? `📡 ${navn}: signal tabt ved ${b.sted || "ukendt sted"}` : `🚁 ${navn} landet ved ${b.sted || "ukendt sted"}`;
+    const hvordan = tabt
+      ? ` – i ${Math.round(b.sidst_kt)} kt${b.sidst_ft != null ? ` og ${b.sidst_ft} ft` : ""}${b.mod_retning ? ` på vej mod ${b.mod_retning}` : ""}; landingsstedet kendes ikke`
       : b.anslaaet ? " (anslået – signalet forsvandt lavt)" : "";
-    const body = `Kl. ${klok(b.tid)}${tabt}${h ? ` · ved ${h.titel}` : ""}`;
-    const sted = b.mod_by && b.mod_lat != null ? { lat: b.mod_lat, lon: b.mod_lon } : b;
+    const body = `Kl. ${klok(b.tid)}${hvordan}${h ? ` · ved ${h.titel}` : ""}`;
+    const sted = b;
     sendt += await send(kontor, { title, body, tag: `heli-${id}`, url: h ? `./kontor.html?h=${h.id}` : "./kontor.html" });
     const foto = (folk ?? []).filter((p) => p.rolle === "foto" && !kontor.includes(p.id)
       && (p.heli_push || (p.status === "ledig" && p.lat != null && sted.lat != null && km(sted, p) <= HELI_RADIUS_KM)));

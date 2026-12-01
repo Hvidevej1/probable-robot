@@ -2,7 +2,7 @@
 -- ADS-B-dækningen er dårlig i lav højde. DOC03 forsvandt 1/12 kl. 21.54 syd for Ikast i 1.000 ft og 155 kt
 -- med kurs nord og landede ved Nordre Skole i Ikast – men blev registreret som "landet" ved Dørslundvej
 -- (sidst kendte punkt). Når signalet forsvinder i fart (>= 60 kt), finder vi nu første by af en vis størrelse
--- fremme på kursen og gemmer den som "mod_by". Kør heli-byer-data.sql bagefter.
+-- fremme på kursen og gemmer den som "mod_by". AFLØST af helikopter6.sql (by-gættet var for usikkert).
 
 create table if not exists heli_byer (
   navn text not null, lat double precision not null, lon double precision not null, indb int,
