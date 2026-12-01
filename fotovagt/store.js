@@ -409,7 +409,7 @@ function supabaseBackend() {
     },
     gemPush: s => rpc('gem_push', { ep: s.endpoint, nøgle: s.keys.p256dh, hemmelig: s.keys.auth, enhed: enhedNavn() }),
     // Enheder med push for den, der er logget ind (id = sha256 af adressen)
-    minePush: () => rpc('mine_push'),
+    async minePush() { const { data, error } = await sb.rpc('mine_push'); if (error) throw new Error(error.message); return data || []; },
     fjernPush: id => rpc('fjern_push', { id }),
     sletPush: endpoint => rpc('slet_push', { ep: endpoint }),
     async testPush() {
