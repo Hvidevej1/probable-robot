@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.58 | Rettet: på telefon gik kontorets hændelses- og fotografkolonne ud over højre kant (fotografpanelets knapper gjorde kolonnen 445 px på en 390 px skærm), så tekst blev skåret af. Kolonnen følger nu skærmbredden, og knapperne bryder om. |
 | 15.57 | Sekundære hændelser: forsyningsbrud (vand/varme/el – ikke gasledningsbrud fra beredskabet) og nødalarmer ("Mød på brandstationen") står i deres egen sammenfoldelige liste nederst på kontoret, tæller ikke med i "Nye", giver ingen lyd, ingen push til fotograferne og ingen tilbud. Fotografer ser dem kun, hvis kontoret giver dem opgaven. Rettet: Værktøjer-menuen gik ud over højre kant på telefon. |
 | 15.56 | Lægehelikopterens tur forstås ud fra, hvor den lander: 🚑 mark/vej = ulykkessted (push "DOC03 landet ved …", også når den omdirigeres på vej hjem), 🏥 hospital efter et ulykkessted = patient fløjet (push "DOC03 fløj patient fra Holsted til Sydvestjysk Sygehus Esbjerg" og linje på hændelsens tidslinje – kan bruges i nyheden), 🏠 base eller hospital uden ulykkessted (patienttransport) = ingen push. Push ved letning er fjernet. Hospitaler fra OpenStreetMap (218), baser kendte + lært. Landinger kobles kun til hændelser inden for 5 km. Helikopterfanen viser ulykkessted/hospital/base og patientflyvninger. |
 | 15.55 | Rettet: "Enheder med push" viste fejlen "undefined is not an object" i stedet for listen. |

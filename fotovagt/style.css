@@ -955,3 +955,11 @@ dialog.heli-ark .ark-indhold { max-width: 1000px; }
 .sek-liste .tæller { background: var(--flade3, #ddd); color: var(--tekst); border-radius: 99px; padding: 1px 8px; font-size: .8rem; }
 .sek-liste .h-kort { box-shadow: none; }
 .sek-liste .h-kort::before { background: var(--offline); }
+/* Telefon/iPad på højkant: kolonnen må aldrig blive bredere end skærmen (fotografpanelets knapper skubbede alt ud) */
+@media (max-width: 899px) {
+  .kontor-grid { grid-template-columns: minmax(0, 1fr); }
+  .kontor-grid > .panel { min-width: 0; }
+  .panel-top { flex-wrap: wrap; }
+  .panel-knapper { flex-wrap: wrap; }
+  .logbog li { overflow-wrap: anywhere; }
+}
