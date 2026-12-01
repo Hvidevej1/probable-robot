@@ -887,7 +887,41 @@ const BEREDSKAB_TLF = {
   'Sydøstjyllands Brandvæsen': [['Hovednummer', '76 29 27 70']],
   'Nordjyllands Beredskab': [['Hovednummer', '70 15 15 14']],
 };
-for (const b of BEREDSKABER) b.tlf = BEREDSKAB_TLF[b.navn] || [];
+// Kommunerne hvert beredskab dækker (beredskabernes planer, ejerstrategier og kommunernes dagsordener) – så
+// telefonlisten rammer det rigtige beredskab ved søgning på by, postnummer eller kommune
+const BEREDSKAB_KOMMUNER = {
+  'Hovedstadens Beredskab': 'Albertslund Brøndby Dragør Frederiksberg Glostrup Hvidovre København Rødovre',
+  'Beredskab Øst': 'Ballerup Gentofte Gladsaxe Herlev Lyngby-Taarbæk',
+  'Beredskab 4K': 'Greve Høje-Taastrup Ishøj Vallensbæk',
+  'Frederiksborg Brand & Redning': 'Egedal Frederikssund Furesø Halsnæs Hillerød',
+  'Nordsjællands Brandvæsen': 'Allerød Fredensborg Hørsholm Rudersdal',
+  'Helsingør Kommunes Beredskab': 'Helsingør',
+  'Gribskov Beredskab': 'Gribskov',
+  'Tårnby Brandvæsen': 'Tårnby',
+  'Bornholms Brandvæsen': 'Bornholm',
+  'Roskilde Brandvæsen': 'Roskilde',
+  'Vestsjællands Brandvæsen': 'Holbæk Kalundborg Odsherred',
+  'Slagelse Brand og Redning': 'Slagelse Sorø',
+  'Midt- og Sydsjællands Brand & Redning': 'Faxe Næstved Ringsted Vordingborg',
+  'Lolland-Falster Brandvæsen': 'Lolland Guldborgsund',
+  'Brand & Redning Køge': 'Køge Solrød',
+  'Brand & Redning Stevns': 'Stevns',
+  'Lejre Brandvæsen': 'Lejre',
+  'Beredskab Fyn': 'Assens Faaborg-Midtfyn Kerteminde Langeland Nordfyns Nyborg Odense Svendborg Ærø',
+  'TrekantBrand': 'Billund Fredericia Kolding Middelfart Vejen',
+  'Vejle Brandvæsen': 'Vejle',
+  'Sydvestjysk Brandvæsen': 'Esbjerg Fanø Varde',
+  'Brand & Redning Sønderjylland': 'Aabenraa Haderslev Tønder',
+  'Beredskab Sønderborg': 'Sønderborg',
+  'Østjyllands Brandvæsen': 'Aarhus Odder Samsø Skanderborg',
+  'Beredskab & Sikkerhed': 'Favrskov Norddjurs Randers Syddjurs',
+  'Midtjysk Brand & Redning': 'Silkeborg Viborg',
+  'Brand & Redning MidtVest': 'Herning Ikast-Brande Ringkøbing-Skjern',
+  'Nordvestjyllands Brandvæsen': 'Holstebro Lemvig Skive Struer',
+  'Sydøstjyllands Brandvæsen': 'Hedensted Horsens',
+  'Nordjyllands Beredskab': 'Aalborg Brønderslev Frederikshavn Hjørring Jammerbugt Læsø Mariagerfjord Morsø Rebild Thisted Vesthimmerland',
+};
+for (const b of BEREDSKABER) { b.tlf = BEREDSKAB_TLF[b.navn] || []; b.kommuner = BEREDSKAB_KOMMUNER[b.navn] || ''; }
 
 // Politikredsene: kredsens nummer (politi.dk, "Kontakt politikreds") og pressetelefon/vagtchef (kredsens pressekontaktside)
 export const POLITI = [
@@ -1485,9 +1519,9 @@ export function åbnTelefonliste() {
   if (!dlg) {
     dlg = document.createElement('dialog'); dlg.id = 'dlg-tlfliste'; dlg.className = 'ark';
     const række = (x, type) => `<div class="tlf-række" data-type="${type}" data-region="${esc(x.region || '')}"
-        data-søg="${esc(lav([x.navn, x.region, x.tekst, type === 'politi' ? POLITI_KOMMUNER[x.navn] : '', ...x.tlf.flat(), ...x.tlf.map(t => t[1].replace(/\s/g, ''))].join(' ')))}">
+        data-søg="${esc(lav([x.navn, x.region, x.tekst, type === 'politi' ? POLITI_KOMMUNER[x.navn] : x.kommuner, ...x.tlf.flat(), ...x.tlf.map(t => t[1].replace(/\s/g, ''))].join(' ')))}">
         <b>${esc(x.navn)}</b>${x.region ? ` <small>${esc(x.region)}</small>` : ''}
-        ${type === 'politi' && POLITI_KOMMUNER[x.navn] ? `<small class="tlf-område">${esc(POLITI_KOMMUNER[x.navn].split(' ').join(', '))}</small>` : ''}
+        ${(type === 'politi' ? POLITI_KOMMUNER[x.navn] : x.kommuner) ? `<small class="tlf-område">${esc((type === 'politi' ? POLITI_KOMMUNER[x.navn] : x.kommuner).split(' ').join(', '))}</small>` : ''}
         <div>${tlfLinks(x.tlf)}</div></div>`;
     dlg.innerHTML = `<div class="ark-indhold">
       <div class="ark-top"><h2>☎ Telefonliste</h2><button class="luk" data-luk-tlf aria-label="Luk">✕</button></div>
@@ -1517,11 +1551,11 @@ export function åbnTelefonliste() {
       let antal = 0;
       const direkte = r => { const t = r.dataset.søg; return t.includes(q) || (/^\d{3,}$/.test(tal) && t.includes(tal)) || kommuner.some(k => t.includes(k)); };
       // Beredskabet for området uden offentligt nummer (fx Bornholm): så vises ikke andre beredskaber i regionen
-      const udenNr = kommuner.length ? BEREDSKABER.filter(b => !b.tlf.length && kommuner.some(k => lav(`${b.navn} ${b.tekst || ''}`).includes(k))) : [];
+      const udenNr = kommuner.length ? BEREDSKABER.filter(b => !b.tlf.length && kommuner.some(k => lav(`${b.navn} ${b.kommuner} ${b.tekst || ''}`).includes(k))) : [];
       const brandFundet = rækker.some(r => r.dataset.type === 'brand' && direkte(r)) || udenNr.length;
       for (const r of rækker) {
         const d = direkte(r);
-        // Intet beredskab med kommunen i beskrivelsen: vis dem i samme region (markeret "samme region")
+        // Intet beredskab dækker kommunen (bør ikke ske): vis dem i samme region (markeret "samme region")
         const iRegion = !d && !brandFundet && r.dataset.type === 'brand' && regioner.has(r.dataset.region);
         r.hidden = !d && !iRegion; r.classList.toggle('tlf-region', iRegion);
         if (!r.hidden) antal++;

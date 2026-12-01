@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.62 | Telefonlisten viser hvilke kommuner hvert beredskab dækker (alle 98 kommuner fordelt på de 30 beredskaber), så søgning på by/postnummer rammer det rigtige beredskab direkte i stedet for "samme region". Beredskaber uden offentligt nummer (fx Bornholm, Beredskab 4K) nævnes for deres kommuner. Vesthimmerland stavet ens i postnummerdata. |
 | 15.61 | Telefonlisten (☎ på kortet) er søgbar: skriv en by, et postnummer, en kommune, et navn eller et nummer. "Stoholm"/"7850" giver Viborg Kommune → Midt- og Vestjyllands Politi og Midtjysk Brand & Redning. Politikredsene viser deres kommuner. Findes beredskabet ikke direkte, vises beredskaberne i samme region markeret "samme region". |
 | 15.60 | Sammenlægning: 1-1-2 Århus-meldinger med adressen i små bogstaver og husnummer med mellemrum ("bymosevej 55 a 8210 aarhus v") får nu adressen "Bymosevej 55A, 8210 Aarhus V", og datoen foran ("01-12 26") fjernes – så de lægges sammen med Mast-meldingen om samme alarm. Mast-adresser i små bogstaver skrives pænt. "Eftersyn" får kategorien Brand. Kortet: Station Stoholm og Station Karup (Midtjysk Brand & Redning) tilføjet, Falck Viborg flyttet til ambulance; stationer, der var lært forkert som nærmeste station i en anden by (fx Stoholm = Falck Skive), er ryddet op. |
 | 15.59 | Rettet: på telefon lå helikopterfanen og nyhedsvinduet skævt (klos op ad venstre kant med tomt felt til højre). De fylder nu hele bredden som de andre vinduer. |
