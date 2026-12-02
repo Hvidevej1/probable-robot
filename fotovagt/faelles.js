@@ -292,18 +292,32 @@ export function heliVisPåKort(x) {
   return min <= 8;                       // kun frisk luft
 }
 // DOC/CHXE er stabile flådenavne. SHW… er midlertidige missionskaldesignaler → kun som ekstra.
+// Flådekort (hex/reg → Doc) så SHW-landinger stadig får DOC som hovednavn + reg.
+const HELI_FLÅDE = {
+  '478cc8': 'DOC03', 'ln-ots': 'DOC03', 'LN-OTS': 'DOC03',
+  '47be9c': 'DOC02', 'ln-oum': 'DOC02', 'LN-OUM': 'DOC02',
+  '47bdea': 'DOC04', 'ln-oun': 'DOC04', 'LN-OUN': 'DOC04',
+  '478de3': 'DOC05', 'ln-otq': 'DOC05', 'LN-OTQ': 'DOC05',
+  '3e0ff4': 'CHXE5', 'd-hxfw': 'CHXE5', 'D-HXFW': 'CHXE5',
+};
+export function heliErDocKald(k) { return /^(DOC0\d|CHXE\d*)$/i.test(String(k || '').trim()); }
 export function heliErMissionKald(k) { return /^SHW/i.test(String(k || '').trim()); }
+export function heliDocFraFlåde(x) {
+  const hex = String(x?.hex || '').trim().toLowerCase();
+  const reg = String(x?.reg || '').trim();
+  return HELI_FLÅDE[hex] || HELI_FLÅDE[reg] || HELI_FLÅDE[reg.toLowerCase()] || null;
+}
+/** Hovednavn = Doc, efterfulgt af reg.nr. SHW kun som missionskald. */
 export function heliVisNavn(x) {
   const kald = String(x?.kaldesignal || '').trim();
-  const reg = String(x?.reg || '').trim();
-  if (/^DOC0\d$/i.test(kald) || /^CHXE\d*$/i.test(kald)) {
-    return { hoved: kald.toUpperCase(), ekstra: heliErMissionKald(reg) ? null : (reg || null), mission: null };
-  }
-  if (heliErMissionKald(kald)) {
-    return { hoved: reg || 'Akutlægehelikopter', ekstra: null, mission: kald.toUpperCase() };
-  }
-  if (kald) return { hoved: kald, ekstra: reg && reg !== kald ? reg : null, mission: null };
-  return { hoved: reg || x?.hex || 'Helikopter', ekstra: null, mission: null };
+  const regRå = String(x?.reg || '').trim();
+  const reg = heliErMissionKald(regRå) ? '' : regRå;
+  const mission = heliErMissionKald(kald) ? kald.toUpperCase() : null;
+  const doc = heliErDocKald(kald) ? kald.toUpperCase() : heliDocFraFlåde(x);
+  if (doc) return { hoved: doc, ekstra: reg || null, mission };
+  if (reg) return { hoved: reg, ekstra: null, mission };
+  if (kald && !mission) return { hoved: kald, ekstra: null, mission: null };
+  return { hoved: 'Akutlægehelikopter', ekstra: null, mission };
 }
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
@@ -315,12 +329,13 @@ export function helikopterLag(kort) {
       ? (x.paa_jorden ? 'på skadested / jorden' : 'sidst set her')
       : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
     const kurs = !påSted && x.kurs != null ? ` style="--kurs:${Number(x.kurs)}deg"` : '';
-    const under = [navn.ekstra, navn.mission ? `missionskald ${navn.mission}` : null].filter(Boolean).join(' · ');
+    const pinTekst = [navn.hoved, navn.ekstra].filter(Boolean).join(' · ');
+    const under = [navn.ekstra && navn.ekstra !== navn.hoved ? navn.ekstra : null, navn.mission ? `missionskald ${navn.mission}` : null].filter(Boolean).join(' · ');
     return {
       z: 1500,
       ikon: L.divIcon({
         className: '',
-        html: `<div class="heli-pin${usikker ? ' gammel' : ''}${påSted ? ' jorden' : ''}" title="${esc(navn.hoved)}${navn.mission ? ` (${esc(navn.mission)})` : ''}"${kurs}><span>🚁</span><b>${esc(navn.hoved)}</b></div>`,
+        html: `<div class="heli-pin${usikker ? ' gammel' : ''}${påSted ? ' jorden' : ''}" title="${esc(pinTekst)}${navn.mission ? ` (${esc(navn.mission)})` : ''}"${kurs}><span>🚁</span><b>${esc(pinTekst)}</b></div>`,
         iconSize: [44, 44], iconAnchor: [22, 22],
       }),
       popup: `<b>🚁 ${esc(navn.hoved)}</b>${under ? `<br>${esc(under)}` : ''}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}${påSted ? ' · pin bliver til den letter' : ''}</small>`,
@@ -351,9 +366,10 @@ export function tegnHemsHtml() {
   const liveHtml = live.length
     ? `<div class="hems-live">${live.map(x => {
         const på = heliPåSted(x), navn = heliVisNavn(x);
-        const ekstra = [navn.ekstra, navn.mission ? `missionskald ${navn.mission}` : null].filter(Boolean).join(' · ');
+        const titel = [navn.hoved, navn.ekstra].filter(Boolean).join(' · ');
+        const ekstra = navn.mission ? `missionskald ${navn.mission}` : '';
         return `<button type="button" class="hems-kort" data-hems-live="${esc(x.hex)}">
-          <b>🚁 ${esc(navn.hoved)}</b>${ekstra ? `<small class="hems-ekstra">${esc(ekstra)}</small>` : ''}
+          <b>🚁 ${esc(titel)}</b>${ekstra ? `<small class="hems-ekstra">${esc(ekstra)}</small>` : ''}
           <span>${på ? 'På stedet' : 'I luften'} · ${heliAlderMin(x) < 1 ? 'lige nu' : siden(x.set) + ' siden'}</span>
         </button>`;
       }).join('')}</div>`
@@ -366,18 +382,19 @@ export function tegnHemsHtml() {
           : (m.sted || HELI_STED[m.sted_type] || 'Landet');
         const fra = m.fra ? ` fra ${esc(m.fra.sted || 'skadested')}` : '';
         const navn = heliVisNavn(m);
-        const mission = navn.mission ? ` <small class="hems-ekstra">(${esc(navn.mission)})</small>` : '';
+        const titel = [navn.hoved, navn.ekstra].filter(Boolean).join(' · ');
+        const mission = navn.mission ? `<small class="hems-ekstra">missionskald ${esc(navn.mission)}</small>` : '';
         return `<li class="hems-række${m.direkte ? ' presse' : ''}" data-hems-id="${m.id}">
           <button type="button" data-hems-vis="${m.id}">
             <span class="hems-tid">${klokken(m.tid)}</span>
-            <span class="hems-tekst"><b>${esc(navn.hoved)}</b>${mission} · ${esc(sted)}${fra}${m.anslaaet ? ' <i>(anslået)</i>' : ''}</span>
+            <span class="hems-tekst"><b>${esc(titel)}</b>${mission}<span>${esc(sted)}${fra}${m.anslaaet ? ' <i>(anslået)</i>' : ''}</span></span>
             ${badge}
           </button>
         </li>`;
       }).join('')}</ol>`
     : '<p class="tom">Ingen landinger det seneste døgn endnu.</p>';
   return `<div class="hems-panel">
-    <p class="hint">Live-pins på kortet: skadested bliver stående. Forældede luft-positioner skjules. Herunder ses spor og om Doc fløj <b>direkte til sygehus</b> (presse-signal om alvor). SHW-kaldesignaler vises kun som ekstra.</p>
+    <p class="hint">Live-pins på kortet: skadested bliver stående. Forældede luft-positioner skjules. Herunder ses spor og om Doc fløj <b>direkte til sygehus</b> (presse-signal om alvor). Doc + reg.nr. er hovednavn; SHW kun som ekstra.</p>
     <h3>Live nu</h3>${liveHtml}
     <h3>Landinger</h3>${misHtml}
     <p class="lille">Kilder: adsb.lol, adsb.fi · PF-Upload-landinger tæller med</p>

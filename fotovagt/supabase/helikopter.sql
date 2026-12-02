@@ -437,9 +437,19 @@ begin
   insert into heli_begivenheder (hex, kaldesignal, reg, type, tid, lat, lon, sted, kilde, haendelse_id, sted_type, behandlet)
   values (p_hex, kald, p_reg, 'landet', p_tid, v_lat, v_lon, sted, coalesce(nullif(p_app, ''), 'Pf-upload'), hid, 'felt', true);
   -- Live-pin: behold skadestedsposition indtil den letter igen
+  -- SHW… er midlertidigt missionskald: behold Doc/CHXE som kaldesignal hvis vi kender det
   insert into helikoptere (hex, kaldesignal, reg, lat, lon, paa_jorden, set, opdateret, luft)
-  values (p_hex, kald, p_reg, v_lat, v_lon, true, p_tid, now(), false)
-  on conflict (hex) do update set kaldesignal = coalesce(excluded.kaldesignal, helikoptere.kaldesignal),
+  values (p_hex,
+    case when kald ~* '^SHW' then coalesce(
+      (select h.kaldesignal from helikoptere h where h.reg = p_reg and h.kaldesignal ~* '^(DOC0|CHXE)' limit 1),
+      kald) else kald end,
+    p_reg, v_lat, v_lon, true, p_tid, now(), false)
+  on conflict (hex) do update set
+    kaldesignal = case
+      when excluded.kaldesignal ~* '^SHW' and helikoptere.kaldesignal ~* '^(DOC0|CHXE)'
+        then helikoptere.kaldesignal
+      else coalesce(excluded.kaldesignal, helikoptere.kaldesignal)
+    end,
     reg = coalesce(excluded.reg, helikoptere.reg), lat = excluded.lat, lon = excluded.lon,
     paa_jorden = true, set = excluded.set, opdateret = now(), luft = false, hoejde_ft = null, fart_kt = 0;
   insert into heli_spor (hex, kaldesignal, tid, lat, lon, paa_jorden)
