@@ -812,10 +812,22 @@ dialog.ark.bred .ark-indhold { max-width: 760px; }
 .adr-forslag .tom-forslag { color: var(--dæmpet); cursor: default; }
 .ok-tekst { color: var(--ledig-tekst); }
 .heli-pin { width: 44px; height: 44px; display: grid; place-items: center; position: relative; }
-.heli-pin span { font-size: 24px; line-height: 1; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); display: inline-block; }
+.heli-pin span { font-size: 24px; line-height: 1; filter: drop-shadow(0 1px 2px rgba(0,0,0,.5)); display: inline-block; transform: rotate(var(--kurs, 0deg)); transform-origin: center; }
 .heli-pin b { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); background: #e11d48; color: #fff; font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 6px; white-space: nowrap; }
-.heli-pin.gammel { opacity: .5; filter: grayscale(.6); }
-.heli-pin.jorden b { background: var(--offline-tekst); }
+.heli-pin.gammel { opacity: .55; filter: grayscale(.4); }
+.heli-pin.jorden b { background: #475569; }
+.hems-panel h3 { margin: 14px 0 8px; font-size: .95rem; }
+.hems-live { display: grid; gap: 8px; margin-bottom: 8px; }
+.hems-kort { text-align: left; display: grid; gap: 2px; padding: 10px 12px; background: var(--flade2); border: 1px solid var(--kant); border-radius: 12px; color: inherit; box-shadow: none; }
+.hems-kort span { color: var(--dæmpet); font-size: .85rem; }
+.hems-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.hems-række button { width: 100%; text-align: left; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; padding: 10px 12px; background: var(--flade2); border: 1px solid var(--kant); border-radius: 12px; color: inherit; box-shadow: none; }
+.hems-række.presse button { border-color: #e11d48; }
+.hems-tid { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--dæmpet); min-width: 3.2em; }
+.hems-tekst { flex: 1 1 180px; }
+.hems-badge { background: #e11d48; color: #fff; font-size: .72rem; font-weight: 800; padding: 2px 7px; border-radius: 999px; }
+.hems-fane { padding: 12px; overflow: auto; }
+.fk-gruppe .dæmpet { color: var(--dæmpet); font-size: .8rem; }
 .vejr-linje { margin: 4px 0 0; }
 .risiko { font-weight: 700; }
 .risiko.r-hoej { color: var(--fare); }

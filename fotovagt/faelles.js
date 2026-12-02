@@ -281,23 +281,138 @@ export function fotografIkon(p, migSelv = false) {
   });
 }
 
-// Lægehelikoptere ("Doc") live på kortet – positioner fra adsb.lol via databasen (helikopter.sql).
-// Viser kun helikoptere set inden for 6 timer; ældre end 15 min tegnes blege med "sidst set".
+// Lægehelikoptere ("Doc") live på kortet – positioner fra adsb.lol / adsb.fi / airplanes.live (helikopter.sql).
+// Skadesteds-landinger bliver synlige længe (op til 90 min). Forældede luft-pins skjules (ikke en destination).
+export function heliAlderMin(x) { return (Date.now() - new Date(x.set)) / 60e3; }
+export function heliPåSted(x) { return !!(x.paa_jorden || x.luft === false); }
+export function heliVisPåKort(x) {
+  if (x?.lat == null || x?.lon == null) return false;
+  const min = heliAlderMin(x);
+  if (heliPåSted(x)) return min <= 90;   // skadested / base – behold til fotografen
+  return min <= 8;                       // kun frisk luft
+}
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
-  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)');
-  const tegn = () => lag.opdater((store.state.helikoptere || []).map(x => ({ ...x, id: x.hex })), x => {
-    const min = (Date.now() - new Date(x.set)) / 60e3, gammel = min > 15;
-    const status = x.paa_jorden ? 'på jorden' : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
+  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · adsb.fi · airplanes.live');
+  const tegn = () => lag.opdater((store.state.helikoptere || []).filter(heliVisPåKort).map(x => ({ ...x, id: x.hex })), x => {
+    const min = heliAlderMin(x), påSted = heliPåSted(x), usikker = !påSted && min > 3;
+    const status = påSted
+      ? (x.paa_jorden ? 'på skadested / jorden' : 'sidst set her')
+      : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
+    const kurs = !påSted && x.kurs != null ? ` style="--kurs:${Number(x.kurs)}deg"` : '';
     return {
       z: 1500,
-      ikon: L.divIcon({ className: '', html: `<div class="heli-pin${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc(x.kaldesignal || 'Doc')}"><span>🚁</span><b>${esc(x.kaldesignal || '')}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
-      popup: `<b>🚁 Akutlægehelikopter ${esc(x.kaldesignal || '')}</b><br>${esc([x.reg, x.type].filter(Boolean).join(' · '))}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
+      ikon: L.divIcon({
+        className: '',
+        html: `<div class="heli-pin${usikker ? ' gammel' : ''}${påSted ? ' jorden' : ''}" title="${esc(x.kaldesignal || 'Doc')}"${kurs}><span>🚁</span><b>${esc(x.kaldesignal || '')}</b></div>`,
+        iconSize: [44, 44], iconAnchor: [22, 22],
+      }),
+      popup: `<b>🚁 Akutlægehelikopter ${esc(x.kaldesignal || '')}</b><br>${esc([x.reg, x.type].filter(Boolean).join(' · '))}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}${påSted ? ' · pin bliver til den letter' : ''}</small>`,
     };
   });
   store.lyt(tegn); tegn();
-  setInterval(() => { if (!document.hidden) tegn(); }, 60e3);   // "sidst set" og blegning holdes opdateret
+  setInterval(() => { if (!document.hidden) tegn(); }, 60e3);
   return lag;
+}
+
+// HEMS-dashboard: spor + missioner (scene → hospital = presse-signal)
+const HELI_STED = { felt: 'Skadested', hospital: 'Hospital', base: 'Base' };
+export function hemsMissioner(beg = store.state.heliBegivenheder || []) {
+  const landet = beg.filter(b => b.type === 'landet' && b.lat != null)
+    .sort((a, b) => new Date(b.tid) - new Date(a.tid));
+  return landet.map(b => {
+    const tilHospital = b.sted_type === 'hospital';
+    const fra = tilHospital && b.fra_begivenhed
+      ? beg.find(x => x.id === b.fra_begivenhed)
+      : null;
+    const direkte = !!(tilHospital && fra && fra.sted_type === 'felt');
+    return { ...b, fra, direkte };
+  });
+}
+export function tegnHemsHtml() {
+  const liste = hemsMissioner();
+  const live = (store.state.helikoptere || []).filter(heliVisPåKort);
+  const liveHtml = live.length
+    ? `<div class="hems-live">${live.map(x => {
+        const på = heliPåSted(x);
+        return `<button type="button" class="hems-kort" data-hems-live="${esc(x.hex)}">
+          <b>🚁 ${esc(x.kaldesignal || x.hex)}</b>
+          <span>${på ? 'På stedet' : 'I luften'} · ${heliAlderMin(x) < 1 ? 'lige nu' : siden(x.set) + ' siden'}</span>
+        </button>`;
+      }).join('')}</div>`
+    : '<p class="hint">Ingen Doc synlig lige nu (frisk luft eller skadested inden for 90 min).</p>';
+  const misHtml = liste.length
+    ? `<ol class="hems-liste">${liste.slice(0, 40).map(m => {
+        const badge = m.direkte ? '<span class="hems-badge">Scene → sygehus</span>' : '';
+        const sted = m.sted_type === 'hospital'
+          ? (m.hospital || m.sted || 'Hospital')
+          : (m.sted || HELI_STED[m.sted_type] || 'Landet');
+        const fra = m.fra ? ` fra ${esc(m.fra.sted || 'skadested')}` : '';
+        return `<li class="hems-række${m.direkte ? ' presse' : ''}" data-hems-id="${m.id}">
+          <button type="button" data-hems-vis="${m.id}">
+            <span class="hems-tid">${klokken(m.tid)}</span>
+            <span class="hems-tekst"><b>${esc(m.kaldesignal || m.reg || '')}</b> · ${esc(sted)}${fra}${m.anslaaet ? ' <i>(anslået)</i>' : ''}</span>
+            ${badge}
+          </button>
+        </li>`;
+      }).join('')}</ol>`
+    : '<p class="tom">Ingen landinger det seneste døgn endnu.</p>';
+  return `<div class="hems-panel">
+    <p class="hint">Live-pins på kortet: skadested bliver stående. Forældede luft-positioner skjules. Herunder ses spor og om Doc fløj <b>direkte til sygehus</b> (presse-signal om alvor).</p>
+    <h3>Live nu</h3>${liveHtml}
+    <h3>Landinger</h3>${misHtml}
+    <p class="lille">Kilder: adsb.lol, adsb.fi, airplanes.live · PF-Upload-landinger tæller med</p>
+  </div>`;
+}
+export function hemsSporFor(hex, fraTid, tilTid) {
+  const a = new Date(fraTid).getTime() - 5 * 60e3, b = new Date(tilTid || Date.now()).getTime() + 5 * 60e3;
+  return (store.state.heliSpor || [])
+    .filter(p => p.hex === hex && new Date(p.tid).getTime() >= a && new Date(p.tid).getTime() <= b)
+    .sort((x, y) => new Date(x.tid) - new Date(y.tid));
+}
+export function åbnHems({ kort, onZoom } = {}) {
+  let dlg = document.getElementById('dlg-hems');
+  if (!dlg) {
+    dlg = document.createElement('dialog'); dlg.id = 'dlg-hems'; dlg.className = 'ark bred';
+    dlg.innerHTML = `<div class="ark-indhold">
+      <div class="ark-top"><h2>🚁 HEMS – Doc-spor</h2><button type="button" class="luk" data-luk-hems aria-label="Luk">✕</button></div>
+      <div id="hems-indhold"></div>
+      <div id="hems-minikort" class="hems-minikort" hidden></div>
+    </div>`;
+    document.body.append(dlg);
+    dlg.addEventListener('click', e => {
+      if (e.target === dlg || e.target.closest('[data-luk-hems]')) return dlg.close();
+      const live = e.target.closest('[data-hems-live]');
+      if (live) {
+        const x = (store.state.helikoptere || []).find(h => h.hex === live.dataset.hemsLive);
+        if (x?.lat != null) {
+          dlg.close();
+          if (onZoom) onZoom(x.lat, x.lon, x);
+          else if (kort) kort.setView([x.lat, x.lon], 12);
+        }
+        return;
+      }
+      const vis = e.target.closest('[data-hems-vis]');
+      if (!vis) return;
+      const m = hemsMissioner().find(x => String(x.id) === vis.dataset.hemsVis);
+      if (!m?.lat) return;
+      const sporHex = m.fra?.hex || m.hex;
+      const sporFra = m.fra?.tid || m.tid;
+      const punkter = hemsSporFor(sporHex, sporFra, m.tid).map(p => [p.lat, p.lon]);
+      dlg.close();
+      if (onZoom) onZoom(m.lat, m.lon, m, punkter);
+      else if (kort) {
+        kort.setView([m.lat, m.lon], 11);
+        if (punkter.length > 1) L.polyline(punkter, { color: '#e11d48', weight: 3, opacity: .75 }).addTo(kort);
+      }
+    });
+  }
+  const tegn = () => { const el = dlg.querySelector('#hems-indhold'); if (el) el.innerHTML = tegnHemsHtml(); };
+  tegn();
+  const stop = store.lyt(() => { if (dlg.open) tegn(); });
+  dlg.addEventListener('close', () => stop(), { once: true });
+  dlg.showModal();
+  store.hentHeliHistorik?.().catch(() => {});
 }
 
 // Holder markører i sync med en liste uden at tegne alt forfra.
