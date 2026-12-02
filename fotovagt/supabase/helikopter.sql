@@ -1,5 +1,5 @@
 -- Fotovagt 15.42: akutlægehelikoptere (DOC) live + spor + missioner.
--- Kilder: adsb.lol (primær, ODbL), adsb.fi og airplanes.live som failover/supplement.
+-- Kilder: adsb.lol (primær, ODbL) og adsb.fi som failover/supplement.
 -- Flådeopslag på kaldesignal (DOC01–DOC09 + CHXE5) i stedet for 250 nm-trawl.
 -- Skadesteds-landinger gemmes som begivenheder; scene→hospital markeres til pressen.
 -- Med nøgle i intern.adsb_noegle: hurtigere takt når noget er i luften (kvote ~950/døgn).
@@ -109,9 +109,9 @@ create table if not exists heli_kilder (
 );
 insert into heli_kilder (id, navn, base_url) values
   (1, 'adsb.lol', 'https://api.adsb.lol/v2/callsign/'),
-  (2, 'adsb.fi', 'https://opendata.adsb.fi/api/v2/callsign/'),
-  (3, 'airplanes.live', 'https://api.airplanes.live/v2/callsign/')
+  (2, 'adsb.fi', 'https://opendata.adsb.fi/api/v2/callsign/')
 on conflict (id) do update set navn = excluded.navn, base_url = excluded.base_url;
+delete from heli_kilder where id = 3;   -- fjernet (krævede feeder)
 
 -- Bevar gammel kø-tabel til kvote (adsb.lol), synket fra kilder id=1
 create table if not exists heli_koe (
@@ -376,7 +376,7 @@ begin
       end if;
     else
       update heli_begivenheder set sted_type = 'felt', behandlet = true where id = b.id;
-      if b.tid > now() - interval '20 minutes' and b.kilde in ('adsb.lol', 'adsb.fi', 'airplanes.live') then
+      if b.tid > now() - interval '20 minutes' and b.kilde in ('adsb.lol', 'adsb.fi') then
         perform net.http_post(url := 'https://uhhfqojbbslfcivykcxx.supabase.co/functions/v1/push',
           body := jsonb_build_object('heli_landet', b.id), headers := intern_headers());
       end if;
