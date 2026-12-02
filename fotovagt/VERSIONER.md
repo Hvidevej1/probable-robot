@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.66 | Helikopter: Doc + reg.nr. er hovednavn (fx DOC05 · LN-OTQ); SHW… vises under som missionskald. Samme maskine samles på ét kort (SHW19B/D slås ikke længere op som egne helikoptere). |
 | 15.65 | Rettelse: Helikopter-fanen kunne ikke åbne i 15.64 (navnekonflikt i koden). |
 | 15.64 | Lægehelikopter: by-gættet fra 15.63 er fjernet (det var for usikkert – DOC03 blev kaldt "landet ved Egtved", mens den fløj hjem til basen i Billund). Forsvinder signalet i fart, står der nu "signal tabt i luften – landingsstedet kendes ikke" med fart, højde og retning. Ligger en kendt base lige forude på kursen (inden for 15 km), regnes det som hjemflyvning uden push. Fejl-lærte baser (Gadbjerg, Tilst) er slettet, og baser læres ikke af anslåede landinger. adsb.lol hentes nu hvert minut, når en helikopter er i luften (før hvert 2.), inden for nøglens 1.000 kald i døgnet. |
 | 15.63 | Lægehelikopter: forsvinder signalet mens helikopteren stadig flyver hurtigt (ADS-B-dækningen er dårlig i lav højde), registreres landingen ikke længere bare ved sidst kendte punkt. Første by fremme på kursen vises som "formentlig landet ved …" med fart, højde og afstand – i Helikopter-fanen og i push. Fx DOC03 1/12 kl. 21.54: signal tabt ved Dørslundvej i 155 kt på vej mod nord → Ikast 16 km fremme. |

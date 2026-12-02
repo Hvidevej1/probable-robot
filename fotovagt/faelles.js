@@ -336,18 +336,51 @@ export function fotografIkon(p, migSelv = false) {
 
 // Lægehelikoptere ("Doc") live på kortet – positioner fra adsb.lol via databasen (helikopter.sql).
 // Viser kun helikoptere set inden for 6 timer; ældre end 15 min tegnes blege med "sidst set".
-// Hvilken helikopter er det? DOC0x = de danske akutlægehelikoptere; CHXE5 = tysk-dansk Christoph Europa 5
-export const heliBeskrivelse = k => /^CHXE5$/i.test(k || '') ? 'Christoph Europa 5 – tysk akutlægehelikopter (base i Niebüll), flyver også i Sønderjylland' : 'Dansk akutlægehelikopter';
+// DOC/CHXE = stabile flådenavne. SHW… = midlertidige missionskaldesignaler → kun under Doc/reg.
+const HELI_FLÅDE = {
+  '478cc8': 'DOC03', 'ln-ots': 'DOC03', 'LN-OTS': 'DOC03',
+  '47be9c': 'DOC02', 'ln-oum': 'DOC02', 'LN-OUM': 'DOC02',
+  '47bdea': 'DOC04', 'ln-oun': 'DOC04', 'LN-OUN': 'DOC04',
+  '478de3': 'DOC05', 'ln-otq': 'DOC05', 'LN-OTQ': 'DOC05',
+  '3e0ff4': 'CHXE5', 'd-hxfw': 'CHXE5', 'D-HXFW': 'CHXE5',
+};
+export function heliErDocKald(k) { return /^(DOC0\d|CHXE\d*)$/i.test(String(k || '').trim()); }
+export function heliErMissionKald(k) { return /^SHW/i.test(String(k || '').trim()); }
+export function heliDocFraFlåde(x) {
+  const hex = String(x?.hex || '').trim().toLowerCase();
+  const reg = String(x?.reg || '').trim();
+  return HELI_FLÅDE[hex] || HELI_FLÅDE[reg] || HELI_FLÅDE[reg.toLowerCase()] || null;
+}
+/** Hovednavn = Doc (+ reg). SHW kun som missionskald under. */
+export function heliVisNavn(x) {
+  const kald = String(x?.kaldesignal || '').trim();
+  const regRå = String(x?.reg || '').trim();
+  const reg = heliErMissionKald(regRå) ? '' : regRå;
+  const mission = heliErMissionKald(kald) ? kald.toUpperCase() : null;
+  const doc = heliErDocKald(kald) ? kald.toUpperCase() : heliDocFraFlåde(x);
+  if (doc) return { hoved: doc, ekstra: reg || null, mission, nøgle: doc };
+  if (reg) return { hoved: reg, ekstra: null, mission, nøgle: reg };
+  if (kald && !mission) return { hoved: kald, ekstra: null, mission: null, nøgle: kald };
+  return { hoved: 'Akutlægehelikopter', ekstra: null, mission, nøgle: x?.hex || '?' };
+}
+export function heliNøgle(x) { return heliVisNavn(x).nøgle; }
+export const heliBeskrivelse = k => {
+  const doc = heliErDocKald(k) ? String(k).toUpperCase() : (HELI_FLÅDE[String(k || '').toLowerCase()] || k);
+  return /^CHXE5$/i.test(doc || '') ? 'Christoph Europa 5 – tysk akutlægehelikopter (base i Niebüll), flyver også i Sønderjylland' : 'Dansk akutlægehelikopter';
+};
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
   kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)');
   const tegn = () => lag.opdater((store.state.helikoptere || []).map(x => ({ ...x, id: x.hex })), x => {
     const min = (Date.now() - new Date(x.set)) / 60e3, gammel = min > 15;
+    const navn = heliVisNavn(x);
+    const pinTekst = [navn.hoved, navn.ekstra].filter(Boolean).join(' · ');
+    const under = [navn.ekstra && navn.ekstra !== navn.hoved ? navn.ekstra : null, navn.mission ? `missionskald ${navn.mission}` : null, x.type].filter(Boolean).join(' · ');
     const status = x.paa_jorden ? 'på jorden' : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
     return {
       z: 1500,
-      ikon: L.divIcon({ className: '', html: `<div class="heli-pin${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc(x.kaldesignal || 'Doc')}"><span>🚁</span><b>${esc(x.kaldesignal || '')}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
-      popup: `<b>🚁 ${esc(x.kaldesignal || '')}</b><br><small>${esc(heliBeskrivelse(x.kaldesignal))}</small><br>${esc([x.reg, x.type].filter(Boolean).join(' · '))}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
+      ikon: L.divIcon({ className: '', html: `<div class="heli-pin${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc(pinTekst)}${navn.mission ? ` (${esc(navn.mission)})` : ''}"><span>🚁</span><b>${esc(pinTekst)}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
+      popup: `<b>🚁 ${esc(navn.hoved)}</b>${under ? `<br>${esc(under)}` : ''}<br><small>${esc(heliBeskrivelse(navn.hoved))}</small><br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
     };
   });
   store.lyt(tegn); tegn();

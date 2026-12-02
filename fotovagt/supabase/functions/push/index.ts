@@ -217,11 +217,29 @@ async function kommentar(id: string) {
 
 // Lægehelikopter i luften: kontoret og ledige fotografer inden for 60 km af hvor den lettede
 const HELI_RADIUS_KM = 60;
+const HELI_FLÅDE: Record<string, string> = {
+  "478cc8": "DOC03", "ln-ots": "DOC03",
+  "47be9c": "DOC02", "ln-oum": "DOC02",
+  "47bdea": "DOC04", "ln-oun": "DOC04",
+  "478de3": "DOC05", "ln-otq": "DOC05",
+  "3e0ff4": "CHXE5", "d-hxfw": "CHXE5",
+};
+/** Doc (+ reg) som push-navn; SHW er missionskald og bruges ikke som hovedtitel. */
+function heliPushNavn(b: { kaldesignal?: string | null; reg?: string | null; hex?: string | null }) {
+  const kald = String(b.kaldesignal || "").trim();
+  const reg = String(b.reg || "").trim();
+  const doc = /^(DOC0\d|CHXE\d*)$/i.test(kald) ? kald.toUpperCase()
+    : (HELI_FLÅDE[String(b.hex || "").toLowerCase()] || HELI_FLÅDE[reg.toLowerCase()] || null);
+  if (doc) return reg && !/^SHW/i.test(reg) ? `${doc} · ${reg}` : doc;
+  if (reg && !/^SHW/i.test(reg)) return reg;
+  if (kald && !/^SHW/i.test(kald)) return kald;
+  return "Lægehelikopter";
+}
 async function heli(id: string) {
   const { data: b } = await db.from("heli_begivenheder").select("*").eq("id", id).single();
   if (!b || b.type !== "lettet" || b.push_sendt || Date.now() - new Date(b.tid).getTime() > NYLIG) return { sendt: 0 };
   await db.from("heli_begivenheder").update({ push_sendt: true }).eq("id", id);
-  const navn = b.kaldesignal || b.reg || "Lægehelikopter";
+  const navn = heliPushNavn(b);
   const kl = new Date(b.tid).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Copenhagen" });
   const fra = b.sted ? ` fra ${b.sted}` : "";
   const { data: folk } = await db.from("profiles").select("id, rolle, status, lat, lon, heli_push");
@@ -242,7 +260,7 @@ async function heliLandet(id: string) {
   const { data: b } = await db.from("heli_begivenheder").select("*").eq("id", id).single();
   if (!b || b.type !== "landet" || b.push_sendt || Date.now() - new Date(b.tid).getTime() > 20 * 60e3) return { sendt: 0 };
   await db.from("heli_begivenheder").update({ push_sendt: true }).eq("id", id);
-  const navn = b.kaldesignal || b.reg || "Lægehelikopter";
+  const navn = heliPushNavn(b);
   const klok = (t: string) => new Date(t).toLocaleTimeString("da-DK", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Copenhagen" });
   const { data: folk } = await db.from("profiles").select("id, rolle, status, lat, lon, heli_push");
   const kontor = (folk ?? []).filter((p) => p.rolle === "kontor").map((p) => p.id);
