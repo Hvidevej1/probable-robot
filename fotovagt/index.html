@@ -73,11 +73,13 @@
     <div class="faner" role="tablist">
       <button role="tab" id="fane-kort" aria-controls="kort" data-fane="kort" aria-selected="true">Kort</button>
       <button role="tab" id="fane-liste" aria-controls="liste" data-fane="liste" aria-selected="false">Hændelser <span id="antal-nye" class="tæller" hidden></span></button>
+      <button role="tab" id="fane-hems" aria-controls="hems" data-fane="hems" aria-selected="false">HEMS</button>
     </div>
 
     <main class="marken-main">
       <div id="kort" class="kort" data-panel="kort" role="tabpanel" aria-labelledby="fane-kort"></div>
       <div id="liste" class="liste" data-panel="liste" role="tabpanel" aria-labelledby="fane-liste" hidden></div>
+      <div id="hems" class="liste hems-fane" data-panel="hems" role="tabpanel" aria-labelledby="fane-hems" hidden></div>
     </main>
   </div>
 
