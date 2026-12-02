@@ -820,6 +820,7 @@ dialog.ark.bred .ark-indhold { max-width: 760px; }
 .hems-live { display: grid; gap: 8px; margin-bottom: 8px; }
 .hems-kort { text-align: left; display: grid; gap: 2px; padding: 10px 12px; background: var(--flade2); border: 1px solid var(--kant); border-radius: 12px; color: inherit; box-shadow: none; }
 .hems-kort span { color: var(--dæmpet); font-size: .85rem; }
+.hems-ekstra { font-weight: 500; color: var(--dæmpet); font-size: .82rem; }
 .hems-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .hems-række button { width: 100%; text-align: left; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; padding: 10px 12px; background: var(--flade2); border: 1px solid var(--kant); border-radius: 12px; color: inherit; box-shadow: none; }
 .hems-række.presse button { border-color: #e11d48; }

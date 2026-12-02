@@ -291,23 +291,39 @@ export function heliVisPåKort(x) {
   if (heliPåSted(x)) return min <= 90;   // skadested / base – behold til fotografen
   return min <= 8;                       // kun frisk luft
 }
+// DOC/CHXE er stabile flådenavne. SHW… er midlertidige missionskaldesignaler → kun som ekstra.
+export function heliErMissionKald(k) { return /^SHW/i.test(String(k || '').trim()); }
+export function heliVisNavn(x) {
+  const kald = String(x?.kaldesignal || '').trim();
+  const reg = String(x?.reg || '').trim();
+  if (/^DOC0\d$/i.test(kald) || /^CHXE\d*$/i.test(kald)) {
+    return { hoved: kald.toUpperCase(), ekstra: heliErMissionKald(reg) ? null : (reg || null), mission: null };
+  }
+  if (heliErMissionKald(kald)) {
+    return { hoved: reg || 'Akutlægehelikopter', ekstra: null, mission: kald.toUpperCase() };
+  }
+  if (kald) return { hoved: kald, ekstra: reg && reg !== kald ? reg : null, mission: null };
+  return { hoved: reg || x?.hex || 'Helikopter', ekstra: null, mission: null };
+}
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
   kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>');
   const tegn = () => lag.opdater((store.state.helikoptere || []).filter(heliVisPåKort).map(x => ({ ...x, id: x.hex })), x => {
     const min = heliAlderMin(x), påSted = heliPåSted(x), usikker = !påSted && min > 3;
+    const navn = heliVisNavn(x);
     const status = påSted
       ? (x.paa_jorden ? 'på skadested / jorden' : 'sidst set her')
       : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
     const kurs = !påSted && x.kurs != null ? ` style="--kurs:${Number(x.kurs)}deg"` : '';
+    const under = [navn.ekstra, navn.mission ? `missionskald ${navn.mission}` : null].filter(Boolean).join(' · ');
     return {
       z: 1500,
       ikon: L.divIcon({
         className: '',
-        html: `<div class="heli-pin${usikker ? ' gammel' : ''}${påSted ? ' jorden' : ''}" title="${esc(x.kaldesignal || 'Doc')}"${kurs}><span>🚁</span><b>${esc(x.kaldesignal || '')}</b></div>`,
+        html: `<div class="heli-pin${usikker ? ' gammel' : ''}${påSted ? ' jorden' : ''}" title="${esc(navn.hoved)}${navn.mission ? ` (${esc(navn.mission)})` : ''}"${kurs}><span>🚁</span><b>${esc(navn.hoved)}</b></div>`,
         iconSize: [44, 44], iconAnchor: [22, 22],
       }),
-      popup: `<b>🚁 Akutlægehelikopter ${esc(x.kaldesignal || '')}</b><br>${esc([x.reg, x.type].filter(Boolean).join(' · '))}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}${påSted ? ' · pin bliver til den letter' : ''}</small>`,
+      popup: `<b>🚁 ${esc(navn.hoved)}</b>${under ? `<br>${esc(under)}` : ''}<br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}${påSted ? ' · pin bliver til den letter' : ''}</small>`,
     };
   });
   store.lyt(tegn); tegn();
@@ -334,9 +350,10 @@ export function tegnHemsHtml() {
   const live = (store.state.helikoptere || []).filter(heliVisPåKort);
   const liveHtml = live.length
     ? `<div class="hems-live">${live.map(x => {
-        const på = heliPåSted(x);
+        const på = heliPåSted(x), navn = heliVisNavn(x);
+        const ekstra = [navn.ekstra, navn.mission ? `missionskald ${navn.mission}` : null].filter(Boolean).join(' · ');
         return `<button type="button" class="hems-kort" data-hems-live="${esc(x.hex)}">
-          <b>🚁 ${esc(x.kaldesignal || x.hex)}</b>
+          <b>🚁 ${esc(navn.hoved)}</b>${ekstra ? `<small class="hems-ekstra">${esc(ekstra)}</small>` : ''}
           <span>${på ? 'På stedet' : 'I luften'} · ${heliAlderMin(x) < 1 ? 'lige nu' : siden(x.set) + ' siden'}</span>
         </button>`;
       }).join('')}</div>`
@@ -348,17 +365,19 @@ export function tegnHemsHtml() {
           ? (m.hospital || m.sted || 'Hospital')
           : (m.sted || HELI_STED[m.sted_type] || 'Landet');
         const fra = m.fra ? ` fra ${esc(m.fra.sted || 'skadested')}` : '';
+        const navn = heliVisNavn(m);
+        const mission = navn.mission ? ` <small class="hems-ekstra">(${esc(navn.mission)})</small>` : '';
         return `<li class="hems-række${m.direkte ? ' presse' : ''}" data-hems-id="${m.id}">
           <button type="button" data-hems-vis="${m.id}">
             <span class="hems-tid">${klokken(m.tid)}</span>
-            <span class="hems-tekst"><b>${esc(m.kaldesignal || m.reg || '')}</b> · ${esc(sted)}${fra}${m.anslaaet ? ' <i>(anslået)</i>' : ''}</span>
+            <span class="hems-tekst"><b>${esc(navn.hoved)}</b>${mission} · ${esc(sted)}${fra}${m.anslaaet ? ' <i>(anslået)</i>' : ''}</span>
             ${badge}
           </button>
         </li>`;
       }).join('')}</ol>`
     : '<p class="tom">Ingen landinger det seneste døgn endnu.</p>';
   return `<div class="hems-panel">
-    <p class="hint">Live-pins på kortet: skadested bliver stående. Forældede luft-positioner skjules. Herunder ses spor og om Doc fløj <b>direkte til sygehus</b> (presse-signal om alvor).</p>
+    <p class="hint">Live-pins på kortet: skadested bliver stående. Forældede luft-positioner skjules. Herunder ses spor og om Doc fløj <b>direkte til sygehus</b> (presse-signal om alvor). SHW-kaldesignaler vises kun som ekstra.</p>
     <h3>Live nu</h3>${liveHtml}
     <h3>Landinger</h3>${misHtml}
     <p class="lille">Kilder: adsb.lol, adsb.fi · PF-Upload-landinger tæller med</p>
