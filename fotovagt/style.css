@@ -916,6 +916,7 @@ dialog.heli-ark .ark-indhold { max-width: 1000px; }
 .heli-kort p { margin: 4px 0; }
 .heli-navn { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .heli-navn small { color: var(--dæmpet); }
+.heli-mission { color: var(--dæmpet); font-weight: 500; margin: 2px 0 0; }
 .heli-nu .chip { display: inline-block; font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--flade2); margin-right: 4px; }
 .heli-nu .chip.luft { background: color-mix(in srgb, #e11d48 15%, var(--flade)); color: #e11d48; }
 .heli-nu .chip.jord { background: color-mix(in srgb, var(--ok, #1f9f4c) 15%, var(--flade)); }
