@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.70 | FlyItaly: DK-boks-URL + `heli_hent` tilføjer kun kaldesignaler når `base_url` ender på `/` (matcher live efter Claude Code-opsætning). |
 | 15.69 | `heli_saml` dropper ikke længere igangværende ADS-B-svar (afventer i stedet for at nulstille `req_id`). HEMS-base-seed genaktiverer ikke dubletter. |
 | 15.68 | Heli-status: flytype viser ikke længere landet/lettet. HEMS-baser: kun officielle pins (ingen «Base ved …»-dubletter). `heli_saml` dokumenteret til at samle alle `heli_kilder` (inkl. FlyItaly). |
 | 15.67 | HEMS-baser på kortet (Skive/Billund/Ringsted/Saltum + Niebüll) med hangar+helikopter-ikon; Doc↔hjembase (DOC02 Ringsted, DOC03 Billund, DOC04 Skive, DOC05 Saltum). FlyItalyADSB som ekstra kilde (`intern.flyitaly_noegle`). |
