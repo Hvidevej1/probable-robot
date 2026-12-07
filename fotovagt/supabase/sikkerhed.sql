@@ -43,3 +43,20 @@ end $$;
 revoke execute on function sikker_url() from public, anon, authenticated;
 drop trigger if exists a_sikker_url on haendelser;
 create trigger a_sikker_url before insert or update of url on haendelser for each row execute function sikker_url();
+
+-- Sikkerhedslukning (Fotovagt 15.43) -----------------------------------------------------------
+-- 6) Helikopter-kilderne (hvilke sider der hentes fra) kan kun bruges af databasen selv
+alter table heli_kilder enable row level security;
+revoke all on table heli_kilder from anon, authenticated;
+
+-- 7) Faste search_path på helikopter-hjælpefunktionerne
+alter function heli_afstand(double precision, double precision, double precision, double precision) set search_path = public;
+alter function heli_kompas(numeric) set search_path = public;
+alter function heli_kaldesignaler() set search_path = public;
+
+-- 8) Base-adressen (fotografens bopæl) er flyttet til tabellen profil_base (kun kontoret) af en anden
+--    ændring i databasen 7. dec. 2026 (migrationerne sikkerhed_luk_heli_og_base og sikkerhed_luk_profiles_kolonner).
+--    Den SQL ligger ikke i denne fil endnu. Kolonnerne base_* i profiles er tomme.
+--    Fordi appen (15.78) henter profiles med select('*'), er læsning af hele profiles åbnet igen:
+grant select on table profiles to authenticated;
+--    Skal profiles låses til bestemte kolonner, skal appen først hente med en fast kolonneliste.
