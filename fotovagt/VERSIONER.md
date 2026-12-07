@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.73 | HEMS-baser: nyt ikon – rund helipad med «H» og hus-mærke (i stedet for den flade emoji-boks). |
 | 15.72 | HEMS-baser på kortet: lys pad med rød kant og hvid ring, så de ikke forsvinder i mørkt satellitterræn. |
 | 15.71 | Bugbot #14: `helikopter7.sql` tolker `now` som sekunder (native `/v2`/FlyItaly-boks) vs ms (ADSBx), så genkørsel ikke ødelægger `heli_saml`. `helikopter8.sql` filtrerer også `heli_baser.aktiv` i `heli_klassificer` (samme som `helikopter9.sql`). |
 | 15.70 | Rettelser fra Cursor Bugbot på #12: deaktiverede HEMS-baser (`aktiv = false`, fx «Base ved Esbjerg») tæller ikke længere som base i `heli_klassificer`/`heli_saet_mod`, så felt-landinger nær dem giver push igen (`helikopter9.sql`). Demo-tilstand (`?demo`) har nu HEMS-baser og kaster ikke fejl ved kortlaget. Fra Cursor: `helikopter7.sql` bruger DK-boksen og `/`-reglen i `heli_hent`, så en genkørsel ikke nulstiller FlyItalyADSB til kaldesignal-opslag; README om nøgle og MCP. |
