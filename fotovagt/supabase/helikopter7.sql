@@ -45,16 +45,15 @@ where not exists (
   select 1 from heli_baser b where b.navn = v.navn or b.hjem_doc = v.hjem_doc
 );
 
--- Kun én aktiv base pr. hjem_doc; deaktiver lærte/dubletter
+-- Støj først; derefter én aktiv pin pr. officielt navn (laveste id) – undgå at genaktivere dubletter
+update heli_baser set aktiv = false where kilde like 'lært%' or navn ilike 'Base ved%';
+update heli_baser b set aktiv = (b.id = (
+  select min(b2.id) from heli_baser b2 where b2.navn = b.navn
+))
+where b.navn in ('Base Skive', 'Base Billund', 'Base Ringsted', 'Base Saltum', 'Base Niebüll (CHXE5)');
 update heli_baser b set aktiv = false
 where b.hjem_doc is not null
-  and b.id <> (
-    select min(b2.id) from heli_baser b2 where b2.hjem_doc = b.hjem_doc and b2.navn not ilike 'Base ved%'
-  );
-update heli_baser set aktiv = false where kilde like 'lært%' or navn ilike 'Base ved%';
--- Genaktiver de officielle (efter "Base ved"-deaktivering)
-update heli_baser set aktiv = true
-where navn in ('Base Skive', 'Base Billund', 'Base Ringsted', 'Base Saltum', 'Base Niebüll (CHXE5)');
+  and b.navn not in ('Base Skive', 'Base Billund', 'Base Ringsted', 'Base Saltum', 'Base Niebüll (CHXE5)');
 
 alter table intern add column if not exists flyitaly_noegle text;
 
@@ -159,10 +158,17 @@ declare
   r record; a jsonb; n int := 0; nu timestamptz; gl helikoptere; ac jsonb;
 begin
   for r in
-    select q.id, q.navn, q.req_id, s.status_code, s.content
+    select q.id, q.navn, q.req_id, q.sendt, s.status_code, s.content
       from heli_kilder q left join net._http_response s on s.id = q.req_id
      where q.req_id is not null
   loop
+    -- Svar endnu ikke klar (heli_hent + separat saml-cron kører begge hvert minut)
+    if r.status_code is null then
+      if r.sendt is not null and r.sendt < now() - interval '45 seconds' then
+        update heli_kilder set req_id = null, fejl = 'timeout / intet svar' where id = r.id;
+      end if;
+      continue;
+    end if;
     if r.status_code is distinct from 200 or r.content is null then
       update heli_kilder set req_id = null, fejl = 'HTTP ' || coalesce(r.status_code::text, 'intet svar') where id = r.id;
       continue;
