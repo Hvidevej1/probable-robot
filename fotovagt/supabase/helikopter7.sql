@@ -178,9 +178,11 @@ begin
     begin
       ac := r.content::jsonb->'ac';
       if ac is null then ac := '[]'::jsonb; end if;
+      -- ADSBx-kompatible stier giver now i ms; native /v2 (fx FlyItaly-boks) i sekunder
       nu := case
-        when (r.content::jsonb->>'now') ~ '^\d+$' then to_timestamp(((r.content::jsonb->>'now')::numeric) / 1000)
-        else now()
+        when (r.content::jsonb->>'now') !~ '^\d+(\.\d+)?$' then now()
+        when (r.content::jsonb->>'now')::numeric > 1e11 then to_timestamp(((r.content::jsonb->>'now')::numeric) / 1000)
+        else to_timestamp((r.content::jsonb->>'now')::numeric)
       end;
       for a in select x from jsonb_array_elements(ac) x loop
         if heli_gem_fly(a, nu, r.navn) then n := n + 1; end if;
