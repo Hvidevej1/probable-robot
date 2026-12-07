@@ -276,6 +276,15 @@ function supabaseBackend() {
       if (a) { a.haendelse_id = haendelse; a.koblet = haendelse ? 'manuel' : null; }
       ændret();
     },
+    // Opret hændelse direkte fra en nyhedsartikel (kontoret)
+    async egenNyhed(artikel) {
+      const { data, error } = await sb.rpc('nyhed_egen_haendelse', { artikel });
+      if (error) throw new Error(error.message);
+      const a = (state.nyheder || []).find(x => x.id === artikel);
+      if (a) { a.haendelse_id = data; a.koblet = 'egen'; }
+      ændret();
+      return data;
+    },
     async sammenForslag() {
       const { data, error } = await sb.rpc('sammen_forslag');
       if (error) throw new Error(error.message);
@@ -788,6 +797,20 @@ function demoBackend() {
       a.haendelse_id = haendelse; a.koblet = haendelse ? 'manuel' : null;
       const h = haendelse && H(haendelse); if (h) h.nyheder = [...(h.nyheder || []), { url: a.url, titel: a.titel, tid: a.udgivet }];
       state.nyheder = db.nyheder;
+    }),
+    egenNyhed: kør(artikel => {
+      kontor();
+      const a = (db.nyheder || []).find(x => x.id === artikel); if (!a) throw new Error('Nyheden findes ikke');
+      const hid = uid();
+      db.haendelser.unshift({
+        id: hid, oprettet: nu(), kilde: 'nyhed', titel: a.titel,
+        tekst: `${a.resume || ''}\n\nLæs mere: ${a.url}`.trim(), adresse: null,
+        kategori: a.kategori || 'Andet', url: a.url, app: a.kilde, cirka: true, status: 'ny', offentlig: true, nyheder: [{ url: a.url, titel: a.titel, tid: a.udgivet }],
+      });
+      a.haendelse_id = hid; a.koblet = 'egen';
+      state.nyheder = db.nyheder;
+      log(hid, `oprettede hændelsen fra nyhed (${a.kilde})`);
+      return hid;
     }),
     // Demo: et par stationer, så filteret kan prøves
     async hentStationer() {
