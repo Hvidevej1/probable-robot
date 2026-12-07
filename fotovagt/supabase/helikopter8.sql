@@ -122,10 +122,17 @@ declare
   r record; a jsonb; n int := 0; nu timestamptz; gl helikoptere; ac jsonb;
 begin
   for r in
-    select q.id, q.navn, q.req_id, s.status_code, s.content
+    select q.id, q.navn, q.req_id, q.sendt, s.status_code, s.content
       from heli_kilder q left join net._http_response s on s.id = q.req_id
      where q.req_id is not null
   loop
+    -- Svar stadig undervejs: vent (Cursor 20261207201600), giv op efter 45 sek.
+    if r.status_code is null then
+      if r.sendt is not null and r.sendt < now() - interval '45 seconds' then
+        update heli_kilder set req_id = null, fejl = 'timeout / intet svar' where id = r.id;
+      end if;
+      continue;
+    end if;
     if r.status_code is distinct from 200 or r.content is null then
       update heli_kilder set req_id = null, fejl = 'HTTP ' || coalesce(r.status_code::text, 'intet svar') where id = r.id;
       continue;
