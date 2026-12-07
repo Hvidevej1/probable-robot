@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.69 | HEMS: kendte Doc-maskiner genkendes på hex, også med SHW-missionskald eller uden kaldesignal (alle kilder). FlyItalyADSB kan køre som ét boksopslag over Danmark (`helikopter8.sql`), `now` i sekunder forstås, og felt-landinger fra FlyItalyADSB giver push. Kildeangivelse CC BY-SA 4.0. |
 | 15.68 | Heli-status: flytype viser ikke længere landet/lettet. HEMS-baser: kun officielle pins (ingen «Base ved …»-dubletter). `heli_saml` dokumenteret til at samle alle `heli_kilder` (inkl. FlyItaly). |
 | 15.67 | HEMS-baser på kortet (Skive/Billund/Ringsted/Saltum + Niebüll) med hangar+helikopter-ikon; Doc↔hjembase (DOC02 Ringsted, DOC03 Billund, DOC04 Skive, DOC05 Saltum). FlyItalyADSB som ekstra kilde (`intern.flyitaly_noegle`). |
 | 15.66 | Helikopter: Doc + reg.nr. er hovednavn (fx DOC05 · LN-OTQ); SHW… vises under som missionskald. Samme maskine samles på ét kort (SHW19B/D slås ikke længere op som egne helikoptere). |

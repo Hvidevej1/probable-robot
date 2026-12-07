@@ -389,7 +389,7 @@ export const heliBeskrivelse = k => {
 };
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
-  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> · <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a>');
+  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> · <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a> (CC BY-SA 4.0)');
   const tegn = () => lag.opdater((store.state.helikoptere || []).map(x => ({ ...x, id: x.hex })), x => {
     const min = (Date.now() - new Date(x.set)) / 60e3, gammel = min > 15;
     const navn = heliVisNavn(x);
