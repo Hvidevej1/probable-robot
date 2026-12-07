@@ -221,8 +221,9 @@ end $$;
 revoke execute on function heli_kendt_kald(text), heli_gem_fly(jsonb, timestamptz, text), heli_hent(), heli_saml(), heli_klassificer()
   from public, anon, authenticated;
 
--- Valgfrit: FlyItalyADSB som ét boksopslag over Danmark + Niebüll i stedet for kaldesignaler.
+-- FlyItalyADSB som ét boksopslag over Danmark + Niebüll i stedet for kaldesignaler (slået til 7/12-2026).
 -- Fanger også maskiner uden DOC-kaldesignal. Halv diagonal ca. 310 km (Free-planen tillader 500 km).
--- update heli_kilder set base_url = 'https://api.flyitalyadsb.com/v2/box/54.4/57.9/7.8/15.4' where navn = 'FlyItalyADSB';
+-- Testet: ca. 45 fly / 38 KB pr. kald om aftenen.
+update heli_kilder set base_url = 'https://api.flyitalyadsb.com/v2/box/54.4/57.9/7.8/15.4' where navn = 'FlyItalyADSB';
 -- Tilbage til kaldesignaler:
 -- update heli_kilder set base_url = 'https://api.flyitalyadsb.com/api/aircraft/v2/callsign/' where navn = 'FlyItalyADSB';

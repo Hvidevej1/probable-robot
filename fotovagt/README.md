@@ -357,5 +357,5 @@ Bygget efter `fotovagt-forslag/IMPLEMENTERING.md` (trin 2–6). Appens arbejdsga
 - **adsb.lol-nøgle**: Supabase → SQL Editor: `update intern set adsb_noegle = '<nøglen>' where id = 1;` – så hentes helikopterne oftere.
 - **FlyItalyADSB-nøgle** (ekstra dækning, fx Skive): `update intern set flyitaly_noegle = '<nøglen>' where id = 1;` – nøgle fra https://flyitalyadsb.com/data/api/ . Uden nøgle springes kilden over.
   - **15.69** (`supabase/helikopter8.sql`, kør efter `helikopter7.sql`): helikoptere med SHW-missionskald eller uden kaldesignal genkendes på kendt hex. Tjek kilden: `select navn, sidst_ok, fejl, kald_antal from heli_kilder order by id;` (`HTTP 401` = forkert nøgle, `403` = for stort område, `429` = for mange kald).
-  - Valgfrit boksopslag over hele Danmark (alle Doc-maskiner i ét kald, ca. 43.000 kald/md. mod Free-planens 300.000): `update heli_kilder set base_url = 'https://api.flyitalyadsb.com/v2/box/54.4/57.9/7.8/15.4' where navn = 'FlyItalyADSB';`
+  - Boksopslag over hele Danmark er slået til (alle Doc-maskiner i ét kald, ca. 43.000 kald/md. mod Free-planens 300.000): `update heli_kilder set base_url = 'https://api.flyitalyadsb.com/v2/box/54.4/57.9/7.8/15.4' where navn = 'FlyItalyADSB';`
 - **HEMS-baser** på kortet (knap 🚁🏠): adresse + hjem-Doc. SQL: `supabase/helikopter7.sql`.
