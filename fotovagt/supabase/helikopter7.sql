@@ -6,31 +6,31 @@ alter table heli_baser add column if not exists adresse text;
 alter table heli_baser add column if not exists hjem_doc text;
 alter table heli_baser add column if not exists aktiv boolean not null default true;
 
--- Opdatér kendte baser (adresse fra Norsk Luftambulanse; hjem_doc fra ADS-B-mønster)
+-- Opdatér kun de officielle baser (ikke "Base ved … Skive"-lærte rækker)
 update heli_baser set
   navn = 'Base Skive', adresse = 'Killesmosevej 1, 7800 Skive',
   lat = 56.5502, lon = 9.1730, hjem_doc = 'DOC04', kilde = 'nlaas.no', aktiv = true
-where navn ilike '%Skive%';
+where navn in ('Base Skive', 'Base Skive (lufthavn)');
 
 update heli_baser set
   navn = 'Base Billund', adresse = 'Firhøjevej 20, 7190 Billund',
   lat = 55.7403, lon = 9.1518, hjem_doc = 'DOC03', kilde = 'nlaas.no', aktiv = true
-where navn ilike '%Billund%';
+where navn in ('Base Billund', 'Base Billund (lufthavn)');
 
 update heli_baser set
   navn = 'Base Ringsted', adresse = 'Haslevvej 54, 4100 Ringsted',
   lat = 55.4285, lon = 11.8125, hjem_doc = 'DOC02', kilde = 'nlaas.no', aktiv = true
-where navn ilike '%Ringsted%';
+where navn = 'Base Ringsted';
 
 update heli_baser set
   navn = 'Base Saltum', adresse = 'Ingstrupvej 46c, 9700 Brønderslev',
   lat = 57.3014, lon = 9.7599, hjem_doc = 'DOC05', kilde = 'nlaas.no', aktiv = true
-where navn ilike '%Saltum%';
+where navn = 'Base Saltum';
 
 update heli_baser set
   navn = 'Base Niebüll (CHXE5)', adresse = 'Klanxbüller Straße, 25899 Niebüll, Tyskland',
   lat = 54.7943, lon = 8.8450, hjem_doc = 'CHXE5', kilde = 'kendt', aktiv = true
-where navn ilike '%Nieb%';
+where navn ilike 'Base Niebüll%';
 
 -- Indsæt hvis en mangler (fx frisk DB)
 insert into heli_baser (navn, lat, lon, adresse, hjem_doc, kilde, aktiv)
@@ -42,11 +42,19 @@ select v.* from (values
   ('Base Niebüll (CHXE5)', 54.7943, 8.8450, 'Klanxbüller Straße, 25899 Niebüll, Tyskland', 'CHXE5', 'kendt', true)
 ) as v(navn, lat, lon, adresse, hjem_doc, kilde, aktiv)
 where not exists (
-  select 1 from heli_baser b where b.hjem_doc = v.hjem_doc or b.navn ilike '%' || split_part(v.navn, ' ', 2) || '%'
+  select 1 from heli_baser b where b.navn = v.navn or b.hjem_doc = v.hjem_doc
 );
 
--- Støjende lærte "baser" der ikke er rigtige HEMS-baser
-update heli_baser set aktiv = false where kilde like 'lært%' and hjem_doc is null;
+-- Kun én aktiv base pr. hjem_doc; deaktiver lærte/dubletter
+update heli_baser b set aktiv = false
+where b.hjem_doc is not null
+  and b.id <> (
+    select min(b2.id) from heli_baser b2 where b2.hjem_doc = b.hjem_doc and b2.navn not ilike 'Base ved%'
+  );
+update heli_baser set aktiv = false where kilde like 'lært%' or navn ilike 'Base ved%';
+-- Genaktiver de officielle (efter "Base ved"-deaktivering)
+update heli_baser set aktiv = true
+where navn in ('Base Skive', 'Base Billund', 'Base Ringsted', 'Base Saltum', 'Base Niebüll (CHXE5)');
 
 alter table intern add column if not exists flyitaly_noegle text;
 
@@ -142,3 +150,50 @@ begin
 end $$;
 
 revoke execute on function heli_hent() from public, anon, authenticated;
+
+-- heli_saml: saml svar fra ALLE aktive heli_kilder (ikke kun heli_koe/id 1).
+-- Live DB havde allerede denne variant; behold den i repo, så FlyItaly også lander i helikoptere.
+create or replace function heli_saml() returns int
+language plpgsql security definer set search_path = public as $$
+declare
+  r record; a jsonb; n int := 0; nu timestamptz; gl helikoptere; ac jsonb;
+begin
+  for r in
+    select q.id, q.navn, q.req_id, s.status_code, s.content
+      from heli_kilder q left join net._http_response s on s.id = q.req_id
+     where q.req_id is not null
+  loop
+    if r.status_code is distinct from 200 or r.content is null then
+      update heli_kilder set req_id = null, fejl = 'HTTP ' || coalesce(r.status_code::text, 'intet svar') where id = r.id;
+      continue;
+    end if;
+    begin
+      ac := r.content::jsonb->'ac';
+      if ac is null then ac := '[]'::jsonb; end if;
+      nu := case
+        when (r.content::jsonb->>'now') ~ '^\d+$' then to_timestamp(((r.content::jsonb->>'now')::numeric) / 1000)
+        else now()
+      end;
+      for a in select x from jsonb_array_elements(ac) x loop
+        if heli_gem_fly(a, nu, r.navn) then n := n + 1; end if;
+      end loop;
+      update heli_kilder set req_id = null, sidst_ok = now(), fejl = null where id = r.id;
+    exception when others then
+      update heli_kilder set req_id = null, fejl = left(sqlerrm, 200) where id = r.id;
+    end;
+  end loop;
+
+  for gl in select * from helikoptere where luft and set < now() - interval '8 minutes' and coalesce(hoejde_ft, 0) < 2000 loop
+    perform heli_begivenhed(gl.hex, gl.kaldesignal, gl.reg, 'landet', gl.set, gl.lat, gl.lon, true, 'anslået');
+    perform heli_saet_mod(e.id, gl.kurs, gl.fart_kt, gl.hoejde_ft) from heli_begivenheder e
+      where e.hex = gl.hex and e.type = 'landet' and e.anslaaet and e.tid = gl.set;
+    update helikoptere set luft = false, paa_jorden = true where hex = gl.hex;
+  end loop;
+  update helikoptere set luft = false where luft and set < now() - interval '30 minutes';
+  delete from helikoptere where set < now() - interval '6 hours';
+  delete from heli_spor where tid < now() - interval '30 days';
+  update heli_koe set req_id = null where id = 1;
+  return n;
+end $$;
+
+revoke execute on function heli_saml() from public, anon, authenticated;

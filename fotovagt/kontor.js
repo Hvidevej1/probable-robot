@@ -464,12 +464,13 @@ function tegnHelikoptere() {
   const poster = new Map();
   const tilføj = (x, felt) => {
     const n = heliVisNavn(x), k = n.nøgle;
-    const p = poster.get(k) || { nøgle: k, live: null, bv: [], missions: new Set(), type: null };
+    const p = poster.get(k) || { nøgle: k, live: null, bv: [], missions: new Set(), flytype: null };
     if (felt === 'live') p.live = x;
     else p.bv.push(x);
     if (n.mission) p.missions.add(n.mission);
     if (heliErMissionKald(x?.kaldesignal) && x.kaldesignal) p.missions.add(String(x.kaldesignal).toUpperCase());
-    p.type = p.type || x?.type || null;
+    // flytype = ICAO-type (EC45 …) – ikke begivenhedstype (landet/lettet)
+    if (felt === 'live' && x?.type && !/^(landet|lettet)$/i.test(x.type)) p.flytype = x.type;
     if (!heliErMissionKald(x?.reg) && x?.reg) p.reg = x.reg;
     poster.set(k, p);
   };
@@ -484,8 +485,9 @@ function tegnHelikoptere() {
     const missioner = [...p.missions];
     const iLuften = live && !live.paa_jorden && (Date.now() - new Date(live.set)) < 15 * 60e3 && (live.hoejde_ft || 0) >= 300;
     const h = landet?.haendelse_id ? H(landet.haendelse_id) : null;
+    const flytype = p.flytype || (live?.type && !/^(landet|lettet)$/i.test(live.type) ? live.type : null);
     return `<article class="heli-kort" style="--c:${heliFarve(p.nøgle)}">
-      <div class="heli-navn"><b>🚁 ${esc(titel)}</b><small>${esc([p.type || live?.type || landet?.type].filter(Boolean).join(' · '))}</small></div>
+      <div class="heli-navn"><b>🚁 ${esc(titel)}</b>${flytype ? `<small>${esc(flytype)}</small>` : ''}</div>
       ${navn.base ? `<p class="lille heli-base">🏠 base ${esc(navn.base)}</p>` : ''}
       ${missioner.length ? `<p class="lille heli-mission">missionskald ${esc(missioner.join(', '))}</p>` : ''}
       <p class="lille heli-hvad">${esc(heliBeskrivelse(navn.hoved))}</p>
