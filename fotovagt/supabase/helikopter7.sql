@@ -57,9 +57,10 @@ where b.hjem_doc is not null
 
 alter table intern add column if not exists flyitaly_noegle text;
 
--- FlyItalyADSB: ADS-B Exchange v2-kompatibel sti (samme JSON som adsb.lol)
+-- FlyItalyADSB: DK-boks (samme lat/lon-vindue som heli_gem_fly). Nøgle gratis via My API / Claude MCP.
+-- base_url uden trailing / = bruges som den er (boks); med / = kaldesignaler tilføjes.
 insert into heli_kilder (id, navn, base_url, aktiv)
-values (3, 'FlyItalyADSB', 'https://api.flyitalyadsb.com/api/aircraft/v2/callsign/', true)
+values (3, 'FlyItalyADSB', 'https://api.flyitalyadsb.com/v2/box/54.4/57.9/7.8/15.4', true)
 on conflict (id) do update set navn = excluded.navn, base_url = excluded.base_url, aktiv = true;
 
 -- Slå hjemmebase op for et Doc-kaldesignal / reg
@@ -111,7 +112,8 @@ begin
   perform heli_saml();
 
   for kilde in select * from heli_kilder where aktiv order by id loop
-    url := kilde.base_url || kald;
+    -- base_url der slutter på / får kaldesignalerne på; ellers bruges den som den er (fx boksopslag)
+    url := case when right(kilde.base_url, 1) = '/' then kilde.base_url || kald else kilde.base_url end;
     host := lower(substring(kilde.base_url from 'https?://([^/]+)'));
     -- Kun kendte ADS-B-værter (forhindrer nøgle-tyveri/SSRF via ændret base_url)
     if host is null or host not in (
