@@ -414,7 +414,8 @@ export function helikopterLag(kort) {
 
 // HEMS-baser på kortet (statisk lag – hangar + helikopter, blød afrunding)
 let heliBaserData = null;
-const hentHeliBaser = () => heliBaserData ||= store.hentHeliBaser().then(liste => {
+// Promise.resolve().then(...) så også en manglende/kastende backend-metode ender i .catch
+const hentHeliBaser = () => heliBaserData ||= Promise.resolve().then(() => store.hentHeliBaser()).then(liste => {
   store.state.heliBaser = liste;
   return liste;
 }).catch(() => { heliBaserData = null; return []; });
