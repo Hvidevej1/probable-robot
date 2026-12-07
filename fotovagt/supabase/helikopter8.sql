@@ -173,7 +173,7 @@ language plpgsql security definer set search_path = public as $$
 declare b heli_begivenheder; hosp text; base text; fra heli_begivenheder; n int := 0; linje text;
 begin
   for b in select * from heli_begivenheder where not behandlet and type = 'landet' and sted_req is null and lat is not null order by tid loop
-    select navn into base from heli_baser where heli_afstand(lat, lon, b.lat, b.lon) <= radius_km order by heli_afstand(lat, lon, b.lat, b.lon) limit 1;
+    select navn into base from heli_baser where aktiv and heli_afstand(lat, lon, b.lat, b.lon) <= radius_km order by heli_afstand(lat, lon, b.lat, b.lon) limit 1;
     select navn into hosp from hospitaler
      where heli_afstand(lat, lon, b.lat, b.lon) <= 0.8 and navn !~* 'privathospital|psykiatri|hospice|tandlæge|plejehjem'
      order by (id like 'node/%'), (navn ~* 'afsnit|afdeling|ambulatori|klinik for|center for'), heli_afstand(lat, lon, b.lat, b.lon) limit 1;
