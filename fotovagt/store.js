@@ -14,7 +14,7 @@ export function enhedNavn(ua = navigator.userAgent) {
     : /Windows/.test(ua) ? 'Windows' : /Mac OS X|Macintosh/.test(ua) ? 'Mac' : /CrOS/.test(ua) ? 'Chromebook' : /Linux/.test(ua) ? 'Linux' : '';
   return os ? `${b} på ${os}` : b;
 }
-const state = { haendelser: [], profiler: [], log: [], sos: [], tilbud: [], kommentarer: [], omraader: [], fotos: {}, indst: {}, helikoptere: [], varsler: [], mig: null };
+const state = { haendelser: [], profiler: [], log: [], sos: [], tilbud: [], kommentarer: [], omraader: [], fotos: {}, indst: {}, helikoptere: [], heliBaser: [], varsler: [], mig: null };
 const fejlTekst = e => (e && (e.message || e.error_description)) || String(e);
 const ændret = () => lyttere.forEach(f => f(state));
 const kodeFejl = m => /different from the old/i.test(m) ? 'Den nye adgangskode skal være forskellig fra den gamle.'
@@ -242,6 +242,14 @@ function supabaseBackend() {
         if (error) throw new Error(error.message);
         ud.push(...data); if (data.length < 1000) return ud;
       }
+    },
+    // HEMS-baser (akutlægehelikopter) med adresse og hjem-Doc
+    async hentHeliBaser() {
+      const { data, error } = await sb.from('heli_baser')
+        .select('id,navn,lat,lon,radius_km,kilde,adresse,hjem_doc,aktiv')
+        .order('navn');
+      if (error) throw new Error(error.message);
+      return (data || []).filter(b => b.aktiv !== false);
     },
     // Sammenlægning (sammenlaeg.sql): kontoret lægger to hændelser sammen; Fotovagt lærer af det
     async slaaSammen(behold, fjern) {

@@ -6,7 +6,7 @@ import {
   pushKanBruges, abonnérPush, afmeldPush, SOS_RADIUS_KM, aktiveSos, sosBoks, sosIkon, alarm, påVejTekst, nedtælling, set,
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, åbnSkiftKode,
   PRIO, prioAf, efterPrio, indsigt, indsigtHtml,
-  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml, åbnPushEnheder, erSekundær,
+  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, heliBaserLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml, åbnPushEnheder, erSekundær,
 } from './faelles.js';
 
 const pref = {
@@ -357,6 +357,7 @@ async function start() {
   $('#skift').hidden = mig.rolle !== 'kontor';   // kontoret kan skifte mellem fotografens side og sit dashboard
   kort = lavKort($('#kort'));
   stationsKontrol(kort);   // brand-, politi- og ambulancestationer + telefonliste
+  heliBaserLag(kort);      // HEMS-baser (Doc-hjembaser)
   hLag = markørLag(kort); fLag = markørLag(kort); sLag = markørLag(kort); helikopterLag(kort);
 
   // Live opdateringer: hvis teksten på min opgave (eller en ledig hændelse) bliver længere, får jeg besked

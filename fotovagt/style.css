@@ -836,6 +836,27 @@ dialog.ark.bred .ark-indhold { max-width: 760px; }
 .heli-pin b { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); background: #e11d48; color: #fff; font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 6px; white-space: nowrap; }
 .heli-pin.gammel { opacity: .5; filter: grayscale(.6); }
 .heli-pin.jorden b { background: var(--offline-tekst); }
+/* HEMS-base: hangar-pad + helikopter, blød afrunding */
+.heli-base-pin { width: 52px; height: 52px; display: grid; place-items: center; position: relative; }
+.heli-base-pin .pad {
+  width: 38px; height: 38px; border-radius: 14px;
+  background: #334155; border: 2px solid #0f172a;
+  display: grid; place-items: center; position: relative;
+  box-shadow: 0 1px 3px rgba(0,0,0,.3);
+}
+.heli-base-pin .pad::after {
+  content: ""; position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%);
+  width: 15px; height: 8px; border: 1.5px solid #94a3b8; border-bottom: none;
+  border-radius: 5px 5px 0 0; opacity: .95;
+}
+.heli-base-pin .pad > i { font-style: normal; font-size: 17px; line-height: 1; position: relative; top: -3px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
+.heli-base-pin b {
+  position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%);
+  background: #1d4ed8; color: #fff; font-size: 10px; font-weight: 800;
+  padding: 2px 7px; border-radius: 999px; white-space: nowrap;
+}
+.heli-base-kontrol { margin-top: 8px; }
+.heli-base { color: var(--dæmpet); margin: 2px 0 0; }
 .vejr-linje { margin: 4px 0 0; }
 .risiko { font-weight: 700; }
 .risiko.r-hoej { color: var(--fare); }
@@ -916,6 +937,7 @@ dialog.heli-ark .ark-indhold { max-width: 1000px; }
 .heli-kort p { margin: 4px 0; }
 .heli-navn { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .heli-navn small { color: var(--dæmpet); }
+.heli-mission { color: var(--dæmpet); font-weight: 500; margin: 2px 0 0; }
 .heli-nu .chip { display: inline-block; font-size: .75rem; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--flade2); margin-right: 4px; }
 .heli-nu .chip.luft { background: color-mix(in srgb, #e11d48 15%, var(--flade)); color: #e11d48; }
 .heli-nu .chip.jord { background: color-mix(in srgb, var(--ok, #1f9f4c) 15%, var(--flade)); }

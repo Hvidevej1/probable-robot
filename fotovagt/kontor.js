@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBeskrivelse, erSekundær, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBaserLag, heliBeskrivelse, heliVisNavn, heliNøgle, heliErMissionKald, erSekundær, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -441,8 +441,8 @@ function tegnNyheder() {
 // (adsb.lol hvert 2. minut + Pf-uploads "Lægehelikopter landet" – se supabase/helikopter2.sql)
 let heliDage = 1, heliKort = null, heliLag = null, heliData = null;
 const HELI_FARVER = ['#e11d48', '#2563eb', '#16a34a', '#d97706', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c'];
-const heliFarve = k => HELI_FARVER[(parseInt(String(k || '').replace(/\D/g, ''), 10) || 0) % HELI_FARVER.length];
-const heliNavn = b => b.kaldesignal || b.reg || b.hex;
+const heliFarve = k => HELI_FARVER[(parseInt(String(k || '').replace(/\D/g, ''), 10) || String(k || '').length) % HELI_FARVER.length];
+const heliVisTekst = b => { const n = heliVisNavn(b); return [n.hoved, n.ekstra].filter(Boolean).join(' · '); };
 // Hvor landede den? ulykkessted (mark/vej), hospital (med patient fra et ulykkessted?) eller base
 // Signalet forsvandt (ADS-B-dækningen er dårlig i lav højde): vis kun det målte – fart, højde og retning
 const tabtILuften = b => b.anslaaet && (b.sidst_kt ?? 0) >= 60;
@@ -460,20 +460,41 @@ function landingTekst(b, alle) {
 function tegnHelikoptere() {
   const dlg = $('#dlg-heli'); if (!dlg?.open || !heliData) return;
   const { begivenheder: bv, spor } = heliData;
-  // Én række pr. helikopter: live-status + seneste landing
-  const navne = [...new Set([...(S().helikoptere || []).map(x => x.kaldesignal || x.hex), ...bv.map(heliNavn)])].sort();
-  dlg.querySelector('.heli-status').innerHTML = navne.length ? navne.map(n => {
-    const live = (S().helikoptere || []).find(x => (x.kaldesignal || x.hex) === n);
-    const landet = bv.find(b => heliNavn(b) === n && b.type === 'landet');
+  // Én kort pr. maskine (Doc/reg) – SHW-missionskald samles under
+  const poster = new Map();
+  const tilføj = (x, felt) => {
+    const n = heliVisNavn(x), k = n.nøgle;
+    const p = poster.get(k) || { nøgle: k, live: null, bv: [], missions: new Set(), flytype: null };
+    if (felt === 'live') p.live = x;
+    else p.bv.push(x);
+    if (n.mission) p.missions.add(n.mission);
+    if (heliErMissionKald(x?.kaldesignal) && x.kaldesignal) p.missions.add(String(x.kaldesignal).toUpperCase());
+    // flytype = ICAO-type (EC45 …) – ikke begivenhedstype (landet/lettet)
+    if (felt === 'live' && x?.type && !/^(landet|lettet)$/i.test(x.type)) p.flytype = x.type;
+    if (!heliErMissionKald(x?.reg) && x?.reg) p.reg = x.reg;
+    poster.set(k, p);
+  };
+  for (const x of S().helikoptere || []) tilføj(x, 'live');
+  for (const b of bv) tilføj(b, 'bv');
+  const rækker = [...poster.values()].sort((a, b) => String(a.nøgle).localeCompare(String(b.nøgle), 'da'));
+  dlg.querySelector('.heli-status').innerHTML = rækker.length ? rækker.map(p => {
+    const live = p.live;
+    const landet = p.bv.filter(b => b.type === 'landet').sort((a, b) => new Date(b.tid) - new Date(a.tid))[0];
+    const navn = heliVisNavn(live || landet || { kaldesignal: p.nøgle, reg: p.reg });
+    const titel = [navn.hoved, navn.ekstra || p.reg].filter(Boolean).join(' · ');
+    const missioner = [...p.missions];
     const iLuften = live && !live.paa_jorden && (Date.now() - new Date(live.set)) < 15 * 60e3 && (live.hoejde_ft || 0) >= 300;
     const h = landet?.haendelse_id ? H(landet.haendelse_id) : null;
-    return `<article class="heli-kort" style="--c:${heliFarve(n)}">
-      <div class="heli-navn"><b>🚁 ${esc(n)}</b><small>${esc([live?.reg || landet?.reg, live?.type].filter(Boolean).join(' · '))}</small></div>
-      <p class="lille heli-hvad">${esc(heliBeskrivelse(n))}</p>
+    const flytype = p.flytype || (live?.type && !/^(landet|lettet)$/i.test(live.type) ? live.type : null);
+    return `<article class="heli-kort" style="--c:${heliFarve(p.nøgle)}">
+      <div class="heli-navn"><b>🚁 ${esc(titel)}</b>${flytype ? `<small>${esc(flytype)}</small>` : ''}</div>
+      ${navn.base ? `<p class="lille heli-base">🏠 base ${esc(navn.base)}</p>` : ''}
+      ${missioner.length ? `<p class="lille heli-mission">missionskald ${esc(missioner.join(', '))}</p>` : ''}
+      <p class="lille heli-hvad">${esc(heliBeskrivelse(navn.hoved))}</p>
       <p class="heli-nu">${iLuften ? `<span class="chip luft">I luften nu</span> ${Math.round((live.hoejde_ft || 0) * 0.3048 / 10) * 10} m · ${Math.round((live.fart_kt || 0) * 1.852)} km/t`
         : live ? `<span class="chip jord">På jorden</span> sidst set for ${siden(live.set)} siden` : `<span class="chip">Intet signal</span> ${landet ? 'står sandsynligvis på jorden' : 'i den valgte periode'}`}</p>
       ${landet ? `<p>🛬 <b>Sidst landet</b> kl. ${klokken(landet.tid)} <small>(for ${siden(landet.tid)} siden)</small><br>${esc(landet.sted || `${landet.lat?.toFixed(4)}, ${landet.lon?.toFixed(4)}`)}${landet.anslaaet ? ` <small title="Signalet forsvandt – sidst kendte position">(${tabtILuften(landet) ? 'signal tabt her' : 'anslået'})</small>` : ''}<br>${landingTekst(landet, bv)}</p>` : '<p class="lille">Ingen landing registreret i perioden.</p>'}
-      ${(p => p ? `<p class="lille">🏥 Seneste patientflyvning: kl. ${klokken(p.tid)} til <b>${esc(p.hospital)}</b></p>` : '')(bv.find(b => heliNavn(b) === n && b.sted_type === 'hospital' && b.fra_begivenhed && b !== landet))}
+      ${(pat => pat ? `<p class="lille">🏥 Seneste patientflyvning: kl. ${klokken(pat.tid)} til <b>${esc(pat.hospital)}</b></p>` : '')(p.bv.find(b => b.sted_type === 'hospital' && b.fra_begivenhed && b !== landet))}
       ${h ? `<p class="lille">🔗 Sandsynligvis til <button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button></p>` : ''}
       <div class="knap-række">${landet ? `<button class="secondary lille-knap" data-heli-vis="${landet.lat},${landet.lon}">Vis landingsstedet</button>` : ''}
         ${live ? `<button class="secondary lille-knap" data-heli-vis="${live.lat},${live.lon}" data-heli-hoved="1">Vis på hovedkortet</button>` : ''}</div>
@@ -483,26 +504,27 @@ function tegnHelikoptere() {
   if (!heliKort) { heliKort = lavKort(dlg.querySelector('.heli-kort-kort')); heliLag = L.layerGroup().addTo(heliKort); }
   heliLag.clearLayers();
   const grænser = [];
-  const pr = {}; for (const p of spor) (pr[p.kaldesignal || p.hex] ||= []).push(p);
+  const pr = {}; for (const p of spor) (pr[heliNøgle(p)] ||= []).push(p);
   for (const [n, pkt] of Object.entries(pr)) {
     // ny tur, når der er mere end 20 min mellem to positioner
     let tur = [];
     const tegnTur = () => { if (tur.length > 1) L.polyline(tur, { color: heliFarve(n), weight: 3, opacity: .75 }).bindTooltip(`🚁 ${n}`).addTo(heliLag); tur = []; };
-    pkt.forEach((p, i) => { if (i && new Date(p.tid) - new Date(pkt[i - 1].tid) > 20 * 60e3) tegnTur(); tur.push([p.lat, p.lon]); grænser.push([p.lat, p.lon]); });
+    pkt.forEach((pt, i) => { if (i && new Date(pt.tid) - new Date(pkt[i - 1].tid) > 20 * 60e3) tegnTur(); tur.push([pt.lat, pt.lon]); grænser.push([pt.lat, pt.lon]); });
     tegnTur();
   }
   for (const b of bv.filter(x => x.lat != null)) {
-    L.marker([b.lat, b.lon], { icon: L.divIcon({ className: '', html: `<div class="heli-mærke ${b.type}" style="--c:${heliFarve(heliNavn(b))}">${b.type === 'landet' ? '🛬' : '🛫'}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
-      .bindPopup(`<b>${b.type === 'landet' ? '🛬 Landet' : '🛫 Lettet'} · ${esc(heliNavn(b))}</b><br>${klokken(b.tid)} · ${new Date(b.tid).toLocaleDateString('da-DK', { day: 'numeric', month: 'short' })}<br>${esc(b.sted || '')}`).addTo(heliLag);
+    const tekst = heliVisTekst(b);
+    L.marker([b.lat, b.lon], { icon: L.divIcon({ className: '', html: `<div class="heli-mærke ${b.type}" style="--c:${heliFarve(heliNøgle(b))}">${b.type === 'landet' ? '🛬' : '🛫'}</div>`, iconSize: [28, 28], iconAnchor: [14, 14] }) })
+      .bindPopup(`<b>${b.type === 'landet' ? '🛬 Landet' : '🛫 Lettet'} · ${esc(tekst)}</b>${heliErMissionKald(b.kaldesignal) ? `<br><small>missionskald ${esc(String(b.kaldesignal).toUpperCase())}</small>` : ''}<br>${klokken(b.tid)} · ${new Date(b.tid).toLocaleDateString('da-DK', { day: 'numeric', month: 'short' })}<br>${esc(b.sted || '')}`).addTo(heliLag);
     grænser.push([b.lat, b.lon]);
   }
   setTimeout(() => { heliKort.invalidateSize(); if (grænser.length) heliKort.fitBounds(grænser, { padding: [30, 30], maxZoom: 11 }); else heliKort.setView([56.2, 10.5], 7); }, 80);
   // Historik
   const dag = d => new Date(d).toLocaleDateString('da-DK', { weekday: 'short', day: 'numeric', month: 'short' });
   dlg.querySelector('.heli-liste').innerHTML = bv.length ? `<table class="heli-tabel"><thead><tr><th>Tid</th><th>Helikopter</th><th>Hvad</th><th>Sted</th><th>Hændelse</th></tr></thead><tbody>
-    ${bv.map(b => { const h = b.haendelse_id ? H(b.haendelse_id) : null; return `<tr>
+    ${bv.map(b => { const h = b.haendelse_id ? H(b.haendelse_id) : null; const n = heliVisNavn(b); const titel = [n.hoved, n.ekstra].filter(Boolean).join(' · '); return `<tr>
       <td>${dag(b.tid)} kl. ${klokken(b.tid)}</td>
-      <td><span class="heli-prik" style="--c:${heliFarve(heliNavn(b))}"></span><b>${esc(heliNavn(b))}</b>${b.reg && b.reg !== heliNavn(b) ? ` <small>${esc(b.reg)}</small>` : ''}</td>
+      <td><span class="heli-prik" style="--c:${heliFarve(n.nøgle)}"></span><b>${esc(titel)}</b>${n.mission ? ` <small class="heli-mission">(${esc(n.mission)})</small>` : ''}</td>
       <td>${landingTekst(b, bv)}${b.anslaaet ? ' <small>(anslået)</small>' : ''}<br><small>${esc(b.kilde || '')}</small></td>
       <td>${b.lat != null ? `<button class="link" data-heli-vis="${b.lat},${b.lon}">${esc(b.sted || 'Vis på kortet')}</button>` : esc(b.sted || '')}</td>
       <td>${h ? `<button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button>` : ''}</td></tr>`; }).join('')}
@@ -995,6 +1017,7 @@ async function start() {
   $('#demo-mærke').hidden = !store.demo;
   kort = lavKort($('#kort'));
   stationsKontrol(kort);   // brand-, politi- og ambulancestationer + telefonliste
+  heliBaserLag(kort);      // HEMS-baser (Doc-hjembaser)
   hLag = markørLag(kort); fLag = markørLag(kort); sLag = markørLag(kort); helikopterLag(kort);
 
   store.lyt(s => {

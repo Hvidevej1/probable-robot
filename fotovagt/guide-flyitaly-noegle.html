@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Sådan lægger du FlyItalyADSB-nøglen ind</title>
+<style>
+  :root { --bg:#f4f5f7; --kort:#fff; --tekst:#1c1e21; --svag:#5f6670; --groen:#3ecf8e; --groen-mork:#249a68; --rod:#d64545; --gul:#fff4c2; --kode:#1e1f23; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--tekst); }
+  main { max-width:640px; margin:0 auto; padding:20px 16px 48px; }
+  h1 { font-size:1.45rem; line-height:1.25; margin:8px 0 4px; }
+  .intro { color:var(--svag); margin:0 0 20px; }
+  .trin { background:var(--kort); border-radius:14px; padding:16px; margin:0 0 16px; box-shadow:0 1px 3px rgba(0,0,0,.08); }
+  .trin h2 { font-size:1.08rem; margin:0 0 8px; display:flex; gap:10px; align-items:center; }
+  .nr { flex:none; width:28px; height:28px; border-radius:50%; background:var(--groen); color:#08311f; font-weight:700; display:grid; place-items:center; font-size:.95rem; }
+  p { margin:6px 0; }
+  .knap { display:inline-block; background:var(--groen); color:#08311f; font-weight:700; text-decoration:none; padding:10px 16px; border-radius:10px; margin:6px 0; }
+  .advarsel { background:var(--gul); border-radius:10px; padding:10px 12px; margin:10px 0 0; font-size:.94rem; }
+  /* Skærm-attrap af Supabase */
+  .skaerm { border:1px solid #d9dce1; border-radius:10px; overflow:hidden; margin:12px 0 4px; font-size:13px; }
+  .top { background:#1c1c1c; color:#ededed; padding:8px 10px; display:flex; align-items:center; gap:8px; }
+  .prik { width:9px; height:9px; border-radius:50%; background:var(--groen); }
+  .top .sti { opacity:.75; }
+  .krop { display:flex; min-height:150px; }
+  .menu { background:#232323; color:#a0a0a0; width:44px; padding:8px 0; display:flex; flex-direction:column; align-items:center; gap:12px; font-size:15px; }
+  .menu .aktiv { color:var(--groen); position:relative; }
+  .menu .aktiv::after { content:"SQL Editor"; position:absolute; left:30px; top:-3px; white-space:nowrap; background:var(--rod); color:#fff; font-size:11px; font-weight:700; padding:2px 6px; border-radius:6px; }
+  .editor { flex:1; background:var(--kode); color:#d4d4d4; padding:10px; font:12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; position:relative; }
+  .editor .ln { color:#5a5d63; display:inline-block; width:16px; }
+  .kw { color:#c586c0; } .str { color:#ce9178; } .num { color:#b5cea8; }
+  .marker { outline:2px dashed #ffd84d; outline-offset:2px; border-radius:3px; }
+  .run { position:absolute; right:10px; bottom:10px; background:var(--groen); color:#08311f; font:700 12px system-ui; padding:5px 10px; border-radius:6px; }
+  .run.peg { box-shadow:0 0 0 3px var(--rod); }
+  .resultat { background:#fafafa; border-top:1px solid #e3e5e8; padding:8px 10px; color:var(--groen-mork); font-weight:600; }
+  table { width:100%; border-collapse:collapse; font-size:12px; background:#fff; }
+  th, td { text-align:left; padding:5px 6px; border-bottom:1px solid #eceef1; }
+  th { background:#f6f7f9; color:var(--svag); font-weight:600; }
+  .ok { color:var(--groen-mork); font-weight:700; }
+  .fejl { color:var(--rod); font-weight:700; }
+  .lab { font-size:12px; color:var(--svag); margin-top:2px; }
+  .kodeblok { background:var(--kode); color:#e6e6e6; border-radius:10px; padding:12px; font:13px/1.5 ui-monospace, Menlo, monospace; white-space:pre-wrap; word-break:break-all; margin:8px 0; user-select:all; }
+  .fejltabel td:first-child { font-family:ui-monospace, Menlo, monospace; word-break:break-word; width:42%; }
+  footer { color:var(--svag); font-size:.85rem; text-align:center; margin-top:24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Sådan lægger du FlyItalyADSB-nøglen ind</h1>
+  <p class="intro">Ca. 2 minutter. Alt foregår i Supabase. Du skal ikke ændre noget i koden.</p>
+
+  <section class="trin">
+    <h2><span class="nr">1</span>Åbn SQL Editor i Fotovagt-projektet</h2>
+    <p>Tryk på knappen og log ind i Supabase, hvis du bliver bedt om det. Så lander du direkte i en ny, tom SQL-forespørgsel.</p>
+    <a class="knap" href="https://supabase.com/dashboard/project/uhhfqojbbslfcivykcxx/sql/new" target="_blank" rel="noopener">Åbn SQL Editor →</a>
+    <div class="skaerm" aria-hidden="true">
+      <div class="top"><span class="prik"></span><span>Fotovagt</span><span class="sti">/ SQL Editor / Ny forespørgsel</span></div>
+      <div class="krop">
+        <div class="menu"><span>⌂</span><span>▦</span><span class="aktiv">›_</span><span>⚙</span></div>
+        <div class="editor"><span class="ln">1</span><span style="opacity:.4">-- tomt felt, her skriver du</span></div>
+      </div>
+    </div>
+    <p class="lab">På computer: venstremenuen → ikonet <b>›_ SQL Editor</b> → <b>+ New query</b>.</p>
+  </section>
+
+  <section class="trin">
+    <h2><span class="nr">2</span>Indsæt linjen med din nøgle</h2>
+    <p>Kopiér linjen herunder ind i feltet. Erstat <b>DIN-NØGLE</b> med nøglen fra e-mailen fra FlyItalyADSB. Behold de enkelte anførselstegn <code>' '</code> om nøglen.</p>
+    <div class="kodeblok">update intern set flyitaly_noegle = 'DIN-NØGLE' where id = 1;</div>
+    <div class="skaerm" aria-hidden="true">
+      <div class="top"><span class="prik"></span><span>Fotovagt</span><span class="sti">/ SQL Editor</span></div>
+      <div class="krop">
+        <div class="menu"><span>⌂</span><span>▦</span><span style="color:var(--groen)">›_</span><span>⚙</span></div>
+        <div class="editor"><span class="ln">1</span><span class="kw">update</span> intern <span class="kw">set</span> flyitaly_noegle = <span class="str marker">'fia_8Kq…din-nøgle…'</span> <span class="kw">where</span> id = <span class="num">1</span>;
+          <span class="run">Run ▶</span>
+        </div>
+      </div>
+    </div>
+    <p class="lab">Den gule ramme viser, hvor nøglen skal stå.</p>
+    <p class="advarsel">🔒 Nøglen skal kun ind her. Sæt den ikke ind i koden, i GitHub eller i en chat, heller ikke til Claude.</p>
+  </section>
+
+  <section class="trin">
+    <h2><span class="nr">3</span>Tryk på Run</h2>
+    <p>Tryk på den grønne <b>Run</b>-knap nederst til højre (eller Ctrl/⌘ + Enter). Supabase svarer med „Success. No rows returned“. Så er nøglen gemt.</p>
+    <div class="skaerm" aria-hidden="true">
+      <div class="krop" style="min-height:70px">
+        <div class="editor"><span class="ln">1</span><span class="kw">update</span> intern <span class="kw">set</span> flyitaly_noegle = <span class="str">'••••••••'</span> …
+          <span class="run peg">Run ▶</span>
+        </div>
+      </div>
+      <div class="resultat">✓ Success. No rows returned</div>
+    </div>
+    <p class="lab">Kommer der en advarsel om „destructive operation“, kan du roligt trykke <b>Run this query</b>. Linjen ændrer kun nøglefeltet.</p>
+  </section>
+
+  <section class="trin">
+    <h2><span class="nr">4</span>Tjek efter 3–5 minutter, at det virker</h2>
+    <p>Slet linjen i feltet, indsæt denne i stedet og tryk <b>Run</b>:</p>
+    <div class="kodeblok">select navn, sidst_ok, fejl, kald_antal from heli_kilder order by id;</div>
+    <p>Rækken <b>FlyItalyADSB</b> skal have et klokkeslæt under <b>sidst_ok</b> og intet under <b>fejl</b>:</p>
+    <div class="skaerm" aria-hidden="true">
+      <table>
+        <tr><th>navn</th><th>sidst_ok</th><th>fejl</th><th>kald_antal</th></tr>
+        <tr><td>adsb.lol</td><td>21:42:00</td><td>NULL</td><td>540</td></tr>
+        <tr><td>adsb.fi</td><td>21:42:00</td><td>NULL</td><td>540</td></tr>
+        <tr style="background:#eefbf4"><td><b>FlyItalyADSB</b></td><td class="ok">21:42:00 ✓</td><td class="ok">NULL ✓</td><td>2</td></tr>
+      </table>
+    </div>
+    <p style="margin-top:12px">Står der noget under <b>fejl</b>, betyder det:</p>
+    <table class="fejltabel">
+      <tr><td class="fejl">mangler intern.flyitaly_noegle</td><td>Nøglen er ikke gemt. Gentag trin 2–3.</td></tr>
+      <tr><td class="fejl">HTTP 401</td><td>Nøglen er forkert. Tjek at hele nøglen er med, og at der ikke er mellemrum.</td></tr>
+      <tr><td class="fejl">HTTP 403</td><td>Området er for stort til din plan.</td></tr>
+      <tr><td class="fejl">HTTP 429</td><td>For mange kald. Det retter sig selv efter lidt tid.</td></tr>
+      <tr><td class="fejl">timeout / intet svar</td><td>FlyItalyADSB svarede ikke inden for 45 sekunder. Vent til næste runde.</td></tr>
+    </table>
+  </section>
+
+  <section class="trin">
+    <h2><span class="nr">✕</span>Fortryd (slå FlyItalyADSB fra)</h2>
+    <div class="kodeblok">update intern set flyitaly_noegle = null where id = 1;</div>
+  </section>
+
+  <footer>Fotovagt 15.69 · Flydata: FlyItalyADSB (flyitalyadsb.com), CC BY-SA 4.0</footer>
+</main>
+</body>
+</html>
