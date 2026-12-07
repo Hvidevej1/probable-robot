@@ -344,12 +344,28 @@ const HELI_FLÅDE = {
   '478de3': 'DOC05', 'ln-otq': 'DOC05', 'LN-OTQ': 'DOC05',
   '3e0ff4': 'CHXE5', 'd-hxfw': 'CHXE5', 'D-HXFW': 'CHXE5',
 };
+/** Doc → hjemmebase (seedet fra flyvemønstre + NLA-baser). Opdateres også fra heli_baser. */
+const HELI_HJEM = {
+  DOC02: { by: 'Ringsted', adresse: 'Haslevvej 54, 4100 Ringsted' },
+  DOC03: { by: 'Billund', adresse: 'Firhøjevej 20, 7190 Billund' },
+  DOC04: { by: 'Skive', adresse: 'Killesmosevej 1, 7800 Skive' },
+  DOC05: { by: 'Saltum', adresse: 'Ingstrupvej 46c, 9700 Brønderslev' },
+  CHXE5: { by: 'Niebüll', adresse: 'Klanxbüller Straße, 25899 Niebüll' },
+};
 export function heliErDocKald(k) { return /^(DOC0\d|CHXE\d*)$/i.test(String(k || '').trim()); }
 export function heliErMissionKald(k) { return /^SHW/i.test(String(k || '').trim()); }
 export function heliDocFraFlåde(x) {
   const hex = String(x?.hex || '').trim().toLowerCase();
   const reg = String(x?.reg || '').trim();
   return HELI_FLÅDE[hex] || HELI_FLÅDE[reg] || HELI_FLÅDE[reg.toLowerCase()] || null;
+}
+export function heliHjemBase(x) {
+  const doc = heliErDocKald(x?.kaldesignal) ? String(x.kaldesignal).toUpperCase() : heliDocFraFlåde(x);
+  if (!doc) return null;
+  const fraDb = (store.state.heliBaser || []).find(b => b.hjem_doc === doc && b.aktiv !== false);
+  if (fraDb) return { doc, by: (fraDb.navn || '').replace(/^Base\s+/i, '').replace(/\s*\(.*\)$/, ''), adresse: fraDb.adresse || HELI_HJEM[doc]?.adresse || null, lat: fraDb.lat, lon: fraDb.lon };
+  const h = HELI_HJEM[doc];
+  return h ? { doc, by: h.by, adresse: h.adresse } : null;
 }
 /** Hovednavn = Doc (+ reg). SHW kun som missionskald under. */
 export function heliVisNavn(x) {
@@ -358,33 +374,97 @@ export function heliVisNavn(x) {
   const reg = heliErMissionKald(regRå) ? '' : regRå;
   const mission = heliErMissionKald(kald) ? kald.toUpperCase() : null;
   const doc = heliErDocKald(kald) ? kald.toUpperCase() : heliDocFraFlåde(x);
-  if (doc) return { hoved: doc, ekstra: reg || null, mission, nøgle: doc };
-  if (reg) return { hoved: reg, ekstra: null, mission, nøgle: reg };
-  if (kald && !mission) return { hoved: kald, ekstra: null, mission: null, nøgle: kald };
-  return { hoved: 'Akutlægehelikopter', ekstra: null, mission, nøgle: x?.hex || '?' };
+  const hjem = heliHjemBase({ ...x, kaldesignal: doc || kald });
+  if (doc) return { hoved: doc, ekstra: reg || null, mission, nøgle: doc, base: hjem?.by || null };
+  if (reg) return { hoved: reg, ekstra: null, mission, nøgle: reg, base: hjem?.by || null };
+  if (kald && !mission) return { hoved: kald, ekstra: null, mission: null, nøgle: kald, base: null };
+  return { hoved: 'Akutlægehelikopter', ekstra: null, mission, nøgle: x?.hex || '?', base: null };
 }
 export function heliNøgle(x) { return heliVisNavn(x).nøgle; }
 export const heliBeskrivelse = k => {
   const doc = heliErDocKald(k) ? String(k).toUpperCase() : (HELI_FLÅDE[String(k || '').toLowerCase()] || k);
-  return /^CHXE5$/i.test(doc || '') ? 'Christoph Europa 5 – tysk akutlægehelikopter (base i Niebüll), flyver også i Sønderjylland' : 'Dansk akutlægehelikopter';
+  const hjem = HELI_HJEM[doc];
+  if (/^CHXE5$/i.test(doc || '')) return 'Christoph Europa 5 – tysk akutlægehelikopter (base i Niebüll), flyver også i Sønderjylland';
+  return hjem ? `Dansk akutlægehelikopter · base ${hjem.by}` : 'Dansk akutlægehelikopter';
 };
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
-  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL)');
+  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> · <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a>');
   const tegn = () => lag.opdater((store.state.helikoptere || []).map(x => ({ ...x, id: x.hex })), x => {
     const min = (Date.now() - new Date(x.set)) / 60e3, gammel = min > 15;
     const navn = heliVisNavn(x);
     const pinTekst = [navn.hoved, navn.ekstra].filter(Boolean).join(' · ');
-    const under = [navn.ekstra && navn.ekstra !== navn.hoved ? navn.ekstra : null, navn.mission ? `missionskald ${navn.mission}` : null, x.type].filter(Boolean).join(' · ');
+    const under = [
+      navn.ekstra && navn.ekstra !== navn.hoved ? navn.ekstra : null,
+      navn.base ? `base ${navn.base}` : null,
+      navn.mission ? `missionskald ${navn.mission}` : null,
+      x.type,
+    ].filter(Boolean).join(' · ');
     const status = x.paa_jorden ? 'på jorden' : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
     return {
       z: 1500,
-      ikon: L.divIcon({ className: '', html: `<div class="heli-pin${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc(pinTekst)}${navn.mission ? ` (${esc(navn.mission)})` : ''}"><span>🚁</span><b>${esc(pinTekst)}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
+      ikon: L.divIcon({ className: '', html: `<div class="heli-pin${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc(pinTekst)}${navn.base ? ` · ${esc(navn.base)}` : ''}${navn.mission ? ` (${esc(navn.mission)})` : ''}"><span>🚁</span><b>${esc(pinTekst)}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
       popup: `<b>🚁 ${esc(navn.hoved)}</b>${under ? `<br>${esc(under)}` : ''}<br><small>${esc(heliBeskrivelse(navn.hoved))}</small><br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
     };
   });
   store.lyt(tegn); tegn();
   setInterval(() => { if (!document.hidden) tegn(); }, 60e3);   // "sidst set" og blegning holdes opdateret
+  return lag;
+}
+
+// HEMS-baser på kortet (statisk lag – hangar + helikopter, blød afrunding)
+let heliBaserData = null;
+const hentHeliBaser = () => heliBaserData ||= store.hentHeliBaser().then(liste => {
+  store.state.heliBaser = liste;
+  return liste;
+}).catch(() => { heliBaserData = null; return []; });
+function heliBasePopup(b) {
+  const doc = b.hjem_doc ? esc(b.hjem_doc) : '';
+  const nav = navigationsLink({ lat: b.lat, lon: b.lon });
+  return `<div class="st-popup"><b>🚁🏠 ${esc(b.navn || 'HEMS-base')}</b>
+    ${doc ? `<br><small>Hjemmebase for <b>${doc}</b></small>` : ''}
+    ${b.adresse ? `<br>${esc(b.adresse)}` : ''}
+    <a class="knap st-nav" href="${nav}" target="_blank" rel="noopener">🧭 Navigér hertil</a></div>`;
+}
+export function heliBaserLag(kort) {
+  const lag = L.layerGroup();
+  let filter = true;
+  try { const f = JSON.parse(localStorage.getItem('fotovagt-heli-baser')); if (typeof f === 'boolean') filter = f; } catch { /* ok */ }
+  const gem = v => { try { localStorage.setItem('fotovagt-heli-baser', JSON.stringify(v)); } catch { /* ok */ } };
+  async function fyld() {
+    const liste = await hentHeliBaser();
+    lag.clearLayers();
+    for (const b of liste.filter(x => x.aktiv !== false && x.lat != null && x.lon != null)) {
+      const label = [b.hjem_doc, (b.navn || '').replace(/^Base\s+/i, '').replace(/\s*\(.*\)$/, '')].filter(Boolean).join(' · ');
+      L.marker([b.lat, b.lon], {
+        icon: L.divIcon({
+          className: '',
+          html: `<div class="heli-base-pin" title="${esc(label)}"><div class="pad"><i>🚁</i></div><b>${esc(label)}</b></div>`,
+          iconSize: [52, 52], iconAnchor: [26, 26],
+        }),
+        title: b.navn || 'HEMS-base', keyboard: false, zIndexOffset: 400,
+      }).bindPopup(() => heliBasePopup(b), { maxWidth: 280 }).addTo(lag);
+    }
+  }
+  let knap;
+  function opdater() {
+    if (filter) { lag.addTo(kort); fyld(); } else lag.remove();
+    knap?.setAttribute('aria-pressed', String(filter));
+  }
+  const Kontrol = L.Control.extend({
+    onAdd() {
+      const d = L.DomUtil.create('div', 'st-kontrol leaflet-bar heli-base-kontrol');
+      d.innerHTML = '<button type="button" data-heli-base title="Vis HEMS-baser" aria-label="Vis HEMS-baser" aria-pressed="true">🚁🏠</button>';
+      L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+      d.addEventListener('click', e => {
+        if (!e.target.closest('[data-heli-base]')) return;
+        filter = !filter; gem(filter); opdater();
+      });
+      return d;
+    },
+  });
+  knap = new Kontrol({ position: 'topright' }).addTo(kort).getContainer().querySelector('[data-heli-base]');
+  opdater();
   return lag;
 }
 

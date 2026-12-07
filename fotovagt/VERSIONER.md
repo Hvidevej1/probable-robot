@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.67 | HEMS-baser på kortet (Skive/Billund/Ringsted/Saltum + Niebüll) med hangar+helikopter-ikon; Doc↔hjembase (DOC02 Ringsted, DOC03 Billund, DOC04 Skive, DOC05 Saltum). FlyItalyADSB som ekstra kilde (`intern.flyitaly_noegle`). |
 | 15.66 | Helikopter: Doc + reg.nr. er hovednavn (fx DOC05 · LN-OTQ); SHW… vises under som missionskald. Samme maskine samles på ét kort (SHW19B/D slås ikke længere op som egne helikoptere). |
 | 15.65 | Rettelse: Helikopter-fanen kunne ikke åbne i 15.64 (navnekonflikt i koden). |
 | 15.64 | Lægehelikopter: by-gættet fra 15.63 er fjernet (det var for usikkert – DOC03 blev kaldt "landet ved Egtved", mens den fløj hjem til basen i Billund). Forsvinder signalet i fart, står der nu "signal tabt i luften – landingsstedet kendes ikke" med fart, højde og retning. Ligger en kendt base lige forude på kursen (inden for 15 km), regnes det som hjemflyvning uden push. Fejl-lærte baser (Gadbjerg, Tilst) er slettet, og baser læres ikke af anslåede landinger. adsb.lol hentes nu hvert minut, når en helikopter er i luften (før hvert 2.), inden for nøglens 1.000 kald i døgnet. |

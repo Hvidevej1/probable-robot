@@ -354,4 +354,6 @@ Bygget efter `fotovagt-forslag/IMPLEMENTERING.md` (trin 2–6). Appens arbejdsga
 ## Version 15.30 (ODIN og vejr fra flere kilder)
 - **ODIN** (`supabase/odin.sql`): `odin_kilder` har adresserne (http://www.odin.dk/RSS/RSS.aspx?beredskabsID=0 og =0000). Kun http virker, og ODIN afviser forespørgsler med ekstra headers. Nye alarmer sendes til Edge Function `pushover` som webhook (app "ODIN") og tolkes som Mast/Pf-upload. Alarmer, Fotovagt allerede har fra en anden kilde, springes over. Kildeangivelse til ODIN står i døgnrapporten (krav fra Beredskabsstyrelsen).
 - **Vejr** (`supabase/vejr2.sql`): `haendelser.vejr` har `prognose` (met.no), `obs` (DMI, nærmeste station inden for 30 km) og samlede felter, hvor DMI-målingen vinder for vind, stød, retning, temperatur og fugt. DMI-farevarsler i `vejrvarsler` (MeteoAlarm hvert 15. minut).
-- **adsb.lol-nøgle**: Supabase → SQL Editor: `update intern set adsb_noegle = '<nøglen>' where id = 1;` – så hentes helikopterne hvert 2. minut.
+- **adsb.lol-nøgle**: Supabase → SQL Editor: `update intern set adsb_noegle = '<nøglen>' where id = 1;` – så hentes helikopterne oftere.
+- **FlyItalyADSB-nøgle** (ekstra dækning, fx Skive): `update intern set flyitaly_noegle = '<nøglen>' where id = 1;` – nøgle fra https://flyitalyadsb.com/data/api/ . Uden nøgle springes kilden over.
+- **HEMS-baser** på kortet (knap 🚁🏠): adresse + hjem-Doc. SQL: `supabase/helikopter7.sql`.

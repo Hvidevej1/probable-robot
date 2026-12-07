@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBeskrivelse, heliVisNavn, heliNøgle, heliErMissionKald, erSekundær, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBaserLag, heliBeskrivelse, heliVisNavn, heliNøgle, heliErMissionKald, erSekundær, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -486,6 +486,7 @@ function tegnHelikoptere() {
     const h = landet?.haendelse_id ? H(landet.haendelse_id) : null;
     return `<article class="heli-kort" style="--c:${heliFarve(p.nøgle)}">
       <div class="heli-navn"><b>🚁 ${esc(titel)}</b><small>${esc([p.type || live?.type || landet?.type].filter(Boolean).join(' · '))}</small></div>
+      ${navn.base ? `<p class="lille heli-base">🏠 base ${esc(navn.base)}</p>` : ''}
       ${missioner.length ? `<p class="lille heli-mission">missionskald ${esc(missioner.join(', '))}</p>` : ''}
       <p class="lille heli-hvad">${esc(heliBeskrivelse(navn.hoved))}</p>
       <p class="heli-nu">${iLuften ? `<span class="chip luft">I luften nu</span> ${Math.round((live.hoejde_ft || 0) * 0.3048 / 10) * 10} m · ${Math.round((live.fart_kt || 0) * 1.852)} km/t`
@@ -1014,6 +1015,7 @@ async function start() {
   $('#demo-mærke').hidden = !store.demo;
   kort = lavKort($('#kort'));
   stationsKontrol(kort);   // brand-, politi- og ambulancestationer + telefonliste
+  heliBaserLag(kort);      // HEMS-baser (Doc-hjembaser)
   hLag = markørLag(kort); fLag = markørLag(kort); sLag = markørLag(kort); helikopterLag(kort);
 
   store.lyt(s => {
