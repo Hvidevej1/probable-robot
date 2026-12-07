@@ -9,7 +9,7 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, offentligSted, åbnSkiftKode,
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
-  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBaserLag, heliBeskrivelse, heliVisNavn, heliNøgle, heliErMissionKald, erSekundær, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
+  nyhederHtml, adresseForslag, adresseFelt, helikopterLag, heliBaserLag, heliBeskrivelse, heliVisNavn, heliNøgle, heliErMissionKald, erSekundær, erHeliHændelse, åbnPushEnheder, denneEnhedId, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml,
 } from './faelles.js';
 
 let sLag;
@@ -244,7 +244,8 @@ function tegnLog() {
 }
 
 function tegnKort() {
-  const vis = S().haendelser.filter(h => aktiv(h) || h.id === valgtId);
+  // Lægehelikopter-hændelser tegnes ikke som nåle – live helikopterLag (DOC…) dækker dem
+  const vis = S().haendelser.filter(h => (aktiv(h) || h.id === valgtId) && !erHeliHændelse(h));
   hLag.opdater(vis, h => ({
     ikon: haendelsesIkon(h, h.id === valgtId),
     popup: `<b>${esc(h.titel)}</b><br>${esc(h.adresse || '')}<br><small>${H_STATUS[h.status]}${h.taget_af ? ' – ' + esc(navn(h.taget_af)) : ''} · ${siden(h.oprettet)} siden</small>

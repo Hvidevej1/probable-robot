@@ -16,8 +16,11 @@ export const H_STATUS_KORT = { ny: 'Ledig', taget: 'Taget', ankommet: 'På stede
 export const KATEGORI_IKON = {
   Brand: '🔥', Trafik: '🚗', Politi: '🚓', Redning: '🛟', Miljø: '☣️', Vejr: '🌧️', Forsyning: '🔧', Andet: '📍',
 };
+// Lægehelikopter-landinger (Pf-upload m.m.): egen titel med "helikopter". Live DOC-laget
+// viser allerede maskinen – derfor ingen ekstra teardrop-nål på kortet (ellers dobbelt 🚁).
+export const erHeliHændelse = h => /helikopter/i.test(h?.titel || '');
 // Ikonet for en hændelse: kategorien, men lægehelikopter får en helikopter og indsatsleder-opgaver (ISL) en brandmand
-export const ikonFor = h => /helikopter/i.test(h?.titel || '') ? '🚁'
+export const ikonFor = h => erHeliHændelse(h) ? '🚁'
   : erTog(h) ? '🚆'
   : /^\s*(?:ISL\b|indsatsleder)/i.test(h?.titel || '') ? '🧑‍🚒' : (KATEGORI_IKON[h?.kategori] || '📍');
 // Togmeldinger (DSB, Banedanmark, Arriva, letbane …) – samme regel som er_tog() i databasen

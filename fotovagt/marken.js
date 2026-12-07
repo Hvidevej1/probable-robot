@@ -6,7 +6,7 @@ import {
   pushKanBruges, abonnérPush, afmeldPush, SOS_RADIUS_KM, aktiveSos, sosBoks, sosIkon, alarm, påVejTekst, nedtælling, set,
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, åbnSkiftKode,
   PRIO, prioAf, efterPrio, indsigt, indsigtHtml,
-  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, heliBaserLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml, åbnPushEnheder, erSekundær,
+  stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, heliBaserLag, vejrRisikoLinje, sikkerhedHtml, noteHtml, galleriHtml, åbnPushEnheder, erSekundær, erHeliHændelse,
 } from './faelles.js';
 
 const pref = {
@@ -145,7 +145,8 @@ function kollegaListe() {
 
 function tegnKort() {
   if (!kort) return;
-  const aktive = store.state.haendelser.filter(h => aktiv(h) && (!erSekundær(h) || h.taget_af === mig.id));
+  // Lægehelikopter-hændelser tegnes ikke som nåle – live helikopterLag (DOC…) dækker dem
+  const aktive = store.state.haendelser.filter(h => aktiv(h) && !erHeliHændelse(h) && (!erSekundær(h) || h.taget_af === mig.id));
   hLag.opdater(aktive, h => ({ ikon: haendelsesIkon(h, h.taget_af === mig.id), klik: () => visHaendelse(h.id), z: 1000 }));
   const kolleger = store.state.profiler.filter(p => p.rolle === 'foto' && p.status !== 'offline' && p.lat != null);
   const medMig = kolleger.map(p => p.id === mig.id && minPos ? { ...p, ...minPos } : p);
