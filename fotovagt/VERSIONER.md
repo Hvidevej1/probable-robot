@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.75 | «Navigér hertil» i kort-popup: fast blå knap med hvid tekst (før usynlig i mørkt tema). |
 | 15.74 | HEMS-base-ikonet er mindre (kompakt helipad). |
 | 15.73 | HEMS-baser: nyt ikon – rund helipad med «H» og hus-mærke (i stedet for den flade emoji-boks). |
 | 15.72 | HEMS-baser på kortet: lys pad med rød kant og hvid ring, så de ikke forsvinder i mørkt satellitterræn. |

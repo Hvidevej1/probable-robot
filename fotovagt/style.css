@@ -758,7 +758,15 @@ body.kontor.menu-åben .top-menu { display: flex; }
 .tlf-liste { display: grid; gap: 6px; margin-bottom: 12px; }
 .tlf-række { padding: 8px 10px; background: var(--flade2); border-radius: var(--radius-s); font-size: .9rem; }
 .tlf-række small { color: var(--dæmpet); }
-.leaflet-popup-content a.st-nav { color: #fff; background: var(--tekst, #111); border-radius: 10px; }
+/* Fast blå knap – var(--tekst) bliver lys i mørkt tema og gør hvid tekst usynlig */
+.leaflet-popup-content a.knap.st-nav,
+.leaflet-popup-content a.st-nav {
+  color: #fff; background: #2563eb; border: 0; border-radius: 10px; box-shadow: none;
+}
+.leaflet-popup-content a.knap.st-nav:hover,
+.leaflet-popup-content a.st-nav:hover {
+  color: #fff; background: #1d4ed8;
+}
 
 /* Stedviden */
 dialog.ark.bred .ark-indhold { max-width: 760px; }
