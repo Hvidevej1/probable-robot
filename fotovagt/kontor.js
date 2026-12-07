@@ -428,8 +428,10 @@ function tegnNyheder() {
         <p class="nyh-meta">${esc(a.kilde || '')} · kl. ${klokken(a.udgivet)} · ${siden(a.udgivet)} siden</p>
         <h3><a href="${esc(sikkerUrlK(a.url))}" target="_blank" rel="noopener noreferrer">${esc(a.titel)}</a></h3>
         ${a.resume ? `<p class="nyh-resume">${esc(a.resume)}</p>` : ''}
-        ${h ? `<p class="nyh-koblet">🔗 ${a.koblet === 'auto' ? 'Koblet automatisk' : 'Koblet'} til <button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button> <button class="link" data-afkobl="${a.id}">Fjern</button></p>`
-          : `<div class="nyh-kobl"><select data-kobl="${a.id}" aria-label="Kobl nyheden til en hændelse"><option value="">Kobl til hændelse …</option>
+        ${h ? `<p class="nyh-koblet">🔗 ${a.koblet === 'auto' ? 'Koblet automatisk' : a.koblet === 'egen' ? 'Oprettet som' : 'Koblet'} til <button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button> <button class="link" data-afkobl="${a.id}">Fjern</button></p>`
+          : `<div class="nyh-kobl">
+              <button type="button" class="handling lille-knap" data-nyhed-egen="${a.id}">Opret hændelse</button>
+              <select data-kobl="${a.id}" aria-label="Kobl nyheden til en hændelse"><option value="">Kobl til hændelse …</option>
               ${nyhedsKandidater(a).slice(0, 25).map(({ h: x, p }) => `<option value="${x.id}">${p >= 4 ? '★ ' : ''}${esc(x.titel.slice(0, 60))} – ${esc((x.adresse || '').slice(0, 30))} (kl. ${klokken(x.oprettet)})</option>`).join('')}
             </select></div>`}
       </div>
@@ -575,7 +577,7 @@ async function åbnNyheder() {
     dlg = document.createElement('dialog'); dlg.id = 'dlg-nyheder'; dlg.className = 'ark bred';
     dlg.innerHTML = `<div class="ark-indhold">
       <div class="ark-top"><h2>📰 Nyheder fra 112-området</h2><button class="luk" data-luk-nyh aria-label="Luk">✕</button></div>
-      <p class="hint">DR, TV 2-regionerne og Ritzau hentes hvert 5. minut. Fotovagt frasorterer det, der ikke handler om brand, ulykker, politi og redning, og kobler selv nyheden til den hændelse, den handler om, når by, vej og slags passer. Du kan også koble og fjerne i hånden – nyheden vises så på hændelsen og i døgnrapporten.</p>
+      <p class="hint">DR, TV 2-regionerne, Ritzau og JFM Alarm 112 (Stiften, Amtsavisen, Viborg Folkeblad) + Avisen.dk hentes løbende. Fotovagt frasorterer det, der ikke handler om brand, ulykker, politi og redning, og kobler selv nyheden til den hændelse, den handler om, når by, vej og slags passer. Mangler der en hændelse, kan du <b>oprette en direkte fra artiklen</b> – eller koble/fjerne i hånden. Nyheden vises på hændelsen og i døgnrapporten.</p>
       <p class="nyh-oversigt"></p>
       <div class="nyh-værktøj">
         <div class="filter" role="tablist">
@@ -593,6 +595,18 @@ async function åbnNyheder() {
       if (f) { nyhedsFilter = f.dataset.nyhFilter; dlg.querySelectorAll('[data-nyh-filter]').forEach(b => b.setAttribute('aria-selected', String(b === f))); return tegnNyheder(); }
       const af = e.target.closest('[data-afkobl]');
       if (af) return prøv(() => store.koblNyhed(+af.dataset.afkobl, null), 'Koblingen er fjernet.');
+      const egen = e.target.closest('[data-nyhed-egen]');
+      if (egen) {
+        return prøv(async () => {
+          const id = await store.egenNyhed(+egen.dataset.nyhedEgen);
+          dlg.close();
+          await store.hentAlt?.();
+          tegn();
+          vælg(id);
+          åbnRet(id);
+          const t = $('#ret-titel'); if (t) t.textContent = 'Hændelse fra nyhed';
+        }, 'Hændelse oprettet – sæt gerne præcis adresse.');
+      }
       const z = e.target.closest('[data-zoom]');
       if (z) { dlg.close(); return vælg(z.dataset.zoom); }
     });
