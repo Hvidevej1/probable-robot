@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.70 | Rettelser fra Cursor Bugbot på #12: deaktiverede HEMS-baser (`aktiv = false`, fx «Base ved Esbjerg») tæller ikke længere som base i `heli_klassificer`/`heli_saet_mod`, så felt-landinger nær dem giver push igen (`helikopter9.sql`). Demo-tilstand (`?demo`) har nu HEMS-baser og kaster ikke fejl ved kortlaget. |
 | 15.69 | HEMS: kendte Doc-maskiner genkendes på hex, også med SHW-missionskald eller uden kaldesignal (alle kilder). FlyItalyADSB kan køre som ét boksopslag over Danmark (`helikopter8.sql`), `now` i sekunder forstås, og felt-landinger fra FlyItalyADSB giver push. Kildeangivelse CC BY-SA 4.0. Flettet med `main` (15.50 dér: medicin-appen og AdSense-opsætningen samlet på én branch – ikke det samme som 15.50 herunder). Fra Cursor (samme dag): `heli_saml` venter på ADS-B-svar, der stadig er undervejs, i stedet for at nulstille `req_id`; HEMS-base-seed i `helikopter7.sql` genaktiverer ikke dubletter. |
 | 15.68 | Heli-status: flytype viser ikke længere landet/lettet. HEMS-baser: kun officielle pins (ingen «Base ved …»-dubletter). `heli_saml` dokumenteret til at samle alle `heli_kilder` (inkl. FlyItaly). |
 | 15.67 | HEMS-baser på kortet (Skive/Billund/Ringsted/Saltum + Niebüll) med hangar+helikopter-ikon; Doc↔hjembase (DOC02 Ringsted, DOC03 Billund, DOC04 Skive, DOC05 Saltum). FlyItalyADSB som ekstra kilde (`intern.flyitaly_noegle`). |
