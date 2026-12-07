@@ -396,3 +396,15 @@ Bygget efter `fotovagt-forslag/IMPLEMENTERING.md` (trin 2–6). Appens arbejdsga
 - **ODIN** (`supabase/odin.sql`): `odin_kilder` har adresserne (http://www.odin.dk/RSS/RSS.aspx?beredskabsID=0 og =0000). Kun http virker, og ODIN afviser forespørgsler med ekstra headers. Nye alarmer sendes til Edge Function `pushover` som webhook (app "ODIN") og tolkes som Mast/Pf-upload. Alarmer, Fotovagt allerede har fra en anden kilde, springes over. Kildeangivelse til ODIN står i døgnrapporten (krav fra Beredskabsstyrelsen).
 - **Vejr** (`supabase/vejr2.sql`): `haendelser.vejr` har `prognose` (met.no), `obs` (DMI, nærmeste station inden for 30 km) og samlede felter, hvor DMI-målingen vinder for vind, stød, retning, temperatur og fugt. DMI-farevarsler i `vejrvarsler` (MeteoAlarm hvert 15. minut).
 - **adsb.lol-nøgle**: Supabase → SQL Editor: `update intern set adsb_noegle = '<nøglen>' where id = 1;` – så hentes flåden oftere, når noget er i luften (stadig med døgnkvote). **adsb.fi** hentes som supplement/failover.
+
+### FlyItalyADSB (version 15.43)
+adsb.lol og adsb.fi har huller i lav højde i dele af Jylland (fx Skive-basen, DOC04). FlyItalyADSB har modtagere dér og bruges som tredje kilde, når der ligger en nøgle.
+1. **Kør SQL'en**: Supabase → SQL Editor → indsæt hele `supabase/helikopter.sql` → **Run**. (Tilføjer kolonnen `intern.fia_noegle` og kilden *FlyItalyADSB* i `heli_kilder`.)
+2. **Læg nøglen ind** (i SQL Editor – aldrig i koden eller i en chat):
+   `update intern set fia_noegle = 'DIN-NØGLE' where id = 1;`
+3. **Tjek efter 3–5 minutter**:
+   `select navn, sidst_ok, fejl, kald_antal from heli_kilder order by id;`
+   *FlyItalyADSB* skal have en frisk `sidst_ok` og ingen `fejl`. `HTTP 401` = forkert nøgle, `HTTP 403` = boksen er for stor til planen, `HTTP 429` = for mange kald.
+4. **Slå fra igen**: `update intern set fia_noegle = null where id = 1;`
+
+Ét kald henter alle fly i boksen 54,4–57,9° N / 7,8–15,4° Ø (halv diagonal ca. 310 km, under Free-planens 500 km). Det sker hvert 1.–3. minut: højst ca. 43.000 kald om måneden mod Free-planens 300.000. Kendte Doc-maskiner genkendes på hex, også når de flyver som SHW… eller uden kaldesignal. Data er CC BY-SA 4.0 og krediteres på kortet og i HEMS-fanen.

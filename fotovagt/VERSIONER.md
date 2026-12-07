@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.43 | HEMS: FlyItalyADSB som tredje kilde (nøgle i `intern.fia_noegle`, ét boksopslag over Danmark + Niebüll) – dækker lav højde, hvor adsb.lol/adsb.fi er blinde (fx Skive). Kendte Doc-maskiner fanges nu også på hex, når de flyver med SHW-missionskald eller uden kaldesignal. |
 | 15.42 | HEMS: flådeopslag (DOC/CHXE5) i stedet for 250 nm-trawl; kilder adsb.lol + adsb.fi; skadesteds-pins bliver op til 90 min, forældede luft-pins skjules; HEMS-fane/dashboard med spor og badge ved scene→sygehus; PF-Upload-landinger sætter live-pin. |
 | 15.41 | AdSense-opsætning: `ads.txt`-skabelon, meta `google-adsense-account` til site-godkendelse, og trin-for-trin i README (publisher-id + to pladser i `config.js`, GDPR-samtykke, WordPress vs. direkte døgnrapport). |
 | 15.40 | DMI's prognosemodel (HARMONIE) giver udsigten de næste 6 timer ved hver hændelse (vindstød, frost, nedbør). Risikovurderingen bruger den under "Kan udvikle sig" (fx vind der tager til ved brand, frost og nedbør der giver isslag). DR Vejret er med i nyheds-dashboardet, og farligt vejr (storm, isslag, farevarsel) tæller som 112-nyheder. TV 2 Vejr er ikke brugt: prognoserne er købt af Foreca, og TV 2 og DR frabeder sig automatisk indhentning. |

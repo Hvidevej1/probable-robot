@@ -281,7 +281,7 @@ export function fotografIkon(p, migSelv = false) {
   });
 }
 
-// Lægehelikoptere ("Doc") live på kortet – positioner fra adsb.lol / adsb.fi (helikopter.sql).
+// Lægehelikoptere ("Doc") live på kortet – positioner fra adsb.lol / adsb.fi / FlyItalyADSB (helikopter.sql).
 // Skadesteds-landinger bliver synlige længe (op til 90 min). Forældede luft-pins skjules (ikke en destination).
 export function heliAlderMin(x) { return (Date.now() - new Date(x.set)) / 60e3; }
 export function heliPåSted(x) { return !!(x.paa_jorden || x.luft === false); }
@@ -321,7 +321,7 @@ export function heliVisNavn(x) {
 }
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
-  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a>');
+  kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> · <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a> (CC BY-SA 4.0)');
   const tegn = () => lag.opdater((store.state.helikoptere || []).filter(heliVisPåKort).map(x => ({ ...x, id: x.hex })), x => {
     const min = heliAlderMin(x), påSted = heliPåSted(x), usikker = !påSted && min > 3;
     const navn = heliVisNavn(x);
@@ -397,7 +397,7 @@ export function tegnHemsHtml() {
     <p class="hint">Live-pins på kortet: skadested bliver stående. Forældede luft-positioner skjules. Herunder ses spor og om Doc fløj <b>direkte til sygehus</b> (presse-signal om alvor). Doc + reg.nr. er hovednavn; SHW kun som ekstra.</p>
     <h3>Live nu</h3>${liveHtml}
     <h3>Landinger</h3>${misHtml}
-    <p class="lille">Kilder: adsb.lol, adsb.fi · PF-Upload-landinger tæller med</p>
+    <p class="lille">Kilder: adsb.lol, adsb.fi, FlyItalyADSB (CC BY-SA 4.0) · PF-Upload-landinger tæller med</p>
   </div>`;
 }
 export function hemsSporFor(hex, fraTid, tilTid) {

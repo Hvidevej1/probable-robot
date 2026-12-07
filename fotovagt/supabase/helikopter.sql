@@ -1,10 +1,12 @@
 -- Fotovagt 15.42: akutlægehelikoptere (DOC) live + spor + missioner.
--- Kilder: adsb.lol (primær, ODbL) og adsb.fi som failover/supplement.
+-- Kilder: adsb.lol (primær, ODbL), adsb.fi som failover/supplement og FlyItalyADSB (kræver nøgle,
+-- CC BY-SA 4.0) – den har modtagere i lav højde, hvor de andre er blinde (fx Skive).
 -- Flådeopslag på kaldesignal (DOC01–DOC09 + CHXE5) i stedet for 250 nm-trawl.
 -- Skadesteds-landinger gemmes som begivenheder; scene→hospital markeres til pressen.
 -- Med nøgle i intern.adsb_noegle: hurtigere takt når noget er i luften (kvote ~950/døgn).
 
 alter table intern add column if not exists adsb_noegle text;
+alter table intern add column if not exists fia_noegle text;   -- FlyItalyADSB (X-Api-Key)
 
 create table if not exists helikoptere (
   hex text primary key,
@@ -112,6 +114,11 @@ insert into heli_kilder (id, navn, base_url) values
   (2, 'adsb.fi', 'https://opendata.adsb.fi/api/v2/callsign/')
 on conflict (id) do update set navn = excluded.navn, base_url = excluded.base_url;
 delete from heli_kilder where id = 3;   -- fjernet (krævede feeder)
+-- FlyItalyADSB: ét boksopslag over hele Danmark + Niebüll (Free-plan: 30/min, 300.000/md.).
+-- Boksen giver også helikoptere uden DOC-kaldesignal (SHW… eller tomt), som fanges på kendt hex.
+insert into heli_kilder (id, navn, base_url) values
+  (4, 'FlyItalyADSB', 'https://api.flyitalyadsb.com/v2/box/54.4/57.9/7.8/15.4')
+on conflict (id) do update set navn = excluded.navn, base_url = excluded.base_url;
 
 -- Bevar gammel kø-tabel til kvote (adsb.lol), synket fra kilder id=1
 create table if not exists heli_koe (
@@ -128,6 +135,15 @@ alter table heli_koe enable row level security;
 create or replace function heli_kaldesignaler() returns text
 language sql stable as $$
   select 'DOC01,DOC02,DOC03,DOC04,DOC05,DOC06,DOC07,DOC08,DOC09,CHXE5'
+$$;
+
+-- Kendte HEMS-maskiner (hex → Doc-kaldesignal), lært af tidligere DOC/CHXE-spor.
+-- Bruges når en maskine flyver med missionskald (SHW…) eller uden kaldesignal.
+create or replace function heli_kendt_kald(p_hex text) returns text
+language sql stable security definer set search_path = public as $$
+  select coalesce(
+    (select kaldesignal from helikoptere where hex = lower(p_hex) and kaldesignal ~ '^(DOC0[0-9]|CHXE5)$'),
+    (select kaldesignal from heli_spor where hex = lower(p_hex) and kaldesignal ~ '^(DOC0[0-9]|CHXE5)$' order by tid desc limit 1))
 $$;
 
 create or replace function heli_afstand(a_lat double precision, a_lon double precision, b_lat double precision, b_lon double precision)
@@ -203,7 +219,10 @@ declare
   flight text := trim(a->>'flight');
   gl helikoptere; t timestamptz; lav boolean; hft int; kt numeric; jord boolean;
 begin
-  if flight is null or flight !~ '^(DOC0[0-9]|CHXE5)$' then return false; end if;
+  if coalesce(flight, '') !~ '^(DOC0[0-9]|CHXE5)$' then
+    flight := heli_kendt_kald(a->>'hex');
+    if flight is null then return false; end if;
+  end if;
   if (a->>'lat') is null or (a->>'lon') is null then return false; end if;
   if (a->>'lat')::numeric not between 54.4 and 57.9 or (a->>'lon')::numeric not between 7.8 and 15.4 then return false; end if;
   t := p_nu - make_interval(secs => coalesce((a->>'seen_pos')::numeric, (a->>'seen')::numeric, 0));
@@ -233,13 +252,13 @@ end $$;
 create or replace function heli_hent() returns void
 language plpgsql security definer set search_path = public as $$
 declare
-  k text; h jsonb := '{"User-Agent":"Fotovagt/15 https://vagt.hrc-fotos.dk"}';
+  k text; fk text; url text; h jsonb := '{"User-Agent":"Fotovagt/15 https://vagt.hrc-fotos.dk"}';
   m int := extract(minute from now())::int;
   i_luften boolean; dag date := (now() at time zone 'Europe/Copenhagen')::date; antal int;
   kald text := heli_kaldesignaler();
   kilde record;
 begin
-  select adsb_noegle into k from intern where id = 1;
+  select adsb_noegle, fia_noegle into k, fk from intern where id = 1;
   select case when kald_dato = dag then kald_antal else 0 end into antal from heli_koe where id = 1;
   i_luften := exists (select 1 from helikoptere x where (x.luft or x.set > now() - interval '10 minutes') and x.set > now() - interval '30 minutes');
 
@@ -258,13 +277,18 @@ begin
 
   for kilde in select * from heli_kilder where aktiv order by id loop
     h := '{"User-Agent":"Fotovagt/15 https://vagt.hrc-fotos.dk"}'::jsonb;
-    if kilde.id = 1 and k is not null then
+    url := kilde.base_url || kald;
+    if kilde.id = 4 then
+      if fk is null then continue; end if;   -- ingen FlyItalyADSB-nøgle endnu
+      h := h || jsonb_build_object('X-Api-Key', fk);
+      url := kilde.base_url;                  -- boksopslag, ingen kaldesignaler i adressen
+    elsif kilde.id = 1 and k is not null then
       h := h || jsonb_build_object('x-api-key', k);
     elsif kilde.id = 1 and coalesce(antal, 0) >= 950 then
       continue; -- adsb.lol kvote opbrugt
     end if;
     update heli_kilder set
-      req_id = net.http_get(kilde.base_url || kald, headers := h, timeout_milliseconds := 15000),
+      req_id = net.http_get(url, headers := h, timeout_milliseconds := 15000),
       sendt = now(),
       kald_dato = dag,
       kald_antal = case when kald_dato = dag then kald_antal + 1 else 1 end
@@ -294,9 +318,11 @@ begin
     begin
       ac := r.content::jsonb->'ac';
       if ac is null then ac := '[]'::jsonb; end if;
+      -- now: millisekunder (adsb.lol/adsb.fi) eller sekunder med decimaler (FlyItalyADSB v2)
       nu := case
-        when (r.content::jsonb->>'now') ~ '^\d+$' then to_timestamp(((r.content::jsonb->>'now')::numeric) / 1000)
-        else now()
+        when (r.content::jsonb->>'now') !~ '^\d+(\.\d+)?$' then now()
+        when (r.content::jsonb->>'now')::numeric > 1e11 then to_timestamp(((r.content::jsonb->>'now')::numeric) / 1000)
+        else to_timestamp((r.content::jsonb->>'now')::numeric)
       end;
       for a in select x from jsonb_array_elements(ac) x loop
         if heli_gem_fly(a, nu, r.navn) then n := n + 1; end if;
@@ -469,7 +495,7 @@ create trigger heli_fra_besked after insert on haendelser for each row execute f
 
 revoke execute on function heli_hent(), heli_saml(), heli_sted_saml(), heli_klassificer(), heli_naer_tjek(),
   heli_gem_fly(jsonb, timestamptz, text), heli_landing_fra_tekst(text, timestamptz, text),
-  heli_saet_mod(bigint, numeric, numeric, integer), heli_kaldesignaler()
+  heli_saet_mod(bigint, numeric, numeric, integer), heli_kaldesignaler(), heli_kendt_kald(text)
   from public, anon, authenticated;
 revoke execute on function heli_begivenhed(text, text, text, text, timestamptz, double precision, double precision, boolean, text)
   from public, anon, authenticated;
