@@ -440,8 +440,8 @@ export function heliBaserLag(kort) {
       L.marker([b.lat, b.lon], {
         icon: L.divIcon({
           className: '',
-          html: `<div class="heli-base-pin" title="${esc(label)}"><div class="pad"><i>🚁</i></div><b>${esc(label)}</b></div>`,
-          iconSize: [52, 52], iconAnchor: [26, 26],
+          html: `<div class="heli-base-pin" title="${esc(label)}"><div class="pad" aria-hidden="true"><span class="h">H</span><span class="tag">🏠</span></div><b>${esc(label)}</b></div>`,
+          iconSize: [56, 56], iconAnchor: [28, 28],
         }),
         title: b.navn || 'HEMS-base', keyboard: false, zIndexOffset: 400,
       }).bindPopup(() => heliBasePopup(b), { maxWidth: 280 }).addTo(lag);
