@@ -387,70 +387,145 @@ export const heliBeskrivelse = k => {
   if (/^CHXE5$/i.test(doc || '')) return 'Christoph Europa 5 – tysk akutlægehelikopter (base i Niebüll), flyver også i Sønderjylland';
   return hjem ? `Dansk akutlægehelikopter · base ${hjem.by}` : 'Dansk akutlægehelikopter';
 };
+// Står helikopteren på en HEMS-base? (på jorden / signal stoppet inden for basens radius, mindst 1,5 km)
+const heliBaseBy = b => (b?.navn || '').replace(/^Base\s+/i, '').replace(/\s*\(.*\)$/, '');
+const heliILuften = x => !x.paa_jorden && x.luft !== false && (Date.now() - new Date(x.set)) / 60e3 <= 15;
+export function heliPåBase(x, baser = store.state.heliBaser || []) {
+  if (x?.lat == null || x?.lon == null || heliILuften(x)) return null;
+  let bedst = null, d0 = Infinity;
+  for (const b of baser) {
+    if (b.aktiv === false || b.lat == null || b.lon == null) continue;
+    const d = km(x, b);
+    if (d != null && d <= Math.max(Number(b.radius_km) || 0, 1.5) && d < d0) { bedst = b; d0 = d; }
+  }
+  return bedst;
+}
+function heliZoomKlasse(kort) {
+  if (kort._heliZoom) return;
+  kort._heliZoom = true;
+  const s = () => kort.getContainer().classList.toggle('heli-zoom-ud', kort.getZoom() < 8);
+  kort.on('zoomend', s); s();
+}
 export function helikopterLag(kort) {
   const lag = markørLag(kort);
+  const sporLag = L.layerGroup().addTo(kort);
+  heliZoomKlasse(kort);
   kort.attributionControl?.addAttribution('Helikoptere: <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> · <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> · <a href="https://flyitalyadsb.com" target="_blank" rel="noopener">FlyItalyADSB</a> (CC BY-SA 4.0)');
-  const tegn = () => lag.opdater((store.state.helikoptere || []).map(x => ({ ...x, id: x.hex })), x => {
-    const min = (Date.now() - new Date(x.set)) / 60e3, gammel = min > 15;
-    const navn = heliVisNavn(x);
-    const pinTekst = [navn.hoved, navn.ekstra].filter(Boolean).join(' · ');
-    const under = [
-      navn.ekstra && navn.ekstra !== navn.hoved ? navn.ekstra : null,
-      navn.base ? `base ${navn.base}` : null,
-      navn.mission ? `missionskald ${navn.mission}` : null,
-      x.type,
-    ].filter(Boolean).join(' · ');
-    const status = x.paa_jorden ? 'på jorden' : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
-    return {
-      z: 1500,
-      ikon: L.divIcon({ className: '', html: `<div class="heli-pin${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc(pinTekst)}${navn.base ? ` · ${esc(navn.base)}` : ''}${navn.mission ? ` (${esc(navn.mission)})` : ''}"><span>🚁</span><b>${esc(pinTekst)}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
-      popup: `<b>🚁 ${esc(navn.hoved)}</b>${under ? `<br>${esc(under)}` : ''}<br><small>${esc(heliBeskrivelse(navn.hoved))}</small><br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
-    };
-  });
+  // Kort spor (seneste 30 min) for helikoptere i luften – hentes højst hvert 50. sekund
+  let sporNøgle = '', sporTid = 0, spor = [];
+  function tegnSpor(iLuft) {
+    sporLag.clearLayers();
+    for (const x of iLuft) {
+      const pkt = spor.filter(p => p.hex === x.hex && p.lat != null).map(p => [p.lat, p.lon]);
+      pkt.push([x.lat, x.lon]);
+      if (pkt.length > 1) L.polyline(pkt, { color: heliErDocKald(heliVisNavn(x).hoved) ? '#e11d48' : '#6b7280', weight: 3, opacity: .8, dashArray: '6 6', interactive: false }).addTo(sporLag);
+    }
+  }
+  function hentSpor(iLuft) {
+    const nøgle = iLuft.map(x => x.hex).sort().join(',');
+    if (!nøgle) { spor = []; sporNøgle = ''; sporLag.clearLayers(); return; }
+    tegnSpor(iLuft);
+    if (nøgle === sporNøgle && Date.now() - sporTid < 50e3) return;
+    sporNøgle = nøgle; sporTid = Date.now();
+    Promise.resolve().then(() => store.hentHeliSpor?.(iLuft.map(x => x.hex), 30)).then(d => { spor = d || []; tegnSpor(iLuft); }).catch(() => {});
+  }
+  const tegn = () => {
+    const alle = (store.state.helikoptere || []).filter(x => x.lat != null && x.lon != null);
+    // Står den på en base, vises den i basemærket (heliBaserLag) i stedet for som eget mærke
+    const baserVises = (() => { try { return JSON.parse(localStorage.getItem('fotovagt-heli-baser')) !== false; } catch { return true; } })();
+    const synlige = baserVises ? alle.filter(x => !heliPåBase(x)) : alle;
+    hentSpor(synlige.filter(x => heliILuften(x) && !x.paa_jorden));
+    lag.opdater(synlige.map(x => ({ ...x, id: x.hex })), x => {
+      const min = (Date.now() - new Date(x.set)) / 60e3, gammel = min > 15;
+      const navn = heliVisNavn(x), doc = heliErDocKald(navn.hoved);
+      const luft = heliILuften(x) && !x.paa_jorden;
+      const pinTekst = [navn.hoved, luft && x.fart_kt != null ? `${Math.round(x.fart_kt)} kt` : null].filter(Boolean).join(' · ');
+      const under = [
+        navn.ekstra && navn.ekstra !== navn.hoved ? navn.ekstra : null,
+        navn.base ? `base ${navn.base}` : null,
+        navn.mission ? `missionskald ${navn.mission}` : null,
+        x.type,
+      ].filter(Boolean).join(' · ');
+      const status = x.paa_jorden ? 'på jorden' : x.hoejde_ft != null ? `i luften · ${Math.round(x.hoejde_ft * 0.3048 / 10) * 10} m · ${Math.round((x.fart_kt || 0) * 1.852)} km/t` : 'i luften';
+      return {
+        z: 1500,
+        ikon: L.divIcon({ className: '', html: `<div class="heli-pin${doc ? '' : ' anden'}${gammel ? ' gammel' : ''}${x.paa_jorden ? ' jorden' : ''}" title="${esc([navn.hoved, navn.ekstra].filter(Boolean).join(' · '))}${navn.base ? ` · ${esc(navn.base)}` : ''}${navn.mission ? ` (${esc(navn.mission)})` : ''}"><span>🚁</span><b>${esc(pinTekst)}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
+        popup: `<b>🚁 ${esc(navn.hoved)}</b>${under ? `<br>${esc(under)}` : ''}<br><small>${esc(heliBeskrivelse(navn.hoved))}</small><br>${status}<br><small>${min < 1 ? 'set lige nu' : `sidst set for ${siden(x.set)} siden`}</small>`,
+      };
+    });
+  };
   store.lyt(tegn); tegn();
+  kort.on('heli-baser', tegn);  // baserne slået til/fra
+  hentHeliBaser().then(tegn);   // baserne afgør, hvilke helikoptere der "står hjemme"
   setInterval(() => { if (!document.hidden) tegn(); }, 60e3);   // "sidst set" og blegning holdes opdateret
   return lag;
 }
 
-// HEMS-baser på kortet (statisk lag – hangar + helikopter, blød afrunding)
+// HEMS-baser på kortet. Én markør pr. base:
+//  hjemme = en helikopter står på basen (🚁-mærke + "hjemme · 2 t"), ude = basens Doc er i luften/andetsteds
+//  (lille H-prik uden navn), ukendt = ingen signal fra basens Doc (almindeligt gråt basemærke).
 let heliBaserData = null;
 // Promise.resolve().then(...) så også en manglende/kastende backend-metode ender i .catch
 const hentHeliBaser = () => heliBaserData ||= Promise.resolve().then(() => store.hentHeliBaser()).then(liste => {
   store.state.heliBaser = liste;
   return liste;
 }).catch(() => { heliBaserData = null; return []; });
-function heliBasePopup(b) {
+function heliBasePopup(b, hjemme) {
   const doc = b.hjem_doc ? esc(b.hjem_doc) : '';
   const nav = navigationsLink({ lat: b.lat, lon: b.lon });
+  const her = hjemme.map(x => `<br>🚁 <b>${esc(heliVisNavn(x).hoved)}</b> står her${heliVisNavn(x).ekstra ? ` (${esc(heliVisNavn(x).ekstra)})` : ''} · sidst set for ${siden(x.set)} siden`).join('');
   return `<div class="st-popup"><b>🚁🏠 ${esc(b.navn || 'HEMS-base')}</b>
-    ${doc ? `<br><small>Hjemmebase for <b>${doc}</b></small>` : ''}
+    ${doc ? `<br><small>Hjemmebase for <b>${doc}</b></small>` : ''}${her}
     ${b.adresse ? `<br>${esc(b.adresse)}` : ''}
     <a class="knap st-nav" href="${nav}" target="_blank" rel="noopener">🧭 Navigér hertil</a></div>`;
 }
 export function heliBaserLag(kort) {
-  const lag = L.layerGroup();
+  const ml = markørLag(kort);
+  heliZoomKlasse(kort);
   let filter = true;
   try { const f = JSON.parse(localStorage.getItem('fotovagt-heli-baser')); if (typeof f === 'boolean') filter = f; } catch { /* ok */ }
   const gem = v => { try { localStorage.setItem('fotovagt-heli-baser', JSON.stringify(v)); } catch { /* ok */ } };
-  async function fyld() {
-    const liste = await hentHeliBaser();
-    lag.clearLayers();
-    for (const b of liste.filter(x => x.aktiv !== false && x.lat != null && x.lon != null)) {
-      const label = [b.hjem_doc, (b.navn || '').replace(/^Base\s+/i, '').replace(/\s*\(.*\)$/, '')].filter(Boolean).join(' · ');
-      L.marker([b.lat, b.lon], {
-        icon: L.divIcon({
-          className: '',
-          html: `<div class="heli-base-pin" title="${esc(label)}"><div class="pad" aria-hidden="true"><span class="h">H</span><span class="tag">🏠</span></div><b>${esc(label)}</b></div>`,
-          iconSize: [56, 56], iconAnchor: [28, 28],
-        }),
-        title: b.navn || 'HEMS-base', keyboard: false, zIndexOffset: 400,
-      }).bindPopup(() => heliBasePopup(b), { maxWidth: 280 }).addTo(lag);
-    }
+  let liste = [];
+  function tegn() {
+    if (!filter) return;
+    const helis = (store.state.helikoptere || []).filter(x => x.lat != null && x.lon != null);
+    ml.opdater(liste.filter(x => x.aktiv !== false && x.lat != null && x.lon != null), b => {
+      const hjemme = helis.filter(x => heliPåBase(x, liste) === b);
+      const by = heliBaseBy(b);
+      if (hjemme.length) {
+        const docs = hjemme.map(x => heliVisNavn(x).hoved);
+        const egen = b.hjem_doc && docs.includes(b.hjem_doc);
+        const først = hjemme.reduce((a, x) => (new Date(x.set) < new Date(a.set) ? x : a));
+        const label = `${docs.join(' + ')} · ${by}`;
+        const min = Math.max(0, Math.round((Date.now() - new Date(først.set)) / 60e3));
+        const tid = egen ? `hjemme ${min < 60 ? `${min} min` : `${Math.floor(min / 60)} t`}` : 'på basen';
+        return {
+          z: 1400,
+          ikon: L.divIcon({ className: '', html: `<div class="heli-base-pin hjemme" title="${esc(label)} · ${esc(tid)}"><div class="pad" aria-hidden="true"><span class="h">H</span><span class="tag">🚁</span></div><b>${esc(docs.join(' + '))}<span class="by"> · ${esc(by)}</span> <small>· ${esc(tid)}</small></b></div>`, iconSize: [56, 56], iconAnchor: [28, 28] }),
+          popup: heliBasePopup(b, hjemme),
+        };
+      }
+      const ude = b.hjem_doc && helis.some(x => heliVisNavn(x).hoved === b.hjem_doc);
+      if (ude) {
+        return {
+          z: 300,
+          ikon: L.divIcon({ className: '', html: `<div class="heli-base-pin prik" title="${esc(b.hjem_doc)} · ${esc(by)} (helikopteren er ude)"><div class="pad" aria-hidden="true"><span class="h">H</span></div></div>`, iconSize: [24, 24], iconAnchor: [12, 12] }),
+          popup: heliBasePopup(b, []),
+        };
+      }
+      const label = [b.hjem_doc, by].filter(Boolean).join(' · ');
+      return {
+        z: 400,
+        ikon: L.divIcon({ className: '', html: `<div class="heli-base-pin tom" title="${esc(label)}"><div class="pad" aria-hidden="true"><span class="h">H</span></div><b>${esc(label)}</b></div>`, iconSize: [44, 44], iconAnchor: [22, 22] }),
+        popup: heliBasePopup(b, []),
+      };
+    });
   }
   let knap;
   function opdater() {
-    if (filter) { lag.addTo(kort); fyld(); } else lag.remove();
+    if (filter) { ml.lag.addTo(kort); hentHeliBaser().then(l => { liste = l; tegn(); }); } else ml.lag.remove();
     knap?.setAttribute('aria-pressed', String(filter));
+    kort.fire('heli-baser');
   }
   const Kontrol = L.Control.extend({
     onAdd() {
@@ -465,8 +540,10 @@ export function heliBaserLag(kort) {
     },
   });
   knap = new Kontrol({ position: 'topright' }).addTo(kort).getContainer().querySelector('[data-heli-base]');
+  store.lyt(tegn);
+  setInterval(() => { if (!document.hidden) tegn(); }, 60e3);   // "hjemme 2 t" holdes opdateret
   opdater();
-  return lag;
+  return ml.lag;
 }
 
 // Holder markører i sync med en liste uden at tegne alt forfra.

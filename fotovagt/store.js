@@ -359,6 +359,14 @@ function supabaseBackend() {
       if (b.error) throw new Error(b.error.message);
       return { begivenheder: b.data || [], spor: sp.data || [] };
     },
+    // Kort spor for helikoptere i luften (kortet): seneste N minutter for de givne hex-koder
+    async hentHeliSpor(hexes, minutter = 30) {
+      if (!hexes?.length) return [];
+      const fra = new Date(Date.now() - minutter * 60e3).toISOString();
+      const { data, error } = await sb.from('heli_spor').select('hex, tid, lat, lon').in('hex', hexes).gt('tid', fra).order('tid').limit(1000);
+      if (error) throw new Error(error.message);
+      return data || [];
+    },
     // Revisionsspor: alt i logbogen for én hændelse (hvem har gjort hvad)
     async hentLog(h) {
       const { data, error } = await sb.from('logbog').select('tid, bruger, handling').eq('haendelse_id', h).order('tid').limit(1000);
@@ -592,6 +600,7 @@ function demoBackend() {
     async hentAlt() { læs(); spejl(); },
     nulstil() { localStorage.removeItem(NØGLE); læs(); gem(); },
     async pushNøgle() { return ''; },
+    async hentHeliSpor() { return []; },
     // HEMS-baser i demoen: de fem officielle (samme som heli_baser i drift)
     async hentHeliBaser() {
       return [
