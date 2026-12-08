@@ -348,7 +348,7 @@ const HELI_FLÅDE = {
 const HELI_HJEM = {
   DOC02: { by: 'Ringsted', adresse: 'Haslevvej 54, 4100 Ringsted' },
   DOC03: { by: 'Billund', adresse: 'Firhøjevej 20, 7190 Billund' },
-  DOC04: { by: 'Skive', adresse: 'Killesmosevej 1, 7800 Skive' },
+  DOC04: { by: 'Skive', adresse: 'Folmentoftvej, Lundbro, 7800 Skive' },
   DOC05: { by: 'Saltum', adresse: 'Ingstrupvej 46c, 9700 Brønderslev' },
   CHXE5: { by: 'Niebüll', adresse: 'Klanxbüller Straße, 25899 Niebüll' },
 };

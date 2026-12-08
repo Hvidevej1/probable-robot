@@ -8,8 +8,8 @@ alter table heli_baser add column if not exists aktiv boolean not null default t
 
 -- Opdatér kun de officielle baser (ikke "Base ved … Skive"-lærte rækker)
 update heli_baser set
-  navn = 'Base Skive', adresse = 'Killesmosevej 1, 7800 Skive',
-  lat = 56.5502, lon = 9.1730, hjem_doc = 'DOC04', kilde = 'nlaas.no', aktiv = true
+  navn = 'Base Skive', adresse = 'Folmentoftvej, Lundbro, 7800 Skive',
+  lat = 56.5570, lon = 8.9750, hjem_doc = 'DOC04', kilde = 'adsb-spor', aktiv = true
 where navn in ('Base Skive', 'Base Skive (lufthavn)');
 
 update heli_baser set
@@ -35,7 +35,7 @@ where navn ilike 'Base Niebüll%';
 -- Indsæt hvis en mangler (fx frisk DB)
 insert into heli_baser (navn, lat, lon, adresse, hjem_doc, kilde, aktiv)
 select v.* from (values
-  ('Base Skive', 56.5502, 9.1730, 'Killesmosevej 1, 7800 Skive', 'DOC04', 'nlaas.no', true),
+  ('Base Skive', 56.5570, 8.9750, 'Folmentoftvej, Lundbro, 7800 Skive', 'DOC04', 'adsb-spor', true),
   ('Base Billund', 55.7403, 9.1518, 'Firhøjevej 20, 7190 Billund', 'DOC03', 'nlaas.no', true),
   ('Base Ringsted', 55.4285, 11.8125, 'Haslevvej 54, 4100 Ringsted', 'DOC02', 'nlaas.no', true),
   ('Base Saltum', 57.3014, 9.7599, 'Ingstrupvej 46c, 9700 Brønderslev', 'DOC05', 'nlaas.no', true),

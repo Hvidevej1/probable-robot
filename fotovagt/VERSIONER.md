@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.74 | HEMS-base Skive flyttet fra Skive Lufthavn til landingspladsen ved Hem (Folmentoftvej, Lundbro), fundet ud fra DOC04's ADS-B-spor. DOC04-landinger dér blev regnet som felt-landing og gav push; nu er de «base» (`helikopter10.sql`). |
 | 15.73 | HEMS-baser: nyt ikon – rund helipad med «H» og hus-mærke (i stedet for den flade emoji-boks). |
 | 15.72 | HEMS-baser på kortet: lys pad med rød kant og hvid ring, så de ikke forsvinder i mørkt satellitterræn. |
 | 15.71 | Bugbot #14: `helikopter7.sql` tolker `now` som sekunder (native `/v2`/FlyItaly-boks) vs ms (ADSBx), så genkørsel ikke ødelægger `heli_saml`. `helikopter8.sql` filtrerer også `heli_baser.aktiv` i `heli_klassificer` (samme som `helikopter9.sql`). |

@@ -599,7 +599,7 @@ function demoBackend() {
         { id: 2, navn: 'Base Saltum', lat: 57.3014, lon: 9.7599, radius_km: 2, adresse: 'Ingstrupvej 46c, 9700 Brønderslev', hjem_doc: 'DOC05', aktiv: true },
         { id: 3, navn: 'Base Niebüll (CHXE5)', lat: 54.7943, lon: 8.845, radius_km: 2, adresse: 'Klanxbüller Straße, 25899 Niebüll, Tyskland', hjem_doc: 'CHXE5', aktiv: true },
         { id: 4, navn: 'Base Billund', lat: 55.7403, lon: 9.1518, radius_km: 2, adresse: 'Firhøjevej 20, 7190 Billund', hjem_doc: 'DOC03', aktiv: true },
-        { id: 5, navn: 'Base Skive', lat: 56.5502, lon: 9.173, radius_km: 2, adresse: 'Killesmosevej 1, 7800 Skive', hjem_doc: 'DOC04', aktiv: true },
+        { id: 5, navn: 'Base Skive', lat: 56.557, lon: 8.975, radius_km: 2, adresse: 'Folmentoftvej, Lundbro, 7800 Skive', hjem_doc: 'DOC04', aktiv: true },
       ];
     },
     svarTilbud: kør((id, ja) => {
