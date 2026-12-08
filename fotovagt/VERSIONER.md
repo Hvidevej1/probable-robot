@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.75 | airplanes.live er fjernet helt som helikopterkilde (allowlist i heli_hent, push-kildelisten i heli_klassificer og SQL-filerne; ny helikopter11.sql). Kilderne er nu adsb.lol, adsb.fi og FlyItalyADSB. |
 | 15.74 | HEMS-basen i Skive står nu det rigtige sted: Skive HEMS Heliport (EKSK) på Folmentoftvej, Lundbro – ikke Skive Lufthavn 12 km mod øst. Rettet i demoen, i hjemmebase-teksten for DOC04 og i SQL-filerne (helikopter7.sql + ny helikopter10.sql), så en genkørsel ikke flytter den tilbage. |
 | 15.73 | HEMS-baser: nyt ikon – rund helipad med «H» og hus-mærke (i stedet for den flade emoji-boks). |
 | 15.72 | HEMS-baser på kortet: lys pad med rød kant og hvid ring, så de ikke forsvinder i mørkt satellitterræn. |

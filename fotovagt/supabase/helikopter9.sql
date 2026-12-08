@@ -59,7 +59,7 @@ begin
       end if;
     else
       update heli_begivenheder set sted_type = 'felt', behandlet = true where id = b.id;
-      if b.tid > now() - interval '20 minutes' and b.kilde in ('adsb.lol', 'adsb.fi', 'airplanes.live', 'FlyItalyADSB') then
+      if b.tid > now() - interval '20 minutes' and b.kilde in ('adsb.lol', 'adsb.fi', 'FlyItalyADSB') then
         perform net.http_post(url := 'https://uhhfqojbbslfcivykcxx.supabase.co/functions/v1/push',
           body := jsonb_build_object('heli_landet', b.id), headers := intern_headers());
       end if;

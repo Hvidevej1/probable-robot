@@ -117,7 +117,7 @@ begin
     host := lower(substring(kilde.base_url from 'https?://([^/]+)'));
     -- Kun kendte ADS-B-værter (forhindrer nøgle-tyveri/SSRF via ændret base_url)
     if host is null or host not in (
-      'api.adsb.lol', 'opendata.adsb.fi', 'api.flyitalyadsb.com', 'api.airplanes.live'
+      'api.adsb.lol', 'opendata.adsb.fi', 'api.flyitalyadsb.com'
     ) then
       update heli_kilder set fejl = 'base_url ikke allowlistet: ' || coalesce(host, '?') where id = kilde.id;
       continue;

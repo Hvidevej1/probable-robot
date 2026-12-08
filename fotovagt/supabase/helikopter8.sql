@@ -8,7 +8,7 @@
 --    (lært af tidligere DOC/CHXE-spor). Gælder alle kilder.
 -- 2) heli_hent: en base_url uden afsluttende / bruges som den er, så en kilde kan være et boksopslag
 --    (se nederst). heli_saml forstår både "now" i millisekunder og i sekunder.
--- 3) Felt-landinger fra FlyItalyADSB (og airplanes.live) giver push som adsb.lol/adsb.fi.
+-- 3) Felt-landinger fra FlyItalyADSB giver push som adsb.lol/adsb.fi.
 
 create or replace function heli_kendt_kald(p_hex text) returns text
 language sql stable security definer set search_path = public as $$
@@ -83,7 +83,7 @@ begin
     host := lower(substring(kilde.base_url from 'https?://([^/]+)'));
     -- Kun kendte ADS-B-værter (forhindrer nøgle-tyveri/SSRF via ændret base_url)
     if host is null or host not in (
-      'api.adsb.lol', 'opendata.adsb.fi', 'api.flyitalyadsb.com', 'api.airplanes.live'
+      'api.adsb.lol', 'opendata.adsb.fi', 'api.flyitalyadsb.com'
     ) then
       update heli_kilder set fejl = 'base_url ikke allowlistet: ' || coalesce(host, '?') where id = kilde.id;
       continue;
@@ -202,7 +202,7 @@ begin
       end if;
     else
       update heli_begivenheder set sted_type = 'felt', behandlet = true where id = b.id;
-      if b.tid > now() - interval '20 minutes' and b.kilde in ('adsb.lol', 'adsb.fi', 'airplanes.live', 'FlyItalyADSB') then
+      if b.tid > now() - interval '20 minutes' and b.kilde in ('adsb.lol', 'adsb.fi', 'FlyItalyADSB') then
         perform net.http_post(url := 'https://uhhfqojbbslfcivykcxx.supabase.co/functions/v1/push',
           body := jsonb_build_object('heli_landet', b.id), headers := intern_headers());
       end if;
