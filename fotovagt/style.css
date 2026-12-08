@@ -758,7 +758,15 @@ body.kontor.menu-åben .top-menu { display: flex; }
 .tlf-liste { display: grid; gap: 6px; margin-bottom: 12px; }
 .tlf-række { padding: 8px 10px; background: var(--flade2); border-radius: var(--radius-s); font-size: .9rem; }
 .tlf-række small { color: var(--dæmpet); }
-.leaflet-popup-content a.st-nav { color: #fff; background: var(--tekst, #111); border-radius: 10px; }
+/* Fast blå knap – var(--tekst) bliver lys i mørkt tema og gør hvid tekst usynlig */
+.leaflet-popup-content a.knap.st-nav,
+.leaflet-popup-content a.st-nav {
+  color: #fff; background: #2563eb; border: 0; border-radius: 10px; box-shadow: none;
+}
+.leaflet-popup-content a.knap.st-nav:hover,
+.leaflet-popup-content a.st-nav:hover {
+  color: #fff; background: #1d4ed8;
+}
 
 /* Stedviden */
 dialog.ark.bred .ark-indhold { max-width: 760px; }
@@ -836,36 +844,36 @@ dialog.ark.bred .ark-indhold { max-width: 760px; }
 .heli-pin b { position: absolute; bottom: -6px; left: 50%; transform: translateX(-50%); background: #e11d48; color: #fff; font-size: 10px; font-weight: 800; padding: 1px 5px; border-radius: 6px; white-space: nowrap; }
 .heli-pin.gammel { opacity: .5; filter: grayscale(.6); }
 .heli-pin.jorden b { background: var(--offline-tekst); }
-/* HEMS-base: klassisk helipad-H + lille hus, synlig på mørkt satellitkort */
-.heli-base-pin { width: 56px; height: 56px; display: grid; place-items: center; position: relative; }
+/* HEMS-base: kompakt helipad-H + hus, synlig på mørkt satellitkort */
+.heli-base-pin { width: 40px; height: 40px; display: grid; place-items: center; position: relative; }
 .heli-base-pin .pad {
-  width: 42px; height: 42px; border-radius: 50%;
+  width: 30px; height: 30px; border-radius: 50%;
   background: radial-gradient(circle at 35% 30%, #fff, #ffe4e6 55%, #fecdd3);
-  border: 3px solid #e11d48;
+  border: 2px solid #e11d48;
   display: grid; place-items: center; position: relative;
-  box-shadow: 0 0 0 3px #fff, 0 4px 14px rgba(0, 0, 0, .5);
+  box-shadow: 0 0 0 2px #fff, 0 2px 8px rgba(0, 0, 0, .45);
 }
 .heli-base-pin .pad::before {
-  content: ""; position: absolute; inset: 5px; border-radius: 50%;
-  border: 1.5px dashed color-mix(in srgb, #e11d48 55%, transparent);
+  content: ""; position: absolute; inset: 3px; border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, #e11d48 55%, transparent);
 }
 .heli-base-pin .pad .h {
-  font: 900 18px/1 var(--font, system-ui, sans-serif); color: #e11d48;
+  font: 900 13px/1 var(--font, system-ui, sans-serif); color: #e11d48;
   letter-spacing: -.06em; position: relative; z-index: 1;
   text-shadow: 0 1px 0 rgba(255, 255, 255, .8);
 }
 .heli-base-pin .pad .tag {
-  position: absolute; right: -4px; bottom: -2px; z-index: 2;
-  width: 18px; height: 18px; border-radius: 50%;
-  background: #fff; border: 2px solid #e11d48;
-  font-size: 10px; line-height: 14px; text-align: center;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, .35);
+  position: absolute; right: -3px; bottom: -2px; z-index: 2;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 1.5px solid #e11d48;
+  font-size: 8px; line-height: 11px; text-align: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .35);
 }
 .heli-base-pin b {
-  position: absolute; bottom: -10px; left: 50%; transform: translateX(-50%);
-  background: #e11d48; color: #fff; font-size: 10px; font-weight: 800;
-  padding: 2px 8px; border-radius: 999px; white-space: nowrap;
-  box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, .35);
+  position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%);
+  background: #e11d48; color: #fff; font-size: 9px; font-weight: 800;
+  padding: 1px 6px; border-radius: 999px; white-space: nowrap;
+  box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgba(0, 0, 0, .35);
 }
 .heli-base-kontrol { margin-top: 8px; }
 .heli-base { color: var(--dæmpet); margin: 2px 0 0; }
@@ -910,7 +918,9 @@ dialog.ark.bred .ark-indhold { max-width: 760px; }
 .nyh-meta { margin: 0; font-size: .78rem; color: var(--dæmpet); }
 .nyh-resume { margin: 0 0 6px; font-size: .88rem; color: var(--dæmpet); }
 .nyh-koblet { margin: 4px 0 0; font-size: .86rem; color: var(--ledig-tekst); font-weight: 600; }
-.nyh-kobl select { max-width: 100%; font-size: .86rem; min-height: 36px; }
+.nyh-kobl { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: 6px; }
+.nyh-kobl select { flex: 1 1 180px; max-width: 100%; font-size: .86rem; min-height: 36px; }
+.nyh-kobl .handling { flex: 0 0 auto; }
 .panel-top #btn-nyheder { margin-left: auto; margin-right: 8px; }
 .varsel-bjaelke { background: var(--pause-bg); color: var(--pause-tekst); border-bottom: 1px solid var(--pause); padding: 7px 14px; font-size: .88rem; }
 
