@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.78 | Nyheder: «Ikke aktuel» skjuler artiklen; «På døgnrapport» lægger den som offentlig afsluttet post (uden aktiv opgave). SQL: `nyhed-handlinger.sql`. |
 | 15.77 | Nyheder: «Opret hændelse» direkte fra artiklen i 112-nyhedsfeedet (åbner ret-dialogen). Kobling til eksisterende er stadig der. Hint nævner også JFM Alarm 112 + Avisen.dk. |
 | 15.76 | Lægehelikopter-hændelser tegnes ikke længere som orange teardrop-nåle på kortet (de lignede en ekstra DOC ved siden af live-helikopteren). Live DOC-laget og helikopter-fanen dækker dem; hændelsen står stadig i listen. |
 | 15.75 | «Navigér hertil» i kort-popup: fast blå knap med hvid tekst (før usynlig i mørkt tema). |

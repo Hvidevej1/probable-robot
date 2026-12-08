@@ -412,7 +412,7 @@ function nyhedsKandidater(a) {
 }
 function tegnNyheder() {
   const dlg = $('#dlg-nyheder'); if (!dlg?.open) return;
-  const alle = S().nyheder || [];
+  const alle = (S().nyheder || []).filter(a => a.koblet !== 'afvist');
   const søg = nyhedsSøg.trim().toLowerCase();
   const vis = alle.filter(a => (nyhedsFilter === 'alle' || (nyhedsFilter === 'koblet' ? a.haendelse_id : !a.haendelse_id))
     && (!søg || `${a.titel} ${a.resume || ''} ${a.kilde}`.toLowerCase().includes(søg)));
@@ -429,9 +429,11 @@ function tegnNyheder() {
         <p class="nyh-meta">${esc(a.kilde || '')} · kl. ${klokken(a.udgivet)} · ${siden(a.udgivet)} siden</p>
         <h3><a href="${esc(sikkerUrlK(a.url))}" target="_blank" rel="noopener noreferrer">${esc(a.titel)}</a></h3>
         ${a.resume ? `<p class="nyh-resume">${esc(a.resume)}</p>` : ''}
-        ${h ? `<p class="nyh-koblet">🔗 ${a.koblet === 'auto' ? 'Koblet automatisk' : a.koblet === 'egen' ? 'Oprettet som' : 'Koblet'} til <button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button> <button class="link" data-afkobl="${a.id}">Fjern</button></p>`
+        ${h ? `<p class="nyh-koblet">🔗 ${a.koblet === 'auto' ? 'Koblet automatisk' : a.koblet === 'egen' ? 'Oprettet som' : a.koblet === 'doegn' ? 'På døgnrapport' : 'Koblet'} til <button class="link" data-zoom="${h.id}">${ikonFor(h)} ${esc(h.titel)}</button> <button class="link" data-afkobl="${a.id}">Fjern</button></p>`
           : `<div class="nyh-kobl">
               <button type="button" class="handling lille-knap" data-nyhed-egen="${a.id}">Opret hændelse</button>
+              <button type="button" class="secondary lille-knap" data-nyhed-doegn="${a.id}" title="Offentlig på døgnrapporten – ingen aktiv opgave">På døgnrapport</button>
+              <button type="button" class="secondary lille-knap" data-nyhed-afvis="${a.id}" title="Skjul – ikke aktuel">Ikke aktuel</button>
               <select data-kobl="${a.id}" aria-label="Kobl nyheden til en hændelse"><option value="">Kobl til hændelse …</option>
               ${nyhedsKandidater(a).slice(0, 25).map(({ h: x, p }) => `<option value="${x.id}">${p >= 4 ? '★ ' : ''}${esc(x.titel.slice(0, 60))} – ${esc((x.adresse || '').slice(0, 30))} (kl. ${klokken(x.oprettet)})</option>`).join('')}
             </select></div>`}
@@ -578,7 +580,7 @@ async function åbnNyheder() {
     dlg = document.createElement('dialog'); dlg.id = 'dlg-nyheder'; dlg.className = 'ark bred';
     dlg.innerHTML = `<div class="ark-indhold">
       <div class="ark-top"><h2>📰 Nyheder fra 112-området</h2><button class="luk" data-luk-nyh aria-label="Luk">✕</button></div>
-      <p class="hint">DR, TV 2-regionerne, Ritzau og JFM Alarm 112 (Stiften, Amtsavisen, Viborg Folkeblad) + Avisen.dk hentes løbende. Fotovagt frasorterer det, der ikke handler om brand, ulykker, politi og redning, og kobler selv nyheden til den hændelse, den handler om, når by, vej og slags passer. Mangler der en hændelse, kan du <b>oprette en direkte fra artiklen</b> – eller koble/fjerne i hånden. Nyheden vises på hændelsen og i døgnrapporten.</p>
+      <p class="hint">DR, TV 2-regionerne, Ritzau og JFM Alarm 112 (Stiften, Amtsavisen, Viborg Folkeblad) + Avisen.dk hentes løbende. Fotovagt frasorterer det, der ikke handler om brand, ulykker, politi og redning, og kobler selv nyheden til den hændelse, den handler om, når by, vej og slags passer. Du kan <b>oprette en hændelse</b>, lægge den <b>kun på døgnrapporten</b>, <b>markere som ikke aktuel</b>, eller koble til en eksisterende.</p>
       <p class="nyh-oversigt"></p>
       <div class="nyh-værktøj">
         <div class="filter" role="tablist">
@@ -608,6 +610,23 @@ async function åbnNyheder() {
           const t = $('#ret-titel'); if (t) t.textContent = 'Hændelse fra nyhed';
         }, 'Hændelse oprettet – sæt gerne præcis adresse.');
       }
+      const doegn = e.target.closest('[data-nyhed-doegn]');
+      if (doegn) {
+        return prøv(async () => {
+          await store.nyhedTilDoegn(+doegn.dataset.nyhedDoegn);
+          await store.hentNyheder();
+          tegnNyheder();
+          tegn();
+        }, 'Nyheden er på døgnrapporten.');
+      }
+      const afvis = e.target.closest('[data-nyhed-afvis]');
+      if (afvis) {
+        return prøv(async () => {
+          await store.afvisNyhed(+afvis.dataset.nyhedAfvis);
+          tegnNyheder();
+          tegnNyhedsAntal();
+        }, 'Nyheden er markeret som ikke aktuel.');
+      }
       const z = e.target.closest('[data-zoom]');
       if (z) { dlg.close(); return vælg(z.dataset.zoom); }
     });
@@ -625,7 +644,7 @@ async function åbnNyheder() {
 // Antal nye (ikke koblede) nyheder den seneste time på knappen
 function tegnNyhedsAntal() {
   const el = $('#nyheder-antal'); if (!el) return;
-  const n = (S().nyheder || []).filter(a => !a.haendelse_id && Date.now() - new Date(a.udgivet) < 3600e3).length;
+  const n = (S().nyheder || []).filter(a => !a.haendelse_id && a.koblet !== 'afvist' && Date.now() - new Date(a.udgivet) < 3600e3).length;
   el.hidden = !n; el.textContent = n;
 }
 
