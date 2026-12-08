@@ -264,10 +264,12 @@ function supabaseBackend() {
     // Nyheds-dashboard (nyhedsfeed.sql): 112-nyheder fra DR, TV 2-regionerne og Ritzau
     async hentNyheder() {
       const { data, error } = await sb.from('nyhedsartikler').select('id,kilde,titel,resume,url,udgivet,kategori,haendelse_id,koblet,koblet_point')
-        .gt('udgivet', new Date(Date.now() - 3 * 864e5).toISOString()).order('udgivet', { ascending: false }).limit(400);
+        .gt('udgivet', new Date(Date.now() - 3 * 864e5).toISOString())
+        .not('koblet', 'eq', 'afvist')
+        .order('udgivet', { ascending: false }).limit(400);
       if (error) throw new Error(error.message);
-      state.nyheder = data; ændret();
-      return data;
+      state.nyheder = data || []; ændret();
+      return state.nyheder;
     },
     async koblNyhed(artikel, haendelse) {
       const { error } = await sb.rpc('nyhed_kobl', { artikel, haendelse });
@@ -282,6 +284,21 @@ function supabaseBackend() {
       if (error) throw new Error(error.message);
       const a = (state.nyheder || []).find(x => x.id === artikel);
       if (a) { a.haendelse_id = data; a.koblet = 'egen'; }
+      ændret();
+      return data;
+    },
+    async afvisNyhed(artikel) {
+      const { error } = await sb.rpc('nyhed_afvis', { artikel });
+      if (error) throw new Error(error.message);
+      const a = (state.nyheder || []).find(x => x.id === artikel);
+      if (a) { a.haendelse_id = null; a.koblet = 'afvist'; }
+      ændret();
+    },
+    async nyhedTilDoegn(artikel) {
+      const { data, error } = await sb.rpc('nyhed_til_doegn', { artikel });
+      if (error) throw new Error(error.message);
+      const a = (state.nyheder || []).find(x => x.id === artikel);
+      if (a) { a.haendelse_id = data; a.koblet = 'doegn'; }
       ændret();
       return data;
     },
@@ -819,6 +836,32 @@ function demoBackend() {
       a.haendelse_id = hid; a.koblet = 'egen';
       state.nyheder = db.nyheder;
       log(hid, `oprettede hændelsen fra nyhed (${a.kilde})`);
+      return hid;
+    }),
+    afvisNyhed: kør(artikel => {
+      kontor();
+      const a = (db.nyheder || []).find(x => x.id === artikel); if (!a) throw new Error('Nyheden findes ikke');
+      if (a.haendelse_id) {
+        const h = H(a.haendelse_id);
+        if (h) h.nyheder = (h.nyheder || []).filter(n => n.url !== a.url);
+      }
+      a.haendelse_id = null; a.koblet = 'afvist';
+      state.nyheder = db.nyheder;
+    }),
+    nyhedTilDoegn: kør(artikel => {
+      kontor();
+      const a = (db.nyheder || []).find(x => x.id === artikel); if (!a) throw new Error('Nyheden findes ikke');
+      const hid = uid();
+      db.haendelser.unshift({
+        id: hid, oprettet: nu(), kilde: 'nyhed', titel: a.titel,
+        tekst: `${a.resume || ''}\n\nLæs mere: ${a.url}`.trim(), adresse: null,
+        kategori: a.kategori || 'Andet', url: a.url, app: a.kilde, cirka: true, status: 'afsluttet',
+        afsluttet_tid: nu(), offentlig: true, offentlig_titel: a.titel.slice(0, 80),
+        nyheder: [{ url: a.url, titel: a.titel, tid: a.udgivet }],
+      });
+      a.haendelse_id = hid; a.koblet = 'doegn';
+      state.nyheder = db.nyheder;
+      log(hid, `lagde nyhed på døgnrapporten (${a.kilde})`);
       return hid;
     }),
     // Demo: et par stationer, så filteret kan prøves
