@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hyldest – AI-opsætning</title>
+  <meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1816" media="(prefers-color-scheme: dark)">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="icon.svg" alt="" width="32" height="32"><span>Hyldest</span></div>
+    <div class="top-hoejre">
+      <a class="knap lille" href="./admin.html">Admin</a>
+      <a class="knap lille" href="./">Min reol</a>
+    </div>
+  </header>
+
+  <main class="ops-side">
+    <h1 class="hilsen">AI-opsætning</h1>
+    <p class="hint">Claude-nøglen skal være bundet til et <b>workspace</b>. Ellers virker AI-forslag ikke. Læg aldrig nøglen i chatten.</p>
+
+    <div class="ops-genveje">
+      <a class="ops-genvej prim" href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">
+        <span class="ops-genvej-nr">1</span>
+        <span class="ops-genvej-tekst">
+          <strong>Opret nøgle</strong>
+          <small>Claude Console → API keys</small>
+        </span>
+      </a>
+      <a class="ops-genvej" href="https://supabase.com/dashboard/project/ebpdaxkrquuffagmjgqt/functions/secrets" target="_blank" rel="noopener">
+        <span class="ops-genvej-nr">2</span>
+        <span class="ops-genvej-tekst">
+          <strong>Indsæt nøgle</strong>
+          <small>Supabase → Secrets</small>
+        </span>
+      </a>
+      <a class="ops-genvej" href="./admin.html">
+        <span class="ops-genvej-nr">3</span>
+        <span class="ops-genvej-tekst">
+          <strong>Sæt $3-grænse</strong>
+          <small>Hyldest Admin</small>
+        </span>
+      </a>
+    </div>
+
+    <div class="ops-trin">
+      <article class="ops-kort">
+        <h2>1. Vælg workspace når du opretter nøglen</h2>
+        <p class="hint">Tryk genvej 1 ovenfor → <b>Create key</b>. Navn: <code>Hyldest</code>. Vælg workspace (fx Default Workspace) — se pilen:</p>
+        <figure class="ops-figur">
+          <img src="./vejledning/claude-workspace-noegle.jpg" width="960" height="720" alt="Claude Create key-dialog med pil til Workspace-feltet: Vælg workspace her">
+          <figcaption>Uden workspace fejler Hyldest med “workspace-id mangler”.</figcaption>
+        </figure>
+        <ol>
+          <li>Kopiér nøglen med det samme (starter med <code>sk-ant-</code>).</li>
+          <li>Valgfrit: sæt også <a href="https://platform.claude.com/settings/spend-limits" target="_blank" rel="noopener">Spend limit</a> til <b>$3</b>.</li>
+        </ol>
+      </article>
+
+      <article class="ops-kort">
+        <h2>2. Læg nøglen i Supabase</h2>
+        <p class="hint">Tryk genvej 2 → tilføj eller erstat secret:</p>
+        <div class="ops-secret">
+          <div><span class="ops-label">Name</span> <code>ANTHROPIC_API_KEY</code></div>
+          <div><span class="ops-label">Value</span> <code>sk-ant-…</code></div>
+        </div>
+        <p class="hint">Kun hvis nøglen <em>ikke</em> er bundet til workspace: tilføj også <code>ANTHROPIC_WORKSPACE_ID</code> = <code>wrkspc_…</code> fra <a href="https://platform.claude.com/settings/workspaces" target="_blank" rel="noopener">Workspaces</a>.</p>
+      </article>
+
+      <article class="ops-kort">
+        <h2>3. Appens egen stop + test</h2>
+        <ol>
+          <li>Genvej 3 → under <b>AI-forbrug</b> sæt månedsgrænse til <b>$3</b>.</li>
+          <li>Hard refresh → Tilføj bog → skriv mindst 3 ord, eller tryk <b>Spørg AI</b>.</li>
+          <li>Admin → AI-forbrug skal vise opslag, tokens og pris.</li>
+        </ol>
+      </article>
+    </div>
+  </main>
+</body>
+</html>
