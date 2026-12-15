@@ -7,7 +7,9 @@ import {
   tidslinjeHtml, gentegnMedFormular, kommentarHandlinger, kommentarerTil, senesteNyt, åbnSkiftKode,
   PRIO, prioAf, efterPrio, indsigt, indsigtHtml,
   stationsKontrol, avatar, fotoFelt, sikkerUrl, nyhederHtml, helikopterLag, vejrRisikoLinje, sikkerhedHtml,
+  tegnHemsHtml, hemsMissioner, hemsSporFor,
 } from './faelles.js';
+let hemsSporLag = null;
 
 const pref = {
   get(k, std) { try { const v = localStorage.getItem('fotovagt-' + k); return v == null ? std : v === '1'; } catch { return std; } },
@@ -32,8 +34,13 @@ function tegn() {
     b.setAttribute('aria-pressed', String(b.dataset.status === mig.status));
     if (b.dataset.status === 'ankommet') b.disabled = !mig.haendelse_id;
   });
-  tegnSos(); tegnTilbud(); tegnOpgave(); tegnListe(); tegnKort();
+  tegnSos(); tegnTilbud(); tegnOpgave(); tegnListe(); tegnKort(); tegnHems();
   if (åbenId && $('#dlg-haendelse').open) visHaendelse(åbenId, false);
+}
+
+function tegnHems() {
+  const el = $('#hems'); if (!el) return;
+  el.innerHTML = tegnHemsHtml();
 }
 
 function tegnOpgave() {
@@ -306,6 +313,17 @@ function skiftFane(f) {
   document.querySelectorAll('[role=tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.fane === f)));
   document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== f; });
   if (f === 'kort') setTimeout(() => kort.invalidateSize(), 50);
+  if (f === 'hems') store.hentHeliHistorik?.().catch(() => {});
+}
+
+function visHemsPåKort(lat, lon, meta, punkter) {
+  skiftFane('kort');
+  if (hemsSporLag) { kort.removeLayer(hemsSporLag); hemsSporLag = null; }
+  if (punkter?.length > 1) {
+    hemsSporLag = L.polyline(punkter, { color: '#e11d48', weight: 3, opacity: .8 }).addTo(kort);
+    kort.fitBounds(hemsSporLag.getBounds(), { padding: [40, 40], maxZoom: 12 });
+  } else if (lat != null) kort.setView([lat, lon], 12);
+  if (meta?.direkte) toast('Scene → sygehus: interessant for pressen (tyder på alvor)');
 }
 
 // ---------------------------------------------------------------------------------
@@ -430,6 +448,20 @@ async function start() {
 
   document.querySelector('.status-knapper').onclick = e => { const b = e.target.closest('[data-status]'); if (b) meldStatus(b.dataset.status); };
   document.querySelector('.faner').onclick = e => { const b = e.target.closest('[data-fane]'); if (b) skiftFane(b.dataset.fane); };
+  $('#hems').onclick = e => {
+    const live = e.target.closest('[data-hems-live]');
+    if (live) {
+      const x = (store.state.helikoptere || []).find(h => h.hex === live.dataset.hemsLive);
+      if (x?.lat != null) visHemsPåKort(x.lat, x.lon, x);
+      return;
+    }
+    const vis = e.target.closest('[data-hems-vis]');
+    if (!vis) return;
+    const m = hemsMissioner().find(x => String(x.id) === vis.dataset.hemsVis);
+    if (!m?.lat) return;
+    const spor = hemsSporFor(m.fra?.hex || m.hex, m.fra?.tid || m.tid, m.tid).map(p => [p.lat, p.lon]);
+    visHemsPåKort(m.lat, m.lon, m, spor);
+  };
   $('#liste').addEventListener('click', e => {
     const b = e.target.closest('[data-vis-kollega]'); if (!b) return;
     e.stopPropagation();

@@ -6,7 +6,7 @@ import { parseBesked, geokod, findMatch, flet, række, skalIgnoreres } from './s
 const cfg = window.FOTOVAGT_CONFIG || {};
 const cloud = !!(cfg.supabaseUrl && cfg.supabaseAnonKey) && !/[?&]demo\b/.test(location.search);
 const lyttere = new Set();
-const state = { haendelser: [], profiler: [], log: [], sos: [], tilbud: [], kommentarer: [], omraader: [], fotos: {}, indst: {}, helikoptere: [], varsler: [], mig: null };
+const state = { haendelser: [], profiler: [], log: [], sos: [], tilbud: [], kommentarer: [], omraader: [], fotos: {}, indst: {}, helikoptere: [], heliBegivenheder: [], heliSpor: [], varsler: [], mig: null };
 const fejlTekst = e => (e && (e.message || e.error_description)) || String(e);
 const ændret = () => lyttere.forEach(f => f(state));
 const kodeFejl = m => /different from the old/i.test(m) ? 'Den nye adgangskode skal være forskellig fra den gamle.'
@@ -55,6 +55,7 @@ function supabaseBackend() {
     await hentOmraader(false);
     await hentFotos(false);
     await hentHelikoptere(false);
+    await hentHeliHistorik(false);
     await hentVarsler(false);
     ændret();
   }
@@ -69,6 +70,16 @@ function supabaseBackend() {
   async function hentHelikoptere(vis = true) {
     const { data, error } = await sb.from('helikoptere').select('*');
     state.helikoptere = error ? [] : data;
+    if (vis) ændret();
+  }
+  async function hentHeliHistorik(vis = true) {
+    const døgn = new Date(Date.now() - 36 * 3600e3).toISOString();
+    const [b, s] = await Promise.all([
+      sb.from('heli_begivenheder').select('*').gt('tid', døgn).order('tid', { ascending: false }).limit(200),
+      sb.from('heli_spor').select('*').gt('tid', døgn).order('tid', { ascending: true }).limit(5000),
+    ]);
+    state.heliBegivenheder = b.error ? [] : b.data;
+    state.heliSpor = s.error ? [] : s.data;
     if (vis) ændret();
   }
   // Profilbilleder (profilfoto.sql) – findes tabellen ikke endnu, er der bare ingen billeder
@@ -119,6 +130,15 @@ function supabaseBackend() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'helikoptere' }, e => {
         if (e.eventType === 'DELETE') state.helikoptere = state.helikoptere.filter(x => x.hex !== e.old.hex);
         else { const i = state.helikoptere.findIndex(x => x.hex === e.new.hex); if (i >= 0) state.helikoptere[i] = e.new; else state.helikoptere.push(e.new); }
+        ændret();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'heli_begivenheder' }, e => {
+        if (e.eventType === 'DELETE') state.heliBegivenheder = state.heliBegivenheder.filter(x => x.id !== e.old.id);
+        else {
+          const i = state.heliBegivenheder.findIndex(x => x.id === e.new.id);
+          if (i >= 0) state.heliBegivenheder[i] = e.new; else state.heliBegivenheder.unshift(e.new);
+          state.heliBegivenheder.sort((a, b) => b.tid.localeCompare(a.tid));
+        }
         ændret();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'profilfoto' }, e => {
@@ -310,6 +330,7 @@ function supabaseBackend() {
     },
     async logout() { kanal?.unsubscribe(); await sb.auth.signOut(); },
     hentAlt,
+    hentHeliHistorik,
     tag: h => rpc('tag_haendelse', { h }),
     meldStatus: s => rpc('meld_status', { s }),
     afslut: note => rpc('afslut_haendelse', { note_tekst: note || null }),
@@ -543,6 +564,7 @@ function demoBackend() {
     async logout() { sessionStorage.removeItem('fotovagt-demo-bruger'); state.mig = null; },
     async glemt() {},
     async hentAlt() { læs(); spejl(); },
+    async hentHeliHistorik() { state.heliBegivenheder = []; state.heliSpor = []; ændret(); },
     nulstil() { localStorage.removeItem(NØGLE); læs(); gem(); },
     async pushNøgle() { return ''; },
     svarTilbud: kør((id, ja) => {
@@ -775,7 +797,12 @@ function demoBackend() {
       log(id, ja ? 'opgraderede hændelsen til stor hændelse' : 'afviste opgradering');
     }),
     saetStatus: kør((foto, s) => { kontor(); const f = P(foto); Object.assign(f, { status: s, status_tid: nu() }); log(null, `satte ${f.navn} til ${s}`); }),
-    ret: kør((id, felter) => { kontor(); Object.assign(H(id), felter); }),
+    ret: kør((id, felter) => {
+      kontor(); const h = H(id); Object.assign(h, felter);
+      if (felter.status === 'afsluttet' || felter.status === 'annulleret') {
+        db.profiler.filter(p => p.haendelse_id === id).forEach(p => Object.assign(p, { haendelse_id: null, status: 'ledig', status_tid: nu() }));
+      }
+    }),
     retFotograf: kør((id, felter) => { kontor(); Object.assign(P(id), felter); }),
     opret: kør(felter => {
       const h = { id: uid(), oprettet: nu(), kilde: 'manuel', status: 'ny', prioritet: 0, kategori: 'Andet', tilbudKlar: true, ...felter };
@@ -823,7 +850,7 @@ async function simulerBesked(title, message, url, app, ignorer = []) {
     await backend.ret(match.id, felter);
     return { ...h, lat: h.lat ?? match.lat, slaaetSammen: match };
   }
-  if (h.opfoelgning) return { ...h, ignoreret: true };
+  if (h.opfoelgning || h.ophoert) return { ...h, ignoreret: true }; // ophør uden match bliver ikke en ny hændelse
   await backend.opret({ ...række(h), kilde: cloud ? 'manuel' : 'pushover' });
   return h;
 }

@@ -10,9 +10,10 @@ import {
   PRIO, prioAf, efterPrio, iNærheden, indsigt, indsigtHtml,
   stationsKontrol, regionFraPostnr, avatar, fotoFelt,
   nyhederHtml, adresseForslag, adresseFelt, helikopterLag, vejrRisikoLinje, sikkerhedHtml,
+  åbnHems,
 } from './faelles.js';
 
-let sLag;
+let sLag, hemsSporLag = null;
 let mig, kort, hLag, fLag, filter = 'aktive', valgtId = null, førsteZoom = true;
 let kendteForslag = new Set(), forslagKlar = false;
 const S = () => store.state;
@@ -994,6 +995,19 @@ async function start() {
   $('#btn-stedviden').onclick = () => åbnStedviden();
   $('#btn-nyheder').onclick = () => åbnNyheder();
   $('#btn-nyheder-menu').onclick = () => åbnNyheder();
+  const åbnHemsDash = () => åbnHems({
+    kort,
+    onZoom(lat, lon, meta, punkter) {
+      if (hemsSporLag) { kort.removeLayer(hemsSporLag); hemsSporLag = null; }
+      if (punkter?.length > 1) {
+        hemsSporLag = L.polyline(punkter, { color: '#e11d48', weight: 3, opacity: .8 }).addTo(kort);
+        kort.fitBounds(hemsSporLag.getBounds(), { padding: [40, 40], maxZoom: 12 });
+      } else if (lat != null) kort.setView([lat, lon], 12);
+      if (meta?.direkte) toast('Scene → sygehus: interessant for pressen (tyder på alvor)');
+    },
+  });
+  $('#btn-hems').onclick = åbnHemsDash;
+  $('#btn-hems-menu').onclick = åbnHemsDash;
   store.hentNyheder().catch(() => {});
   $('#btn-inviter').onclick = () => åbnInvitationer();
   $('#btn-omraader').onclick = () => åbnOmraader();

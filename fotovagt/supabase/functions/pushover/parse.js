@@ -308,6 +308,8 @@ export function parseBesked({ title, message, url, priority, app, kendteVeje = [
     station: station || null,
     // Opfølgning ("personen er fundet"): bruges kun til at opdatere den hændelse, den hører til
     opfoelgning: /politi$/i.test(rentitel) && /er fundet|slette (?:foto|billede|navn)/i.test(tekst),
+    // Kun når beskeden selv siger, at uheldet er ophørt. Bruges til at lukke den matchende hændelse.
+    ophoert: erOphoert(rentitel, tekst),
     ignorer: IGNORER.test(`${title}\n${tekst}`) || (helikopter && HOSPITAL.test(adresse)),
     helikopter,
     gade: (adrGade || findGade(rene)).toLowerCase(),
@@ -452,7 +454,16 @@ export function findMatch(ny, aktive, nu = Date.now()) {
 
 // Felter, der skal opdateres på den eksisterende hændelse, når en ekstra besked kommer ind.
 // Live opdatering fra stedet: "færdige på uheldsstedet", "trafikken er åbnet op igen"
+// Det er kun et flueben i teksten. Hændelsen lukkes først, når beskeden siger, at uheldet er ophørt.
 const FÆRDIG = /færdige (?:med [a-zæøå ]+ )?på (?:uhelds|ulykkes|gerningsstedet|stedet)|færdige med undersøgelserne|trafikken er (?:åbnet|genåbnet)|åbnet op igen|vejen er (?:åbnet|genåbnet)|slukket|under kontrol/i;
+
+// "Uheldet er ophørt" lukker den matchende hændelse. "Forventes ophørt kl. …" og "ikke ophørt" gør ikke.
+export function erOphoert(...tekster) {
+  const s = tekster.filter(Boolean).join('\n')
+    .replace(/forvent(?:es|et)\s+(?:at\s+)?ophør\w*[^.!\n]*/gi, ' ')
+    .replace(/(?:endnu\s+)?ikke\s+ophørt/gi, ' ');
+  return /(?:^|[^\p{L}\p{N}])ophørt(?:$|[^\p{L}\p{N}])/iu.test(s);
+}
 const klokkenDK = () => new Intl.DateTimeFormat('da-DK', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Copenhagen' }).format(new Date());
 
 // Er beskeden allerede lagt ind? Samme tekst sendes ofte flere gange (fx af en backup-kilde hvert 20. sekund),
@@ -514,6 +525,12 @@ export function flet(h, ny, app) {
   if (erNyhedslink(ny.url) && !(h.nyheder || []).some(n => n.url === ny.url)) {
     const liste = (h.nyheder || []).length ? h.nyheder : (erNyhedslink(h.url) ? [{ url: h.url, titel: h.titel, tid: h.oprettet }] : []);
     felter.nyheder = [...liste, { url: ny.url, titel: ny.titel, tid: new Date().toISOString() }].slice(-20);
+  }
+  // Ophør matcher en hændelse, der allerede står i listen: den lukkes, så den forsvinder fra fotografens aktive liste.
+  // Kontoret beholder den som afsluttet og kan gemme den. Andre Pushover-beskeder ændrer ikke status.
+  if (ny.ophoert && ['ny', 'taget', 'ankommet'].includes(h.status)) {
+    felter.status = 'afsluttet';
+    felter.afsluttet_tid = new Date().toISOString();
   }
   return felter;
 }
