@@ -232,11 +232,15 @@ export function createApp(pool, secret) {
     return flags.join("; ");
   }
 
-  async function noteFailure(key) {
+  async function roomFor(key) {
     await pool.query(`delete from app.login_failures where until <= now()`);
     const count = await pool.query(`select count(*)::int as n from app.login_failures`);
     const existing = await pool.query(`select 1 from app.login_failures where key = $1`, [key]);
-    if (!existing.rows.length && Number(count.rows[0]?.n || 0) >= FAILURE_CAP) return false;
+    return existing.rows.length > 0 || Number(count.rows[0]?.n || 0) < FAILURE_CAP;
+  }
+
+  async function noteFailure(key) {
+    if (!await roomFor(key)) return false;
     await pool.query(
       `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
        on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
@@ -255,6 +259,7 @@ export function createApp(pool, secret) {
     const ipKey = clientKey(req, secret, "*");
     const limited = await pool.query(`select key from app.login_failures where key = any($1::text[]) and until > now() and n >= 8`, [[key, ipKey]]);
     if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+    if (!await roomFor(key) || !await roomFor(ipKey)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
     const found = await pool.query(
       `select u.id from auth.users u
        join public.members m on lower(m.email) = lower(u.email::text)
@@ -333,6 +338,7 @@ export function createApp(pool, secret) {
       const key = clientKey(req, secret, me.email);
       const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
       if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+      if (!await roomFor(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
       const fail = async () => {
         if (!await noteFailure(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
         return json(res, 403, { error: "Den nuværende adgangskode er forkert." });
@@ -667,6 +673,26 @@ async function selfTest() {
   const loginRes = { status: 0, body: "", writeHead(status) { this.status = status; }, end(value) { this.body = value; } };
   await createApp(loginPool, secret).handler(loginReq, loginRes);
   if (loginRes.status !== 401 || inserts.length) throw new Error("mail-uden-række");
+  let crypts = 0;
+  const fullPool = {
+    async query(sql) {
+      if (sql.includes("from auth.users")) { crypts += 1; return { rows: [] }; }
+      if (sql.includes("count(*)")) return { rows: [{ n: FAILURE_CAP }] };
+      if (sql.includes("select 1 from app.login_failures")) return { rows: [] };
+      if (sql.includes("select key from app.login_failures")) return { rows: [] };
+      if (sql.includes("insert into app.login_failures")) throw new Error("fuld-tabel-skrev");
+      return { rows: [] };
+    },
+  };
+  const fullReq = {
+    method: "POST", url: "/api/login",
+    headers: { host: "app.example", origin: "https://app.example", "content-type": "application/json", "x-forwarded-proto": "https" },
+    socket: { remoteAddress: "10.0.0.2" },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ email: "ny@b.dk", password: "hemmelig-kode" })); },
+  };
+  const fullRes = { status: 0, writeHead(status) { this.status = status; }, end() {} };
+  await createApp(fullPool, secret).handler(fullReq, fullRes);
+  if (fullRes.status !== 429 || crypts) throw new Error("fuld-tabel");
   delete process.env.TRUST_PROXY;
   delete process.env.TRUSTED_PROXIES;
   console.log("ok");
