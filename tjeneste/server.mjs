@@ -296,7 +296,7 @@ export function createApp(pool, secret) {
       if (password.length < 10 || password.length > 200) return json(res, 400, { error: "Adgangskoden skal være mindst 10 tegn." });
       const same = await pool.query(`select 1 from auth.users where id = $1 and encrypted_password = extensions.crypt($2, encrypted_password)`, [me.id, password]);
       if (same.rows.length) return json(res, 400, { error: "Den nye adgangskode skal være forskellig fra den gamle." });
-      await pool.query(`update auth.users set encrypted_password = extensions.crypt($2, extensions.gen_salt('bf')), updated_at = now() where id = $1`, [me.id, password]);
+      await pool.query(`update auth.users set encrypted_password = extensions.crypt($2, extensions.gen_salt('bf', 10)), updated_at = now() where id = $1`, [me.id, password]);
       await pool.query(`delete from app.sessions where user_id = $1 and id <> $2`, [me.id, cookie(req, "sid")]);
       return json(res, 200, { ok: true });
     }
