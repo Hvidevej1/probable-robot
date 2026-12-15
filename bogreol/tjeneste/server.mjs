@@ -323,23 +323,26 @@ async function createApp(pool, secret) {
       if (!pathname.startsWith("/api/")) return send(res, 404, "Ikke fundet.\n", "text/plain; charset=utf-8");
 
       let body = {};
+      // Session tjekkes før store bodies, så en falsk/manglende cookie ikke kan buffer 60 MB
+      let me = PUBLIC_POST.has(pathname) ? null : await userBySession(req);
       if (req.method !== "GET" && req.method !== "HEAD") {
         if (!sameOrigin(req) && req.headers.origin) return json(res, 403, { fejl: "Afvist." });
         const publicPost = PUBLIC_POST.has(pathname);
-        const max = publicPost ? MAX_BODY_PUBLIC : MAX_BODY;
-        const declared = Number(req.headers["content-length"] || 0);
-        if (Number.isFinite(declared) && declared > max) return json(res, 413, { fejl: "for stor" });
-        // Store uploads må kun være store, når der allerede er en session-cookie
-        if (!publicPost && declared > MAX_BODY_PUBLIC && !cookie(req, "sid")) {
-          return json(res, 401, { fejl: "Ikke logget ind." });
+        const max = publicPost || !me ? MAX_BODY_PUBLIC : MAX_BODY;
+        const lengthHeader = req.headers["content-length"];
+        const declared = lengthHeader == null || lengthHeader === "" ? NaN : Number(lengthHeader);
+        if (Number.isFinite(declared) && declared > max) {
+          if (!publicPost && !me) return json(res, 401, { fejl: "Ikke logget ind." });
+          return json(res, 413, { fejl: "for stor" });
         }
+        // Chunked/uden Content-Length: stadig kun 64 KB uden gyldig session
         body = await readBody(req, max);
       }
 
       if (req.method === "POST" && pathname === "/api/login") return login(req, res, body);
       if (req.method === "POST" && pathname === "/api/invite/accept") return acceptInvite(req, res, body);
 
-      const me = await userBySession(req);
+      if (!me) me = await userBySession(req);
 
       if (req.method === "POST" && pathname === "/api/logout") {
         const sid = cookie(req, "sid");
