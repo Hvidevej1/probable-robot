@@ -15,7 +15,9 @@ pg.types.setTypeParser(1082, (v) => v);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DATA = process.env.HYLDEST_DATA || path.join(ROOT, "data");
 const DAY = 24 * 60 * 60;
+const MAX_BODY_PUBLIC = 64_000;
 const MAX_BODY = 60_000_000;
+const PUBLIC_POST = new Set(["/api/login", "/api/invite/accept"]);
 const PUBLIC = new Set([
   "index.html", "admin.html", "app.js", "admin.js", "store.js", "config.js", "style.css",
   "faelles.js", "isbn.js", "ebog-meta.js", "manifest.webmanifest",
@@ -124,12 +126,16 @@ function json(res, status, value, extra) {
   send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
 }
 
-async function readBody(req) {
+async function readBody(req, max = MAX_BODY_PUBLIC) {
+  const declared = Number(req.headers["content-length"] || 0);
+  if (Number.isFinite(declared) && declared > max) {
+    throw Object.assign(new Error("for stor"), { status: 413 });
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > MAX_BODY) throw Object.assign(new Error("for stor"), { status: 413 });
+    if (size > max) throw Object.assign(new Error("for stor"), { status: 413 });
     chunks.push(chunk);
   }
   if (!chunks.length) return {};
@@ -243,10 +249,11 @@ async function createApp(pool, secret) {
     await pool.query(`update app.users set last_sign_in_at = now() where id = $1`, [found.rows[0].id]);
     const sid = token();
     await pool.query(`insert into app.sessions (id, user_id, expires) values ($1, $2, now() + interval '24 hours')`, [sid, found.rows[0].id]);
-    return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(sid, httpsRequest(req)) });
+    return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(sid, true) });
   }
 
   async function acceptInvite(req, res, body) {
+    if (!httpsRequest(req)) return json(res, 400, { fejl: "Invitation kræver en krypteret forbindelse." });
     const invite = String(body.token || "").trim();
     const password = String(body.password || "");
     if (!invite || invite.length < 20) return json(res, 400, { fejl: "Ugyldigt invitationslink." });
@@ -263,7 +270,7 @@ async function createApp(pool, secret) {
     await pool.query(`update invitationer set brugt = now(), token = null where email = $1`, [inv.email]);
     const sid = token();
     await pool.query(`insert into app.sessions (id, user_id, expires) values ($1, $2, now() + interval '24 hours')`, [sid, id]);
-    return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(sid, httpsRequest(req)) });
+    return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(sid, true) });
   }
 
   async function logAdmin(adminId, ejer, handling, bog, felter = []) {
@@ -303,74 +310,19 @@ async function createApp(pool, secret) {
       let body = {};
       if (req.method !== "GET" && req.method !== "HEAD") {
         if (!sameOrigin(req) && req.headers.origin) return json(res, 403, { fejl: "Afvist." });
-        body = await readBody(req);
+        const publicPost = PUBLIC_POST.has(pathname);
+        const max = publicPost ? MAX_BODY_PUBLIC : MAX_BODY;
+        const declared = Number(req.headers["content-length"] || 0);
+        if (Number.isFinite(declared) && declared > max) return json(res, 413, { fejl: "for stor" });
+        // Store uploads må kun være store, når der allerede er en session-cookie
+        if (!publicPost && declared > MAX_BODY_PUBLIC && !cookie(req, "sid")) {
+          return json(res, 401, { fejl: "Ikke logget ind." });
+        }
+        body = await readBody(req, max);
       }
 
       if (req.method === "POST" && pathname === "/api/login") return login(req, res, body);
       if (req.method === "POST" && pathname === "/api/invite/accept") return acceptInvite(req, res, body);
-
-      // Engangsimport fra Supabase — kræver MIGRATE_TOKEN, ikke session
-      if (req.method === "POST" && pathname === "/api/migrate") {
-        const secret = process.env.MIGRATE_TOKEN || "";
-        if (!secret || body.token !== secret) return json(res, 403, { fejl: "Afvist." });
-        const dump = body.dump || {};
-        let users = 0, books = 0, ebooks = 0;
-        for (const u of dump.users || []) {
-          await pool.query(
-            `insert into app.users (id, email, password_hash, last_sign_in_at, oprettet)
-             values ($1, $2, $3, $4, coalesce($5::timestamptz, now()))
-             on conflict (id) do update set email = excluded.email, password_hash = excluded.password_hash,
-               last_sign_in_at = excluded.last_sign_in_at`,
-            [u.id, u.email, u.password_hash, u.last_sign_in_at || null, u.oprettet || null],
-          );
-          users++;
-        }
-        for (const p of dump.profiles || []) {
-          await pool.query(
-            `insert into profiles (id, navn, rolle, email, ai_tilladt, oprettet)
-             values ($1, $2, $3, $4, $5, coalesce($6::timestamptz, now()))
-             on conflict (id) do update set navn = excluded.navn, rolle = excluded.rolle, email = excluded.email, ai_tilladt = excluded.ai_tilladt`,
-            [p.id, p.navn || "", p.rolle === "admin" ? "admin" : "bruger", p.email, !!p.ai_tilladt, p.oprettet || null],
-          );
-        }
-        for (const b of dump.boeger || []) {
-          const r = tilRaekke(b);
-          await pool.query(
-            `insert into boeger (id, ejer, isbn, titel, undertitel, originaltitel, forfattere, forlag, udgivet, udgave, format, sider, sprog, serie, serie_nr, beskrivelse, cover, hylde, laesestatus, laest_dato, bedoemmelse, noter, tags, kilde, oprettet, opdateret)
-             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,coalesce($25::timestamptz, now()), coalesce($26::timestamptz, now()))
-             on conflict (id) do update set titel = excluded.titel, forfattere = excluded.forfattere, cover = excluded.cover,
-               hylde = excluded.hylde, laesestatus = excluded.laesestatus, laest_dato = excluded.laest_dato, opdateret = excluded.opdateret`,
-            [b.id, b.ejer, r.isbn, r.titel, r.undertitel, r.originaltitel, r.forfattere, r.forlag, r.udgivet, r.udgave, r.format, r.sider, r.sprog, r.serie, r.serie_nr, r.beskrivelse, r.cover, r.hylde || "reol", r.laesestatus || "ulaest", r.laest_dato, r.bedoemmelse, r.noter, r.tags, r.kilde, b.oprettet, b.opdateret],
-          );
-          books++;
-        }
-        for (const e of dump.eboeger || []) {
-          await pool.query(
-            `insert into eboeger (bog_id, ejer, sti, format, filnavn, stoerrelse, position, procent, oprettet, opdateret)
-             values ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9::timestamptz, now()), coalesce($10::timestamptz, now()))
-             on conflict (bog_id) do update set sti = excluded.sti, format = excluded.format, filnavn = excluded.filnavn,
-               stoerrelse = excluded.stoerrelse, position = excluded.position, procent = excluded.procent`,
-            [e.bog_id, e.ejer, e.sti, e.format, e.filnavn || null, e.stoerrelse || null, e.position || null, e.procent ?? null, e.oprettet, e.opdateret],
-          );
-          ebooks++;
-        }
-        await pool.query(`delete from app.users where email = 'hans@hrc-fotos.dk'`);
-        await pool.query(`delete from profiles where email = 'hans@hrc-fotos.dk'`);
-        return json(res, 200, { ok: true, users, books, ebooks });
-      }
-
-      if (req.method === "POST" && pathname === "/api/migrate/fil") {
-        const secret = process.env.MIGRATE_TOKEN || "";
-        if (!secret || body.token !== secret) return json(res, 403, { fejl: "Afvist." });
-        const sti = String(body.sti || "");
-        if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(epub|pdf)$/i.test(sti)) return json(res, 400, { fejl: "Ugyldig sti." });
-        const data = String(body.data || "");
-        if (!data) return json(res, 400, { fejl: "Mangler fil." });
-        const full = path.join(DATA, "eboeger", sti);
-        fs.mkdirSync(path.dirname(full), { recursive: true });
-        fs.writeFileSync(full, Buffer.from(data, "base64"));
-        return json(res, 200, { ok: true, bytes: fs.statSync(full).size });
-      }
 
       const me = await userBySession(req);
 
