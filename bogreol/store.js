@@ -134,19 +134,19 @@ export const Store = {
       profil = { id: 'demo', navn: 'Demo', rolle: 'admin', email: 'demo' };
       return profil;
     }
-    const invite = /#invite=([A-Za-z0-9_-]+)/.exec(location.hash)?.[1];
-    if (invite) {
-      const kode = prompt('Vælg en adgangskode (mindst 8 tegn)');
-      if (!kode) return null;
-      await api('POST', '/api/invite/accept', { token: invite, password: kode });
-      history.replaceState(null, '', location.pathname);
-    }
     try {
       profil = await api('GET', '/api/me');
       return profil;
     } catch {
       return null;
     }
+  },
+
+  async accepterInvitation(token, kode) {
+    await api('POST', '/api/invite/accept', { token, password: kode });
+    history.replaceState(null, '', location.pathname);
+    profil = await api('GET', '/api/me');
+    return profil;
   },
 
   async login(email, adgangskode) {
@@ -161,8 +161,8 @@ export const Store = {
   async glemt() {
     throw new Error('Nulstil via admin: bed om et nyt invitationslink.');
   },
-  async nyAdgangskode(kode) {
-    await api('POST', '/api/password', { password: kode });
+  async nyAdgangskode(kode, nuværende) {
+    await api('POST', '/api/password', { password: kode, nuværende });
   },
   async gemNavn(navn) {
     navn = navn.trim().slice(0, 100);
@@ -212,14 +212,15 @@ export const Store = {
   },
 
   async googleBooks(q, max) {
-    if (demo) return [];
+    if (demo) return { status: 200, data: { items: [] } };
     const r = await api('POST', '/api/bogopslag', { q, max });
-    return (r.items || []).map(b => ({ id: b.id, volumeInfo: b.volumeInfo || {
+    const items = (r.items || []).map(b => ({ id: b.id, volumeInfo: b.volumeInfo || {
       title: b.titel, authors: b.forfattere, publisher: b.forlag, publishedDate: b.udgivet,
       pageCount: b.sider, language: b.sprog, description: b.beskrivelse,
       imageLinks: b.cover ? { thumbnail: b.cover } : undefined,
       industryIdentifiers: b.isbn ? [{ type: 'ISBN_13', identifier: b.isbn }] : [],
     }}));
+    return { status: 200, data: { items } };
   },
   async katalogUdgave(isbn) {
     if (demo) return null;
@@ -239,8 +240,31 @@ export const Store = {
     const r = await api('POST', '/api/bogopslag', { covers: { titel, forfatter } });
     return r.covers || [];
   },
-  async feltForslag() { return []; },
-  async forlagFor() { return []; },
+  async feltForslag(felt, q) {
+    const qq = String(q || '').trim().toLowerCase();
+    if (!qq) return [];
+    const set = new Set();
+    for (const b of boeger) {
+      if (felt === 'forfatter') {
+        for (const n of b.forfattere || []) if (String(n).toLowerCase().includes(qq)) set.add(n);
+      } else if (felt === 'forlag' && b.forlag && String(b.forlag).toLowerCase().includes(qq)) {
+        set.add(b.forlag);
+      } else if (felt === 'serie' && b.serie && String(b.serie).toLowerCase().includes(qq)) {
+        set.add(b.serie);
+      }
+    }
+    return [...set].slice(0, 20);
+  },
+  async forlagFor(forfatter) {
+    const f = String(forfatter || '').trim().toLowerCase();
+    if (!f) return [];
+    const map = new Map();
+    for (const b of boeger) {
+      if (!b.forlag || !(b.forfattere || []).some(n => String(n).toLowerCase() === f)) continue;
+      map.set(b.forlag, (map.get(b.forlag) || 0) + 1);
+    }
+    return [...map.entries()].map(([forlag, antal]) => ({ forlag, antal })).sort((a, b) => b.antal - a.antal);
+  },
   async laesFoto(fil) {
     if (demo) throw new Error('Virker ikke i demoen.');
     const buf = await fil.arrayBuffer();
@@ -253,7 +277,7 @@ export const Store = {
   },
   async danskOpslag(isbn) {
     if (demo) return null;
-    const r = await api('POST', '/api/bogopslag', { isbn });
+    const r = await api('POST', '/api/bogopslag', { isbn, kunButik: true });
     return r.data || null;
   },
 
@@ -267,6 +291,7 @@ export const Store = {
     const navn = String(fil.name || '').toLowerCase();
     const format = navn.endsWith('.pdf') ? 'pdf' : navn.endsWith('.epub') ? 'epub' : '';
     if (!format) throw new Error('Kun PDF eller EPUB.');
+    if (fil.size > 45 * 1024 * 1024) throw new Error('Filen må højst være 45 MB.');
     const buf = await fil.arrayBuffer();
     const bytes = new Uint8Array(buf);
     let bin = '';
@@ -305,9 +330,15 @@ export const Store = {
     const fil = new File([blob], fra.filnavn || `bog.${fra.format}`, { type: blob.type });
     return this.uploadEbog(tilBogId, fil);
   },
-  async ebogAdgang() { return { brugere: [] }; },
-  async saetEbogAdgangMasse() { return { ok: true }; },
-  async saetEbogAdgang() { return { ok: true }; },
+  async ebogAdgang() {
+    throw new Error('Deling af e-bøger mellem brugere kommer snart. Brug «Aktivér fra min reol» indtil da.');
+  },
+  async saetEbogAdgangMasse() {
+    throw new Error('Deling af e-bøger mellem brugere kommer snart. Brug «Aktivér fra min reol» indtil da.');
+  },
+  async saetEbogAdgang() {
+    throw new Error('Deling af e-bøger mellem brugere kommer snart. Brug «Aktivér fra min reol» indtil da.');
+  },
 
   async deling() {
     if (demo) return null;

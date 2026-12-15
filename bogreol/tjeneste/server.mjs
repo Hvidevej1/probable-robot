@@ -209,7 +209,7 @@ async function createApp(pool, secret) {
     const sid = cookie(req, "sid");
     if (!/^[A-Za-z0-9_-]{40,80}$/.test(sid)) return null;
     const { rows } = await pool.query(
-      `select u.id, u.email, p.navn, p.rolle, p.ai_tilladt
+      `select u.id, u.email, u.password_hash, p.navn, p.rolle, p.ai_tilladt
        from app.sessions s
        join app.users u on u.id = s.user_id
        join profiles p on p.id = u.id
@@ -256,17 +256,32 @@ async function createApp(pool, secret) {
     if (!httpsRequest(req)) return json(res, 400, { fejl: "Invitation kræver en krypteret forbindelse." });
     const invite = String(body.token || "").trim();
     const password = String(body.password || "");
-    if (!invite || invite.length < 20) return json(res, 400, { fejl: "Ugyldigt invitationslink." });
+    if (!invite || invite.length < 32) return json(res, 400, { fejl: "Ugyldigt invitationslink." });
     if (password.length < 8 || password.length > 200) return json(res, 400, { fejl: "Adgangskoden skal være mindst 8 tegn." });
     const { rows } = await pool.query(`select * from invitationer where token = $1 and brugt is null`, [invite]);
     if (!rows.length) return json(res, 404, { fejl: "Invitationen findes ikke eller er brugt." });
     const inv = rows[0];
-    const id = crypto.randomUUID();
-    await pool.query(`insert into app.users (id, email, password_hash, last_sign_in_at) values ($1, $2, $3, now())`, [id, inv.email, hashPassword(password)]);
-    await pool.query(
-      `insert into profiles (id, navn, rolle, email) values ($1, $2, $3, $4)`,
-      [id, inv.navn || inv.email.split("@")[0], inv.rolle, inv.email],
-    );
+    const hash = hashPassword(password);
+    const navn = inv.navn || inv.email.split("@")[0];
+    const existing = await pool.query(`select id from app.users where email = $1`, [inv.email]);
+    let id;
+    if (existing.rows.length) {
+      id = existing.rows[0].id;
+      await pool.query(`update app.users set password_hash = $2, last_sign_in_at = now() where id = $1`, [id, hash]);
+      await pool.query(
+        `insert into profiles (id, navn, rolle, email) values ($1, $2, $3, $4)
+         on conflict (id) do update set navn = coalesce(excluded.navn, profiles.navn), rolle = excluded.rolle, email = excluded.email`,
+        [id, navn, inv.rolle, inv.email],
+      );
+      await pool.query(`delete from app.sessions where user_id = $1`, [id]);
+    } else {
+      id = crypto.randomUUID();
+      await pool.query(`insert into app.users (id, email, password_hash, last_sign_in_at) values ($1, $2, $3, now())`, [id, inv.email, hash]);
+      await pool.query(
+        `insert into profiles (id, navn, rolle, email) values ($1, $2, $3, $4)`,
+        [id, navn, inv.rolle, inv.email],
+      );
+    }
     await pool.query(`update invitationer set brugt = now(), token = null where email = $1`, [inv.email]);
     const sid = token();
     await pool.query(`insert into app.sessions (id, user_id, expires) values ($1, $2, now() + interval '24 hours')`, [sid, id]);
@@ -337,11 +352,38 @@ async function createApp(pool, secret) {
         return json(res, 200, { id: me.id, email: me.email, navn: me.navn, rolle: me.rolle, ai_tilladt: me.ai_tilladt });
       }
 
+      // Ønskeliste-deling er offentlig (kun ønsker-købt, ingen private felter)
+      if (req.method === "GET" && pathname.startsWith("/api/delt/")) {
+        const t = pathname.slice("/api/delt/".length);
+        if (t.length < 32) return json(res, 400, { fejl: "Ugyldigt link." });
+        const { rows } = await pool.query(
+          `select p.navn,
+             coalesce(json_agg(json_build_object(
+               'titel', b.titel, 'undertitel', b.undertitel, 'forfattere', b.forfattere, 'isbn', b.isbn,
+               'udgivet', b.udgivet, 'forlag', b.forlag,
+               'cover', case when b.cover ~ '^https://' then b.cover else null end,
+               'serie', b.serie, 'serie_nr', b.serie_nr
+             ) order by b.udgivet nulls last, b.titel) filter (where b.id is not null), '[]'::json) as boeger
+           from deling d
+           join profiles p on p.id = d.ejer
+           left join boeger b on b.ejer = d.ejer and b.hylde = 'oensket'
+           where d.token = $1
+           group by p.navn`,
+          [t],
+        );
+        if (!rows.length) return json(res, 404, { fejl: "Linket virker ikke." });
+        return json(res, 200, rows[0]);
+      }
+
       if (!me) return json(res, 401, { fejl: "Ikke logget ind." });
 
       if (req.method === "POST" && pathname === "/api/password") {
         const password = String(body.password || "");
+        const nuværende = String(body.nuværende || body.current || "");
         if (password.length < 8 || password.length > 200) return json(res, 400, { fejl: "Adgangskoden skal være mindst 8 tegn." });
+        if (!(await checkPassword(pool, nuværende, me.password_hash))) {
+          return json(res, 401, { fejl: "Nuværende adgangskode er forkert." });
+        }
         await pool.query(`update app.users set password_hash = $2 where id = $1`, [me.id, hashPassword(password)]);
         await pool.query(`delete from app.sessions where user_id = $1 and id <> $2`, [me.id, cookie(req, "sid")]);
         return json(res, 200, { ok: true });
@@ -433,7 +475,7 @@ async function createApp(pool, secret) {
         }
         if (req.method === "POST") {
           await pool.query(`delete from deling where ejer = $1`, [me.id]);
-          const t = token(18);
+          const t = token(24);
           await pool.query(`insert into deling (ejer, token) values ($1, $2)`, [me.id, t]);
           return json(res, 200, { token: t });
         }
@@ -441,28 +483,6 @@ async function createApp(pool, secret) {
           await pool.query(`delete from deling where ejer = $1`, [me.id]);
           return json(res, 200, { ok: true });
         }
-      }
-
-      if (req.method === "GET" && pathname.startsWith("/api/delt/")) {
-        const t = pathname.slice("/api/delt/".length);
-        if (t.length < 32) return json(res, 400, { fejl: "Ugyldigt link." });
-        const { rows } = await pool.query(
-          `select p.navn,
-             coalesce(json_agg(json_build_object(
-               'titel', b.titel, 'undertitel', b.undertitel, 'forfattere', b.forfattere, 'isbn', b.isbn,
-               'udgivet', b.udgivet, 'forlag', b.forlag,
-               'cover', case when b.cover ~ '^https://' then b.cover else null end,
-               'serie', b.serie, 'serie_nr', b.serie_nr
-             ) order by b.udgivet nulls last, b.titel) filter (where b.id is not null), '[]'::json) as boeger
-           from deling d
-           join profiles p on p.id = d.ejer
-           left join boeger b on b.ejer = d.ejer and b.hylde = 'oensket'
-           where d.token = $1
-           group by p.navn`,
-          [t],
-        );
-        if (!rows.length) return json(res, 404, { fejl: "Linket virker ikke." });
-        return json(res, 200, rows[0]);
       }
 
       // ----- brugere (admin) -----
@@ -488,6 +508,10 @@ async function createApp(pool, secret) {
             if (rows[0].rolle === "admin") {
               const { rows: c } = await pool.query(`select count(*)::int as n from profiles where rolle = 'admin'`);
               if (c[0].n <= 1) return json(res, 400, { fejl: "Der skal være mindst én admin." });
+            }
+            const dir = path.join(DATA, "eboeger", id);
+            if (dir.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(dir)) {
+              fs.rmSync(dir, { recursive: true, force: true });
             }
             await pool.query(`delete from app.users where id = $1`, [id]);
             if (rows[0].email) await pool.query(`delete from invitationer where email = $1`, [rows[0].email]);
@@ -546,7 +570,7 @@ async function createApp(pool, secret) {
       if (req.method === "GET" && pathname === "/api/admin/oversigt") {
         if (!(await erAdmin(me))) return json(res, 403, { fejl: "Afvist." });
         const { rows } = await pool.query(
-          `select p.id, p.navn, p.email, p.rolle, p.oprettet, u.last_sign_in_at as sidst_logget_ind,
+          `select p.id, p.navn, p.email, p.rolle, p.oprettet, p.ai_tilladt, u.last_sign_in_at as sidst_logget_ind,
              count(b.id)::bigint as boeger,
              count(b.id) filter (where b.hylde = 'reol')::bigint as paa_reolen,
              count(b.id) filter (where b.laesestatus = 'laest')::bigint as laest,
@@ -609,7 +633,8 @@ async function createApp(pool, secret) {
       // ----- e-bøger (filer på disk) -----
       if (req.method === "GET" && pathname === "/api/eboeger") {
         const { rows } = await pool.query(
-          `select e.bog_id, e.format, e.filnavn, e.stoerrelse, e.position, e.procent, b.titel
+          `select e.bog_id, e.format, e.filnavn, e.stoerrelse, e.position, e.procent,
+             json_build_object('titel', b.titel, 'isbn', b.isbn, 'forfattere', b.forfattere) as boeger
            from eboeger e join boeger b on b.id = e.bog_id
            where e.ejer = $1 or b.ejer = $1
            order by e.opdateret desc`,
@@ -633,7 +658,12 @@ async function createApp(pool, secret) {
         if (req.method === "GET" && !del) {
           if (!cur.rows.length) return json(res, 200, { ebog: null });
           const e = cur.rows[0];
-          return json(res, 200, { ebog: { bog_id: e.bog_id, format: e.format, filnavn: e.filnavn, position: e.position, procent: e.procent, sti: e.sti } });
+          return json(res, 200, {
+            ebog: {
+              bog_id: e.bog_id, format: e.format, filnavn: e.filnavn, stoerrelse: e.stoerrelse,
+              position: e.position, procent: e.procent, sti: e.sti,
+            },
+          });
         }
 
         if (req.method === "GET" && del === "fil") {
@@ -653,6 +683,7 @@ async function createApp(pool, secret) {
           const data = String(body.data || "");
           if (!data || data.length > 70_000_000) return json(res, 413, { fejl: "Filen er for stor." });
           const ejer = bog.rows[0].ejer;
+          const gammelSti = cur.rows[0]?.sti || null;
           const sti = `${ejer}/${id}.${format}`;
           const dir = path.join(DATA, "eboeger", ejer);
           fs.mkdirSync(dir, { recursive: true });
@@ -661,12 +692,19 @@ async function createApp(pool, secret) {
           const filnavn = String(body.filnavn || `bog.${format}`).slice(0, 200);
           const stoerrelse = fs.statSync(full).size;
           await pool.query(
-            `insert into eboeger (bog_id, ejer, sti, format, filnavn, stoerrelse, oprettet, opdateret)
-             values ($1, $2, $3, $4, $5, $6, now(), now())
+            `insert into eboeger (bog_id, ejer, sti, format, filnavn, stoerrelse, position, procent, oprettet, opdateret)
+             values ($1, $2, $3, $4, $5, $6, null, null, now(), now())
              on conflict (bog_id) do update set sti = excluded.sti, format = excluded.format, filnavn = excluded.filnavn,
-               stoerrelse = excluded.stoerrelse, opdateret = now()`,
+               stoerrelse = excluded.stoerrelse, position = null, procent = null, opdateret = now()`,
             [id, ejer, sti, format, filnavn, stoerrelse],
           );
+          if (gammelSti && gammelSti !== sti) {
+            const oldFull = path.join(DATA, "eboeger", gammelSti);
+            if (oldFull.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(oldFull)) {
+              const others = await pool.query(`select 1 from eboeger where sti = $1 and bog_id <> $2 limit 1`, [gammelSti, id]);
+              if (!others.rows.length) fs.unlinkSync(oldFull);
+            }
+          }
           return json(res, 200, { ok: true, sti, stoerrelse });
         }
 

@@ -44,8 +44,10 @@ async function start() {
 
   let profil = null;
   try { profil = await Store.start(); } catch (e) { toast(e.message); }
-  if (!profil) return visLogin();
-  if (['invite', 'recovery', 'signup'].includes(Store.fraMail)) return visNyKode();
+  if (!profil) {
+    if (Store.fraMail === 'invite') return visNyKode();
+    return visLogin();
+  }
   visApp();
 }
 
@@ -79,9 +81,10 @@ $('#ny-kode-form').addEventListener('submit', async e => {
   e.preventDefault();
   const f = e.target, msg = $('#ny-kode-msg');
   if (f.kode.value !== f.kode2.value) { msg.textContent = 'De to adgangskoder er ikke ens.'; return; }
+  const invite = /#invite=([A-Za-z0-9_-]+)/.exec(location.hash)?.[1];
   try {
-    await Store.nyAdgangskode(f.kode.value);
-    history.replaceState(null, '', location.pathname);
+    if (invite) await Store.accepterInvitation(invite, f.kode.value);
+    else await Store.nyAdgangskode(f.kode.value, f.nuværende?.value);
     $('#ny-kode').hidden = true;
     visApp();
     toast('Adgangskoden er gemt. Velkommen!');
