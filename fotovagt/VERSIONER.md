@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.45 | Trafik på statsveje og Storebælt lukkes, når en gyldig Datex-fil fra Vejdirektoratet ikke længere har nogen matchende melding. Der ventes 20 minutter, så Pushover kan komme før VD. Et fejlende Datex-kald lukker stadig ingen hændelser. Kommunale veje påvirkes ikke. |
 | 15.44 | Vejdirektoratets Datex II-feed 1206 hentes automatisk højst én gang i minuttet. Uheld, havarerede køretøjer, tabt gods og kø på statsveje og Storebælt bliver til hændelser. De lukkes, når de forsvinder fra feedet. Vind og rene spor-beskeder springes over. Pushover virker som før. |
 | 15.43 | Når en Pushover-besked siger, at uheldet er ophørt, lukkes den matchende hændelse. Den forsvinder fra fotografens aktive liste, og kontoret beholder den som afsluttet. Andre Pushover-beskeder lukker ikke hændelsen. "Forventes ophørt" tæller ikke. |
 | 15.42 | HEMS: flådeopslag (DOC/CHXE5) i stedet for 250 nm-trawl; kilder adsb.lol + adsb.fi; skadesteds-pins bliver op til 90 min, forældede luft-pins skjules; HEMS-fane/dashboard med spor og badge ved scene→sygehus; PF-Upload-landinger sætter live-pin. |

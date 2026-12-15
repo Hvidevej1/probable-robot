@@ -11,7 +11,11 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { findEksisterende, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, parseFil } from "./datex.js";
+
+// Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
+// lukkes, bare fordi den ikke står i Datex-filen endnu.
+const STATSVEJ_GRACE_MS = 20 * 60e3;
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const DOWNLOAD = "https://distribution.dataudveksler.app.vd.dk/api/dataset/1206/latest/DatexII";
@@ -58,19 +62,43 @@ async function log(haendelseId: string, handling: string) {
   await db.from("logbog").insert({ haendelse_id: haendelseId, handling });
 }
 
+async function lukHaendelse(haendelseId: string | null, handling: string) {
+  if (!haendelseId) return false;
+  const nu = new Date().toISOString();
+  const { data: h } = await db.from("haendelser").select("id,status").eq("id", haendelseId).maybeSingle();
+  if (!h || !["ny", "taget", "ankommet"].includes(h.status)) return false;
+  await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id);
+  await db.from("profiles").update({
+    haendelse_id: null, status: "ledig", status_tid: nu,
+  }).eq("haendelse_id", h.id);
+  await log(h.id, handling);
+  return true;
+}
+
 async function luk(haendelseId: string | null, situationId: string) {
   const nu = new Date().toISOString();
-  if (haendelseId) {
-    const { data: h } = await db.from("haendelser").select("id,status").eq("id", haendelseId).maybeSingle();
-    if (h && ["ny", "taget", "ankommet"].includes(h.status)) {
-      await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id);
-      await db.from("profiles").update({
-        haendelse_id: null, status: "ledig", status_tid: nu,
-      }).eq("haendelse_id", h.id);
-      await log(h.id, "lukket: Vejdirektoratet meldte uheldet ophørt");
-    }
-  }
+  await lukHaendelse(haendelseId, "lukket: Vejdirektoratet meldte uheldet ophørt");
   await db.from("vd_uheld").update({ lukket_tid: nu }).eq("situation_id", situationId);
+}
+
+// Efter et lykkedes Datex-kald: luk trafik på statsveje, der ikke står i filen.
+// Kun når filen er gyldig. Et fejlende kald lukker ingenting.
+async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
+  const siden = new Date(Date.now() - 12 * 3600e3).toISOString();
+  const { data: aktive } = await db.from("haendelser")
+    .select("id,status,kategori,titel,adresse,tekst,lat,lon,oprettet")
+    .in("status", ["ny", "taget", "ankommet"])
+    .eq("kategori", "Trafik")
+    .gt("oprettet", siden);
+  let lukket = 0;
+  const nu = Date.now();
+  for (const h of aktive ?? []) {
+    if (!erStatsvej(h)) continue;
+    if (nu - new Date(h.oprettet).getTime() < STATSVEJ_GRACE_MS) continue;
+    if (dækketAfDatex(h, situationer)) continue;
+    if (await lukHaendelse(h.id, "lukket: ingen melding hos Vejdirektoratet (statsvej)")) lukket++;
+  }
+  return lukket;
 }
 
 async function opretEllerKnyt(s: {
@@ -158,6 +186,7 @@ async function hent() {
       lukket++;
     }
   }
+  lukket += await lukUdenDatex(fil.situationer);
   await db.from("vd_status").upsert({ id: 1, sidst_ok: new Date().toISOString(), fejl: null });
   return { ok: true, i_filen: fil.situationer.length, nye, knyttet, lukket };
 }
