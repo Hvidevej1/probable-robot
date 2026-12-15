@@ -952,7 +952,11 @@
   (async () => {
     const res = await Store.init({
       onChange: rerenderAll, onError: toast,
-      onAuthLost() { showApp(false); toast('Log ind igen.'); },
+      onAuthLost() {
+        document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close());
+        showApp(false);
+        toast('Log ind igen.');
+      },
     });
     fillFmkBookmark();
     if (res.needsLogin) { showApp(false); return; }

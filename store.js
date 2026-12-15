@@ -26,6 +26,7 @@ const Store = (() => {
   let data = loadLocal();
   let hooks = { onChange() {}, onError() {}, onAuthLost() {} };
   let authed = false;
+  let authEpoch = 0;
   let writes = 0;
   let channel = null;
   let loadGen = 0;
@@ -53,7 +54,21 @@ const Store = (() => {
       return true;
     } catch { return false; }
   }
+  function endSession(notify) {
+    authEpoch++;
+    loadGen++;
+    authed = false;
+    if (channel) clearInterval(channel);
+    channel = null;
+    me = '';
+    nameCache = null;
+    viewOwner = '';
+    data = empty();
+    try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch { /* ingen lager */ }
+    if (notify) hooks.onAuthLost();
+  }
   async function api(method, path, body) {
+    const epoch = authEpoch;
     const res = await fetch(path, {
       method, credentials: 'same-origin',
       headers: body ? { 'content-type': 'application/json' } : undefined,
@@ -64,15 +79,7 @@ const Store = (() => {
     if (!res.ok) {
       const err = new Error(payload.error || 'Afvist.');
       err.status = res.status;
-      if (res.status === 401 && authed) {
-        authed = false;
-        if (channel) clearInterval(channel);
-        channel = null;
-        me = '';
-        data = empty();
-        try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch { /* ingen lager */ }
-        hooks.onAuthLost();
-      }
+      if (res.status === 401 && authed && epoch === authEpoch) endSession(true);
       throw err;
     }
     return payload;
@@ -130,8 +137,9 @@ const Store = (() => {
   async function loadCloud() {
     if (service) {
       const gen = ++loadGen;
+      const epoch = authEpoch;
       const d = await api('GET', '/api/data');
-      if (gen !== loadGen || writes > 0) return;
+      if (!authed || epoch !== authEpoch || gen !== loadGen || writes > 0) return;
       data.meds = (d.meds || []).map(rowToMed);
       data.products = (d.products || []).map(rowToProd);
       if (d.settings) data.settings = rowToSettings(d.settings);
@@ -261,9 +269,8 @@ const Store = (() => {
       if (service) {
         try { await setMe(); }
         catch (e) {
-          if (e.status === 401) return { needsLogin: true };
-          hooks.onError('Kunne ikke hente den fælles liste.');
-          return { needsLogin: false };
+          if (e.status !== 401) hooks.onError('Kunne ikke hente den fælles liste.');
+          return { needsLogin: true };
         }
         authed = true;
         try { await loadCloud(); }
@@ -285,6 +292,7 @@ const Store = (() => {
     async login(email, password) {
       if (service) {
         await api('POST', '/api/login', { email, password });
+        authEpoch++;
         authed = true;
         currentEmail = email.toLowerCase();
         await setMe();
@@ -300,17 +308,17 @@ const Store = (() => {
     },
     async logout() {
       if (service) {
-        authed = false;
-        if (channel) clearInterval(channel);
-        channel = null;
+        endSession(false);
         try { await api('POST', '/api/logout', {}); } catch { /* cookien ryddes alligevel */ }
       } else if (cloud) {
         if (channel) sb.removeChannel(channel);
         await sb.auth.signOut();
       }
-      nameCache = null; me = ''; viewOwner = '';
-      data = empty();
-      try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch { /* ingen lager */ }
+      if (!service) {
+        nameCache = null; me = ''; viewOwner = '';
+        data = empty();
+        try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch { /* ingen lager */ }
+      }
     },
     async refresh() { if (cloud) { try { await loadCloud(); } catch { /* bruger det gemte */ } } },
     recovery,

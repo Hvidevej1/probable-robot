@@ -473,11 +473,6 @@ export function createApp(pool, secret) {
     if (!pub || !priv) return;
     const due = await pool.query(`select * from public.paamindelser_nu()`);
     for (const row of due.rows) {
-      const claimed = await pool.query(
-        `update public.paamindelser set sendt = now() where id = $1 and sendt is not distinct from $2 returning id`,
-        [row.id, row.sendt],
-      );
-      if (!claimed.rows.length) continue;
       const names = [];
       const medIds = idList(row.med_ids || []) || [];
       const produktIds = idList(row.produkt_ids || []) || [];
@@ -493,7 +488,13 @@ export function createApp(pool, secret) {
         const products = await pool.query(`select name, strength from public.products where id = any($1::text[])`, [produktIds]);
         names.push(...products.rows.map((item) => [item.name, noPack(item.strength)].filter(Boolean).join(" ")));
       }
-      await sendTo([row.user_id], reminderBody(row, names), "paamindelse-" + row.id);
+      const text = reminderBody(row, names);
+      const claimed = await pool.query(
+        `update public.paamindelser set sendt = now() where id = $1 and sendt is not distinct from $2 returning id`,
+        [row.id, row.sendt],
+      );
+      if (!claimed.rows.length) continue;
+      await sendTo([row.user_id], text, "paamindelse-" + row.id);
     }
   }
 
