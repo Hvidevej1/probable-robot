@@ -22,9 +22,13 @@ const Store = (() => {
     ctr: {},      // CTR pr. ejer-id { saldo, periodEnd, updatedOn, danmark }
   });
 
+  if (service) { try { localStorage.removeItem(KEY); } catch { /* ingen lager */ } }
   let data = loadLocal();
-  let hooks = { onChange() {}, onError() {} };
+  let hooks = { onChange() {}, onError() {}, onAuthLost() {} };
+  let authed = false;
+  let writes = 0;
   let channel = null;
+  let loadGen = 0;
   let currentEmail = null;
   let me = '';          // den indloggedes bruger-id
   let viewOwner = '';   // hvis medicinliste der vises
@@ -57,7 +61,20 @@ const Store = (() => {
     });
     let payload = {};
     try { payload = await res.json(); } catch { /* tomt svar */ }
-    if (!res.ok) throw new Error(payload.error || 'Afvist.');
+    if (!res.ok) {
+      const err = new Error(payload.error || 'Afvist.');
+      err.status = res.status;
+      if (res.status === 401 && authed) {
+        authed = false;
+        if (channel) clearInterval(channel);
+        channel = null;
+        me = '';
+        data = empty();
+        try { localStorage.removeItem(KEY); sessionStorage.removeItem(KEY); } catch { /* ingen lager */ }
+        hooks.onAuthLost();
+      }
+      throw err;
+    }
     return payload;
   }
 
@@ -91,9 +108,12 @@ const Store = (() => {
   // Sender en ændring til databasen i baggrunden
   function push(promise, what) {
     if (!cloud) return;
+    if (service) writes++;
     Promise.resolve(promise).then((result) => {
       if (result && result.error) hooks.onError(`Kunne ikke gemme ${what} i den fælles liste: ${result.error.message}`);
-    }).catch(() => hooks.onError(`Ingen forbindelse. ${what} blev ikke gemt i den fælles liste.`));
+    }).catch((err) => {
+      if (!(err && err.status === 401)) hooks.onError(`Ingen forbindelse. ${what} blev ikke gemt i den fælles liste.`);
+    }).finally(() => { if (service) writes = Math.max(0, writes - 1); });
   }
 
   async function fetchAll(table) {
@@ -109,7 +129,9 @@ const Store = (() => {
 
   async function loadCloud() {
     if (service) {
+      const gen = ++loadGen;
       const d = await api('GET', '/api/data');
+      if (gen !== loadGen || writes > 0) return;
       data.meds = (d.meds || []).map(rowToMed);
       data.products = (d.products || []).map(rowToProd);
       if (d.settings) data.settings = rowToSettings(d.settings);
@@ -140,7 +162,7 @@ const Store = (() => {
   function listen() {
     if (service) {
       if (channel) clearInterval(channel);
-      channel = setInterval(() => { loadCloud().catch(() => {}); }, 8000);
+      channel = setInterval(() => { if (writes === 0) loadCloud().catch(() => {}); }, 8000);
       return;
     }
     if (channel) sb.removeChannel(channel);
@@ -237,14 +259,20 @@ const Store = (() => {
       hooks = { ...hooks, ...h };
       if (!cloud) return { needsLogin: false };
       if (service) {
-        try {
-          await setMe();
-          await loadCloud();
-          listen();
-          return { needsLogin: false, email: currentEmail };
-        } catch {
-          return { needsLogin: true };
+        try { await setMe(); }
+        catch (e) {
+          if (e.status === 401) return { needsLogin: true };
+          hooks.onError('Kunne ikke hente den fælles liste.');
+          return { needsLogin: false };
         }
+        authed = true;
+        try { await loadCloud(); }
+        catch (e) {
+          if (e.status === 401) return { needsLogin: true };
+          hooks.onError('Kunne ikke hente den fælles liste. Viser den sidst gemte.');
+        }
+        listen();
+        return { needsLogin: false, email: currentEmail };
       }
       const { data: s } = await sb.auth.getSession();
       if (!s.session) return { needsLogin: true };
@@ -257,6 +285,7 @@ const Store = (() => {
     async login(email, password) {
       if (service) {
         await api('POST', '/api/login', { email, password });
+        authed = true;
         currentEmail = email.toLowerCase();
         await setMe();
         await loadCloud();
@@ -271,6 +300,7 @@ const Store = (() => {
     },
     async logout() {
       if (service) {
+        authed = false;
         if (channel) clearInterval(channel);
         channel = null;
         try { await api('POST', '/api/logout', {}); } catch { /* cookien ryddes alligevel */ }

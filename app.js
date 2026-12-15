@@ -950,7 +950,10 @@
 
   // ---------- start ----------
   (async () => {
-    const res = await Store.init({ onChange: rerenderAll, onError: toast });
+    const res = await Store.init({
+      onChange: rerenderAll, onError: toast,
+      onAuthLost() { showApp(false); toast('Log ind igen.'); },
+    });
     fillFmkBookmark();
     if (res.needsLogin) { showApp(false); return; }
     showApp(true);

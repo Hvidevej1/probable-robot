@@ -10,6 +10,10 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import webpush from "web-push";
 
+pg.types.setTypeParser(1082, (value) => value);
+pg.types.setTypeParser(1083, (value) => value);
+pg.types.setTypeParser(1266, (value) => value);
+
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = new Set([
   "index.html", "app.js", "store.js", "config.js", "style.css", "tema.js", "ctr.js",
@@ -40,15 +44,49 @@ export function sameOrigin(req) {
 
 export function httpsRequest(req) {
   if (req.socket?.encrypted) return true;
+  if (process.env.TRUST_PROXY !== "1") return false;
   const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
   return proto === "https";
 }
 
-export function clientKey(req, secret) {
-  const ip = process.env.TRUST_PROXY === "1"
-    ? String(req.headers["x-forwarded-for"] || "").split(",")[0].trim()
-    : req.socket?.remoteAddress || "";
-  return crypto.createHmac("sha256", secret).update(ip || "ukendt").digest("hex");
+export function clientAddress(req) {
+  if (process.env.TRUST_PROXY === "1") {
+    const parts = String(req.headers["x-forwarded-for"] || "").split(",").map((part) => part.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1];
+  }
+  return req.socket?.remoteAddress || "";
+}
+
+export function clientKey(req, secret, email) {
+  const who = String(email || "").trim().toLowerCase();
+  return crypto.createHmac("sha256", secret).update(clientAddress(req) + "\n" + who).digest("hex");
+}
+
+const PUSH_HOSTS = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "notify.windows.com", "wns.windows.com"];
+
+export function pushEndpoint(value) {
+  if (typeof value !== "string" || value.length > 2000) return false;
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.protocol !== "https:" || url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host.includes(":")) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
+  return PUSH_HOSTS.some((ok) => host === ok || host.endsWith("." + ok));
+}
+
+export function noPack(strength) {
+  return String(strength || "").split(",").map((part) => part.trim())
+    .filter((part) => part && !/\bstk\b|\bpk\b|pakning|\d\s*x\s*\d|\bx\s*\d/i.test(part)).join(", ");
+}
+
+export function reminderBody(row, names) {
+  const pre = row.tekst ? String(row.tekst).slice(0, 80) + ": " : "";
+  const list = (names || []).map((name) => String(name).slice(0, 160)).filter(Boolean);
+  if (row.slags === "doseringsaeske") {
+    return pre + "I dag skal doseringsæsken fyldes." + (list.length ? " Med: " + list.join("; ") + "." : "");
+  }
+  return list.length ? pre + "Husk at tage: " + list.join("; ") + "." : pre + "Husk at tage din medicin.";
 }
 
 export function canSee(me, owner, grants) {
@@ -173,7 +211,7 @@ export function createApp(pool, secret) {
     const email = String(body.email || "").trim().toLowerCase();
     const password = String(body.password || "");
     if (!email || !password || password.length > 200) return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
-    const key = clientKey(req, secret);
+    const key = clientKey(req, secret, email);
     const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
     if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
     const found = await pool.query(
@@ -223,6 +261,7 @@ export function createApp(pool, secret) {
       return send(res, 200, fs.readFileSync(full), type);
     }
     if (!pathname.startsWith("/api/")) return send(res, 404, "Ikke fundet.\n", "text/plain; charset=utf-8");
+    if (!httpsRequest(req)) return json(res, 400, { error: "Login kræver en krypteret forbindelse." });
     if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) {
       return json(res, 403, { error: "Afvist." });
     }
@@ -385,12 +424,11 @@ export function createApp(pool, secret) {
     }
     if (req.method === "POST" && pathname === "/api/push") {
       const endpoint = String(body.endpoint || "");
-      if (!endpoint.startsWith("https://") || endpoint.length > 2000) return json(res, 400, { error: "Afvist." });
+      if (!pushEndpoint(endpoint)) return json(res, 400, { error: "Afvist." });
       await pool.query(
         `insert into public.push_subscriptions (endpoint, p256dh, auth, email, user_id) values ($1, $2, $3, $4, $5)
-         on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth, email = excluded.email, user_id = excluded.user_id
-         where public.push_subscriptions.user_id is null or public.push_subscriptions.user_id = $5`,
-        [endpoint, String(body.p256dh || ""), String(body.auth || ""), me.email, me.id],
+         on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth, email = excluded.email, user_id = excluded.user_id`,
+        [endpoint, String(body.p256dh || "").slice(0, 200), String(body.auth || "").slice(0, 200), me.email, me.id],
       );
       return json(res, 200, { ok: true });
     }
@@ -413,6 +451,10 @@ export function createApp(pool, secret) {
     const { rows } = await pool.query(`select endpoint, p256dh, auth from public.push_subscriptions where user_id = any($1::uuid[])`, [users]);
     let sent = 0;
     for (const row of rows) {
+      if (!pushEndpoint(row.endpoint)) {
+        await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [row.endpoint]);
+        continue;
+      }
       try {
         await webpush.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, JSON.stringify({ title: "Vores medicin", body: text, tag }));
         sent++;
@@ -436,7 +478,22 @@ export function createApp(pool, secret) {
         [row.id, row.sendt],
       );
       if (!claimed.rows.length) continue;
-      await sendTo([row.user_id], row.slags === "doseringsaeske" ? "I dag skal doseringsæsken fyldes." : "Husk at tage din medicin.", "paamindelse-" + row.id);
+      const names = [];
+      const medIds = idList(row.med_ids || []) || [];
+      const produktIds = idList(row.produkt_ids || []) || [];
+      if (medIds.length) {
+        const meds = await pool.query(
+          `select name, strength, dosering from public.meds
+           where id = any($1::text[]) and (owner = $2 or owner in (select owner from public.fuldmagt where grantee = $2))`,
+          [medIds, row.user_id],
+        );
+        names.push(...meds.rows.map((item) => [item.name, noPack(item.strength)].filter(Boolean).join(" ") + (item.dosering ? " – " + item.dosering : "")));
+      }
+      if (produktIds.length) {
+        const products = await pool.query(`select name, strength from public.products where id = any($1::text[])`, [produktIds]);
+        names.push(...products.rows.map((item) => [item.name, noPack(item.strength)].filter(Boolean).join(" ")));
+      }
+      await sendTo([row.user_id], reminderBody(row, names), "paamindelse-" + row.id);
     }
   }
 
@@ -457,11 +514,25 @@ async function selfTest() {
   if (!sameOrigin({ headers: { origin: "https://app.example", host: "app.example" } })) throw new Error("origin");
   if (sameOrigin({ headers: { origin: "https://ond.example", host: "app.example" } })) throw new Error("fremmed-origin");
   if (sameOrigin({ headers: { host: "app.example" } })) throw new Error("uden-origin");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: {} })) throw new Error("https-uden-proxy");
+  process.env.TRUST_PROXY = "1";
   if (!httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: {} })) throw new Error("https");
   if (httpsRequest({ headers: { "x-forwarded-proto": "http" }, socket: {} })) throw new Error("http");
-  const a = clientKey({ headers: {}, socket: { remoteAddress: "1.2.3.4" } }, "hemmelig");
-  const b = clientKey({ headers: { "x-forwarded-for": "9.9.9.9" }, socket: { remoteAddress: "1.2.3.4" } }, "hemmelig");
-  if (a !== b) throw new Error("proxy");
+  const direct = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
+  delete process.env.TRUST_PROXY;
+  const ignored = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
+  if (direct === ignored) throw new Error("proxy");
+  process.env.TRUST_PROXY = "1";
+  const spoofed = clientKey({ headers: { "x-forwarded-for": "8.8.8.8, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
+  if (spoofed !== direct) throw new Error("spoof");
+  const other = clientKey({ headers: { "x-forwarded-for": "8.8.8.8, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "c@d.dk");
+  if (other === direct) throw new Error("mail");
+  delete process.env.TRUST_PROXY;
+  if (!pushEndpoint("https://fcm.googleapis.com/fcm/send/abc")) throw new Error("push");
+  if (pushEndpoint("https://127.0.0.1/push")) throw new Error("push-ip");
+  if (pushEndpoint("https://ond.example/push")) throw new Error("push-fremmed");
+  if (!reminderBody({ tekst: "Morgen", slags: "medicin" }, ["Pinex 500 mg"]).includes("Pinex 500 mg")) throw new Error("tekst");
+  if (!reminderBody({ slags: "doseringsaeske" }, []).includes("doseringsæsken")) throw new Error("æske");
   console.log("ok");
 }
 
