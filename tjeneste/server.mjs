@@ -4,6 +4,7 @@
 
 import http from "node:http";
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,6 +70,12 @@ export function clientAddress(req) {
     if (parts.length) return parts[parts.length - 1];
   }
   return req.socket?.remoteAddress || "";
+}
+
+export function watchPool(pool) {
+  pool.on("error", (error) => {
+    console.error("database", error && error.code ? error.code : "lukket");
+  });
 }
 
 export function clientKey(req, secret, email) {
@@ -306,27 +313,27 @@ export function createApp(pool, secret) {
       });
     }
     if (req.method === "POST" && pathname === "/api/password") {
-      const current = String(body.current || "");
+      const current = String(body.current_password || "");
       const password = String(body.password || "");
-      if (!current || current.length > 200 || password.length < 10 || password.length > 200) {
-        return json(res, 400, { error: "Adgangskoden skal være mindst 10 tegn." });
-      }
-      const key = clientKey(req, secret, "pw:" + me.id);
+      const key = clientKey(req, secret, me.email);
       const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
       if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
-      const ok = await pool.query(
-        `select 1 from auth.users where id = $1 and encrypted_password = extensions.crypt($2, encrypted_password)`,
-        [me.id, current],
-      );
-      if (!ok.rows.length) {
+      const fail = async () => {
         await pool.query(
           `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
            on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
              until = now() + interval '15 minutes'`,
           [key],
         );
-        return json(res, 400, { error: "Den nuværende adgangskode er forkert." });
-      }
+        return json(res, 403, { error: "Den nuværende adgangskode er forkert." });
+      };
+      if (!current || current.length > 200) return fail();
+      const ok = await pool.query(
+        `select 1 from auth.users where id = $1 and encrypted_password = extensions.crypt($2, encrypted_password)`,
+        [me.id, current],
+      );
+      if (!ok.rows.length) return fail();
+      if (password.length < 10 || password.length > 200) return json(res, 400, { error: "Adgangskoden skal være mindst 10 tegn." });
       if (current === password) return json(res, 400, { error: "Den nye adgangskode skal være forskellig fra den gamle." });
       await pool.query(`delete from app.login_failures where key = $1`, [key]);
       await pool.query(`update auth.users set encrypted_password = extensions.crypt($2, extensions.gen_salt('bf', 10)), updated_at = now() where id = $1`, [me.id, password]);
@@ -571,6 +578,57 @@ async function selfTest() {
   if (pushEndpoint("https://ond.example/push")) throw new Error("push-fremmed");
   if (!reminderBody({ tekst: "Morgen", slags: "medicin" }, ["Pinex 500 mg"]).includes("Pinex 500 mg")) throw new Error("tekst");
   if (!reminderBody({ slags: "doseringsaeske" }, []).includes("doseringsæsken")) throw new Error("æske");
+  const seen = [];
+  const write = console.error;
+  console.error = (...args) => seen.push(args.map(String).join(" "));
+  try {
+    const noisy = new EventEmitter();
+    watchPool(noisy);
+    noisy.emit("error", Object.assign(new Error("super-secret-db"), { code: "57P01" }));
+  } finally {
+    console.error = write;
+  }
+  if (!seen.some((line) => line.includes("57P01"))) throw new Error("pool-log");
+  if (seen.some((line) => line.includes("super-secret-db"))) throw new Error("pool-hemmelig");
+  process.env.TRUST_PROXY = "1";
+  const secret = "0123456789abcdef0123456789abcdef";
+  const sid = "a".repeat(48);
+  const loginKey = clientKey({
+    headers: { "x-forwarded-for": "" },
+    socket: { remoteAddress: "10.0.0.2" },
+  }, secret, "a@b.dk");
+  async function passwordCall(body, match) {
+    const writes = [];
+    const pool = {
+      async query(sql, params) {
+        if (sql.includes("from app.sessions")) return { rows: [{ id: "11111111-1111-1111-1111-111111111111", email: "a@b.dk", name: "A" }] };
+        if (sql.includes("from public.fuldmagt")) return { rows: [] };
+        if (sql.includes("from app.login_failures") && sql.startsWith("select")) return { rows: [] };
+        if (sql.includes("extensions.crypt")) return { rows: match ? [{ ok: 1 }] : [] };
+        if (sql.includes("insert into app.login_failures")) { writes.push(params[0]); return { rows: [] }; }
+        return { rows: [] };
+      },
+    };
+    const payload = Buffer.from(JSON.stringify(body));
+    const req = {
+      method: "POST",
+      url: "/api/password",
+      headers: {
+        host: "app.example", origin: "https://app.example", "content-type": "application/json",
+        "x-forwarded-proto": "https", cookie: "sid=" + sid,
+      },
+      socket: { remoteAddress: "10.0.0.2" },
+      async *[Symbol.asyncIterator]() { yield payload; },
+    };
+    const res = { status: 0, body: "", writeHead(status) { this.status = status; }, end(value) { this.body = value; } };
+    await createApp(pool, secret).handler(req, res);
+    return { status: res.status, body: JSON.parse(res.body || "{}"), writes };
+  }
+  const missing = await passwordCall({ password: "ny-kode-1234" }, true);
+  if (missing.status !== 403 || missing.writes[0] !== loginKey) throw new Error("uden-kode");
+  const wrong = await passwordCall({ current_password: "forkert", password: "ny-kode-1234" }, false);
+  if (wrong.status !== 403 || wrong.writes[0] !== loginKey) throw new Error("forkert-kode");
+  delete process.env.TRUST_PROXY;
   console.log("ok");
 }
 
@@ -584,16 +642,18 @@ if (process.argv[2] === "--test") {
     process.exit(1);
   }
   const pool = new pg.Pool({ connectionString: dbUrl, max: 5, statement_timeout: 10000 });
+  watchPool(pool);
   const app = createApp(pool, secret);
   app.setup().then(() => {
     const port = Number(process.env.PORT || 3000);
     http.createServer((req, res) => {
       Promise.resolve(app.handler(req, res)).catch((error) => {
         const status = error.status || 500;
+        if (status === 500) console.error("kald", error && error.code ? error.code : "fejl");
         json(res, status, { error: status === 500 ? "Fejl." : error.message });
       });
     }).listen(port, "0.0.0.0");
-    setInterval(() => app.jobs().catch(() => {}), 60_000).unref();
+    setInterval(() => app.jobs().catch((error) => console.error("job", error && error.code ? error.code : "fejl")), 60_000).unref();
   }).catch((error) => {
     console.error("Kunne ikke starte.");
     process.exit(1);
