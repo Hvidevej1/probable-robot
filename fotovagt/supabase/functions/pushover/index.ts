@@ -123,13 +123,22 @@ async function indsaet(b: Indgang, kilde: string, eksternId: string | null, igno
       if (pos) { felter.lat = pos.lat; felter.lon = pos.lon; }
     }
     await db.from("haendelser").update(felter).eq("id", match.id);
+    const lukketFordiOphoert = felter.status === "afsluttet" && ["ny", "taget", "ankommet"].includes(match.status);
+    if (lukketFordiOphoert) {
+      // Fotografen på kontorets enhed skal ikke blive hængende på en hændelse, der er ophørt
+      await db.from("profiles").update({
+        haendelse_id: null, status: "ledig", status_tid: new Date().toISOString(),
+      }).eq("haendelse_id", match.id);
+    }
     const eftersynPåLukket = !["ny", "taget", "ankommet"].includes(match.status);
-    await db.from("logbog").insert({ haendelse_id: match.id, handling: eftersynPåLukket
+    await db.from("logbog").insert({ haendelse_id: match.id, handling: lukketFordiOphoert
+      ? `lukket: Pushover-besked om at uheldet er ophørt (fra ${b.app || kilde})`
+      : eftersynPåLukket
       ? `eftersyn på den tidligere brand (fra ${b.app || kilde}) – lagt ind i den lukkede hændelse`
       : `ekstra besked fra ${b.app || kilde}` });
-    return { ...h, slaaet_sammen_med: match.id };
+    return { ...h, slaaet_sammen_med: match.id, lukket: lukketFordiOphoert };
   }
-  if (h.opfoelgning) return { ...h, ignoreret: true }; // fx "personen er fundet" uden efterlysning at høre til
+  if (h.opfoelgning || h.ophoert) return { ...h, ignoreret: true }; // opfølgning eller ophør uden en hændelse at lukke
   const ny = { ...række(h), kilde, ekstern_id: eksternId };
   const { error } = eksternId
     ? await db.from("haendelser").upsert(ny, { onConflict: "ekstern_id", ignoreDuplicates: true })

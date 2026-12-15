@@ -10,6 +10,8 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.44 | Vejdirektoratets Datex II-feed 1206 hentes automatisk højst én gang i minuttet. Uheld, havarerede køretøjer, tabt gods og kø på statsveje og Storebælt bliver til hændelser. De lukkes, når de forsvinder fra feedet. Vind og rene spor-beskeder springes over. Pushover virker som før. |
+| 15.43 | Når en Pushover-besked siger, at uheldet er ophørt, lukkes den matchende hændelse. Den forsvinder fra fotografens aktive liste, og kontoret beholder den som afsluttet. Andre Pushover-beskeder lukker ikke hændelsen. "Forventes ophørt" tæller ikke. |
 | 15.42 | HEMS: flådeopslag (DOC/CHXE5) i stedet for 250 nm-trawl; kilder adsb.lol + adsb.fi; skadesteds-pins bliver op til 90 min, forældede luft-pins skjules; HEMS-fane/dashboard med spor og badge ved scene→sygehus; PF-Upload-landinger sætter live-pin. |
 | 15.41 | AdSense-opsætning: `ads.txt`-skabelon, meta `google-adsense-account` til site-godkendelse, og trin-for-trin i README (publisher-id + to pladser i `config.js`, GDPR-samtykke, WordPress vs. direkte døgnrapport). |
 | 15.40 | DMI's prognosemodel (HARMONIE) giver udsigten de næste 6 timer ved hver hændelse (vindstød, frost, nedbør). Risikovurderingen bruger den under "Kan udvikle sig" (fx vind der tager til ved brand, frost og nedbør der giver isslag). DR Vejret er med i nyheds-dashboardet, og farligt vejr (storm, isslag, farevarsel) tæller som 112-nyheder. TV 2 Vejr er ikke brugt: prognoserne er købt af Foreca, og TV 2 og DR frabeder sig automatisk indhentning. |
