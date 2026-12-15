@@ -328,8 +328,8 @@ const Store = (() => {
       const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + '/' });
       if (error) throw new Error(error.message);
     },
-    async changePassword(pw) {
-      if (service) { await api('POST', '/api/password', { password: pw }); return; }
+    async changePassword(pw, current) {
+      if (service) { await api('POST', '/api/password', { password: pw, current }); return; }
       const { error } = await sb.auth.updateUser({ password: pw });
       if (error) throw new Error(/should be different/i.test(error.message) ? 'Den nye adgangskode skal være forskellig fra den gamle.' : error.message);
     },

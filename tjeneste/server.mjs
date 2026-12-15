@@ -42,15 +42,29 @@ export function sameOrigin(req) {
   }
 }
 
+export function trustedPeer(address) {
+  const ip = String(address || "").replace(/^::ffff:/i, "").toLowerCase();
+  if (ip === "127.0.0.1" || ip === "::1") return true;
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) return true;
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(ip)) return true;
+  if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(ip)) return true;
+  if (/^f[cd][0-9a-f]{0,2}:/.test(ip) || ip.startsWith("fe80:")) return true;
+  return false;
+}
+
+function behindProxy(req) {
+  return process.env.TRUST_PROXY === "1" && trustedPeer(req.socket?.remoteAddress);
+}
+
 export function httpsRequest(req) {
   if (req.socket?.encrypted) return true;
-  if (process.env.TRUST_PROXY !== "1") return false;
-  const proto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase();
-  return proto === "https";
+  if (!behindProxy(req)) return false;
+  const parts = String(req.headers["x-forwarded-proto"] || "").split(",").map((part) => part.trim().toLowerCase()).filter(Boolean);
+  return parts.at(-1) === "https";
 }
 
 export function clientAddress(req) {
-  if (process.env.TRUST_PROXY === "1") {
+  if (behindProxy(req)) {
     const parts = String(req.headers["x-forwarded-for"] || "").split(",").map((part) => part.trim()).filter(Boolean);
     if (parts.length) return parts[parts.length - 1];
   }
@@ -292,10 +306,29 @@ export function createApp(pool, secret) {
       });
     }
     if (req.method === "POST" && pathname === "/api/password") {
+      const current = String(body.current || "");
       const password = String(body.password || "");
-      if (password.length < 10 || password.length > 200) return json(res, 400, { error: "Adgangskoden skal være mindst 10 tegn." });
-      const same = await pool.query(`select 1 from auth.users where id = $1 and encrypted_password = extensions.crypt($2, encrypted_password)`, [me.id, password]);
-      if (same.rows.length) return json(res, 400, { error: "Den nye adgangskode skal være forskellig fra den gamle." });
+      if (!current || current.length > 200 || password.length < 10 || password.length > 200) {
+        return json(res, 400, { error: "Adgangskoden skal være mindst 10 tegn." });
+      }
+      const key = clientKey(req, secret, "pw:" + me.id);
+      const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
+      if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+      const ok = await pool.query(
+        `select 1 from auth.users where id = $1 and encrypted_password = extensions.crypt($2, encrypted_password)`,
+        [me.id, current],
+      );
+      if (!ok.rows.length) {
+        await pool.query(
+          `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
+           on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
+             until = now() + interval '15 minutes'`,
+          [key],
+        );
+        return json(res, 400, { error: "Den nuværende adgangskode er forkert." });
+      }
+      if (current === password) return json(res, 400, { error: "Den nye adgangskode skal være forskellig fra den gamle." });
+      await pool.query(`delete from app.login_failures where key = $1`, [key]);
       await pool.query(`update auth.users set encrypted_password = extensions.crypt($2, extensions.gen_salt('bf', 10)), updated_at = now() where id = $1`, [me.id, password]);
       await pool.query(`delete from app.sessions where user_id = $1 and id <> $2`, [me.id, cookie(req, "sid")]);
       return json(res, 200, { ok: true });
@@ -515,10 +548,12 @@ async function selfTest() {
   if (!sameOrigin({ headers: { origin: "https://app.example", host: "app.example" } })) throw new Error("origin");
   if (sameOrigin({ headers: { origin: "https://ond.example", host: "app.example" } })) throw new Error("fremmed-origin");
   if (sameOrigin({ headers: { host: "app.example" } })) throw new Error("uden-origin");
-  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: {} })) throw new Error("https-uden-proxy");
+  if (!trustedPeer("10.0.0.2") || !trustedPeer("::ffff:172.18.0.1") || trustedPeer("8.8.8.8")) throw new Error("peer");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "10.0.0.2" } })) throw new Error("https-uden-proxy");
   process.env.TRUST_PROXY = "1";
-  if (!httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: {} })) throw new Error("https");
-  if (httpsRequest({ headers: { "x-forwarded-proto": "http" }, socket: {} })) throw new Error("http");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "8.8.8.8" } })) throw new Error("https-spoof");
+  if (!httpsRequest({ headers: { "x-forwarded-proto": "http, https" }, socket: { remoteAddress: "10.0.0.2" } })) throw new Error("https");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https, http" }, socket: { remoteAddress: "172.17.0.2" } })) throw new Error("http");
   const direct = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
   delete process.env.TRUST_PROXY;
   const ignored = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
@@ -526,6 +561,8 @@ async function selfTest() {
   process.env.TRUST_PROXY = "1";
   const spoofed = clientKey({ headers: { "x-forwarded-for": "8.8.8.8, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
   if (spoofed !== direct) throw new Error("spoof");
+  const publicPeer = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "8.8.8.8" } }, "hemmelig", "a@b.dk");
+  if (publicPeer === direct) throw new Error("offentlig-peer");
   const other = clientKey({ headers: { "x-forwarded-for": "8.8.8.8, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "c@d.dk");
   if (other === direct) throw new Error("mail");
   delete process.env.TRUST_PROXY;

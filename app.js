@@ -843,7 +843,7 @@
     e.preventDefault();
     if (formPw.pw1.value !== formPw.pw2.value) { $('#pw-msg').textContent = 'De to adgangskoder er ikke ens.'; return; }
     try {
-      await Store.changePassword(formPw.pw1.value);
+      await Store.changePassword(formPw.pw1.value, formPw.current.value);
       dlgPw.close(); toast('Din nye adgangskode er gemt');
     } catch (err) { $('#pw-msg').textContent = err.message || 'Kunne ikke gemme adgangskoden.'; }
   });

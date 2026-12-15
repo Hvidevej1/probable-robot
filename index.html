@@ -293,7 +293,8 @@
   <dialog id="dlg-pw">
     <form id="form-pw">
       <h2>Vælg ny adgangskode</h2>
-      <p class="hint">Mindst 10 tegn.</p>
+      <p class="hint">Mindst 10 tegn. Den nuværende adgangskode skal skrives med.</p>
+      <label class="stack">Nuværende adgangskode <input name="current" type="password" autocomplete="current-password" required></label>
       <label class="stack">Ny adgangskode <input name="pw1" type="password" autocomplete="new-password" minlength="10" required></label>
       <label class="stack">Gentag adgangskode <input name="pw2" type="password" autocomplete="new-password" minlength="10" required></label>
       <p id="pw-msg" class="warn-text" role="alert"></p>
@@ -314,8 +315,8 @@
   <script src="vendor/supabase-js-2.119.0.js"></script>
   <script src="dagens.js?v=202611222015"></script>
   <script src="ctr.js?v=202611222015"></script>
-  <script src="store.js?v=202612152245"></script>
+  <script src="store.js?v=202612152300"></script>
   <script src="csv.js?v=202611222015"></script>
-  <script src="app.js?v=202612152250"></script>
+  <script src="app.js?v=202612152300"></script>
 </body>
 </html>
