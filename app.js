@@ -953,7 +953,8 @@
     const res = await Store.init({
       onChange: rerenderAll, onError: toast,
       onAuthLost() {
-        document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close());
+        stopScan();
+        document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
         showApp(false);
         toast('Log ind igen.');
       },
