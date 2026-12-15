@@ -152,6 +152,22 @@ export function afstandKm(a, b) {
   return Math.hypot((a.lat - b.lat) * 111, (a.lon - b.lon) * 111 * Math.cos((b.lat * Math.PI) / 180));
 }
 
+// Statsvej / Storebælt: E-veje, ruter og motorveje. Kommunale veje lukkes ikke via Datex.
+export function erStatsvej(h) {
+  const t = `${h?.titel || ""} ${h?.adresse || ""} ${h?.tekst || ""}`;
+  return /\bE\s?\d{1,3}\b|\brute\s*\d{1,3}\b|motorvej|\bstorebælt|\bstorebaelt|\bmtv\b/i.test(t);
+}
+
+// Er hændelsen dækket af mindst én åben post i den gyldige Datex-fil?
+export function dækketAfDatex(h, situationer) {
+  for (const s of situationer || []) {
+    if (s.slut) continue;
+    const m = findEksisterende(s, [h]);
+    if (m && !m.flertydig && m.id === h.id) return true;
+  }
+  return false;
+}
+
 function tekstHarVej(h, vejNavn) {
   if (!vejNavn || vejNavn.length < 6) return false;
   return `${h.titel || ""} ${h.adresse || ""} ${h.tekst || ""}`.toLowerCase().includes(vejNavn.toLowerCase());

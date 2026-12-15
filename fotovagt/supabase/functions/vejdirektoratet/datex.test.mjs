@@ -4,7 +4,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { findEksisterende, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, parseFil } from "./datex.js";
 
 let fejl = 0;
 const tjek = (navn, ok) => { if (!ok) { fejl++; console.error("FEJL:", navn); } else console.log("ok", navn); };
@@ -52,6 +52,9 @@ const b = { id: "b", status: "ny", kategori: "Trafik", lat: 55.46, lon: 11.70, t
 const ny = { vej: "e20", gade: "vestmotorvejen", kategori: "Trafik", lat: 55.449, lon: 11.689 };
 tjek("nærmeste uheld på samme vej matches", findEksisterende(ny, [a, b])?.id === "a");
 tjek("to lige nære uheld matches ikke", findEksisterende({ ...ny, lat: 55.455, lon: 11.695 }, [a, b])?.flertydig === true);
+tjek("E20 er statsvej", erStatsvej({ titel: "Havareret køretøj – E20 Fynske Motorvej", adresse: "Nyborg" }) === true);
+tjek("villavej er ikke statsvej", erStatsvej({ titel: "Uheld", adresse: "Byvej 12, Aarhus" }) === false);
+tjek("statsvej uden Datex-dækning", dækketAfDatex({ id: "a", status: "ny", kategori: "Trafik", lat: 55.31, lon: 10.81, titel: "Havareret – E20", adresse: "Nyborg", tekst: "E20" }, []) === false);
 
 function findXml() {
   const rødder = [
