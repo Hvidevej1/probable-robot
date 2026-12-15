@@ -130,10 +130,16 @@ create table if not exists eboeger (
   ejer uuid not null references profiles on delete cascade,
   sti text not null,
   format text not null check (format in ('pdf', 'epub')),
+  filnavn text,
+  stoerrelse bigint,
   position text,
   procent numeric,
+  oprettet timestamptz not null default now(),
   opdateret timestamptz not null default now()
 );
+alter table eboeger add column if not exists filnavn text;
+alter table eboeger add column if not exists stoerrelse bigint;
+alter table eboeger add column if not exists oprettet timestamptz not null default now();
 
 create table if not exists udgaver (
   isbn text primary key,

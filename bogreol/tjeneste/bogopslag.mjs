@@ -98,24 +98,90 @@ async function gemKatalog(pool, isbn, data, bekraeftet = false) {
   );
 }
 
+function dbhForfattere(tags) {
+  return (tags || [])
+    .map((t) => String(t).replace(/^forfatter[_:]?/i, "").trim())
+    .filter((t) => t && !/^(new|ny|bog|paperback|indbundet)$/i.test(t))
+    .map(navneForm)
+    .slice(0, 5);
+}
+
+const slug = (t) => t.toLowerCase().replace(/æ/g, "ae").replace(/ø/g, "oe").replace(/å/g, "aa")
+  .normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+async function butikSoeg(q, max = 8) {
+  const hent1 = (base, v) => fetch(
+    `${base}/search/suggest.json?q=${encodeURIComponent(v)}&resources%5Btype%5D=product&resources%5Blimit%5D=${Math.min(max, 10)}`,
+    { headers: UA, signal: AbortSignal.timeout(6000) },
+  ).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const varianter = [...new Set([q, q.replace(/c(?=[aouAOU])/g, "k"), q.replace(/k(?=[aouAOU])/g, "c")])];
+  const hent = async (base) => {
+    const svar = await Promise.all(varianter.map((v) => hent1(base, v)));
+    const set = new Set();
+    return svar.flatMap((r) => r?.resources?.results?.products || [])
+      .filter((p) => !set.has(String(p.id)) && set.add(String(p.id)));
+  };
+  try {
+    const [dbh, bi] = await Promise.all([hent(DBH), hent("https://www.bog-ide.dk")]);
+    const ok = passerPaa(q);
+    const ud = [];
+    for (const p of dbh) {
+      const titel = paenTitel(String(p.title || "").replace(/\s+-\s+NEW LOOK$/i, "").trim());
+      if (!titel) continue;
+      const img = String(p.image || "").replace(/^\/\//, "https:").replace(/^http:/, "https:");
+      const isbn = (img.match(/\/files\/(97[89]\d{10})[_.]/) || [])[1] || null;
+      const forfattere = dbhForfattere(p.tags);
+      if (!forfattere.length || !ok(`${titel} ${forfattere.join(" ")}`)) continue;
+      ud.push({
+        id: `dbh-${p.id}`, kilde: "Din Boghandel", isbn, titel, forfattere,
+        cover: img ? `${img.split("?")[0]}?width=300` : null, sprog: "da",
+      });
+    }
+    for (const p of bi) {
+      const titel = String(p.title || "").trim();
+      const h = String(p.handle || "");
+      if (!titel || /-(lydbog|ebog|e-bog)-\d+$/.test(h)) continue;
+      let forfattere = [];
+      const t = slug(titel);
+      const m = h.startsWith(`${t}-`)
+        ? h.slice(t.length + 1).match(/^(.+?)-(paperback|indbundet|hardback|haeftet|hardcover|bog|board-book|spiralryg|kartonneret)(-.+)?-\d+$/)
+        : null;
+      if (m) forfattere = [m[1].split("-").map((w) => w.charAt(0).toUpperCase() + w.slice(1)).join(" ")];
+      if (!ok(`${titel} ${forfattere.join(" ")}`)) continue;
+      const img = String(p.image || p.featured_image?.url || "").replace(/^\/\//, "https:").replace(/^http:/, "https:");
+      ud.push({
+        id: `bi-${p.id}`, kilde: "Bog & idé", isbn: null, titel: paenTitel(titel), forfattere,
+        cover: img ? `${img.split("?")[0]}?width=300` : null, sprog: "da",
+      });
+    }
+    return ud.slice(0, max);
+  } catch {
+    return [];
+  }
+}
+
 async function dinBoghandel(isbn) {
   try {
-    const r = await fetch(`${DBH}/search?q=${encodeURIComponent(isbn)}`, { headers: UA, signal: AbortSignal.timeout(8000) });
-    if (!r.ok) return null;
-    const html = await r.text();
-    const m = html.match(/href="(\/products\/[^"]+)"/i);
-    if (!m) return null;
-    const p = await fetch(`${DBH}${m[1]}`, { headers: UA, signal: AbortSignal.timeout(8000) });
-    if (!p.ok) return null;
-    const side = await p.text();
-    const titel = (side.match(/<h1[^>]*>([^<]+)</i) || [])[1]?.trim();
+    const s = await fetch(
+      `${DBH}/search/suggest.json?q=${isbn}&resources%5Btype%5D=product&resources%5Blimit%5D=3`,
+      { headers: UA, signal: AbortSignal.timeout(6000) },
+    );
+    if (!s.ok) return null;
+    const j = await s.json();
+    const p = j?.resources?.results?.products?.[0];
+    if (!p) return null;
+    const handle = p.handle || (String(p.url || "").match(/\/products\/([^/?#]+)/) || [])[1];
+    if (!handle) return null;
+    const vare = await fetch(`${DBH}/products/${handle}.js`, { headers: UA, signal: AbortSignal.timeout(6000) })
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    const titel = paenTitel(String(vare?.title || p.title || "").replace(/\s+-\s+NEW LOOK$/i, "").trim());
     if (!titel) return null;
-    const forfattere = [...side.matchAll(/Author:\s*([^<"']+)/gi)].flatMap((x) => x[1].split(/\s*;\s*|\s+og\s+/)).map((n) => navneForm(n.trim())).filter(Boolean);
-    const cover = (side.match(/og:image"\s+content="(https:[^"]+)"/i) || [])[1] || null;
-    const forlag = (side.match(/Forlag[^<]*<\/[^>]+>\s*<[^>]+>([^<]+)/i) || [])[1]?.trim() || null;
-    const sider = Number((side.match(/(\d+)\s*sider/i) || [])[1]) || null;
-    const udgivet = (side.match(/(\d{4}-\d{2}-\d{2}|\d{4})/) || [])[1] || null;
-    return { isbn, titel: paenTitel(titel), forfattere, forlag, sider, udgivet, cover, kilde: "dinboghandel" };
+    const img = String(vare?.featured_image || p.image || "").replace(/^\/\//, "https:").replace(/^http:/, "https:");
+    const forfattere = dbhForfattere(vare?.tags || p.tags);
+    return {
+      isbn, titel, forfattere, forlag: null, sider: null, udgivet: null,
+      cover: img ? `${img.split("?")[0]}?width=300` : null, kilde: "Din Boghandel",
+    };
   } catch {
     return null;
   }
@@ -170,15 +236,15 @@ export async function bogopslag(pool, bruger, body) {
 
   if (forslag) {
     const ok = passerPaa(forslag);
-    const g = await google(forslag, 10, "da");
+    const [g, butik, katRows] = await Promise.all([
+      google(forslag, 10, "da"),
+      butikSoeg(forslag, 8),
+      pool.query(`select data from udgaver where data->>'titel' ilike $1 limit 8`, [`%${forslag.slice(0, 40)}%`]),
+    ]);
     const hits = (g.data?.items || []).map(googleTilBog).filter((b) => ok(`${b.titel} ${(b.forfattere || []).join(" ")}`));
-    const { rows } = await pool.query(
-      `select data from udgaver where data->>'titel' ilike $1 limit 8`,
-      [`%${forslag.slice(0, 40)}%`],
-    );
-    const kat = rows.map((r) => r.data).filter((b) => ok(`${b.titel || ""} ${(b.forfattere || []).join(" ")}`));
+    const kat = katRows.rows.map((r) => r.data).filter((b) => ok(`${b.titel || ""} ${(b.forfattere || []).join(" ")}`));
     const set = new Map();
-    for (const b of [...kat, ...hits]) {
+    for (const b of [...kat, ...butik, ...hits]) {
       const k = b.isbn || `${norm(b.titel)}|${norm((b.forfattere || [])[0] || "")}`;
       if (!set.has(k)) set.set(k, b);
     }
@@ -186,17 +252,20 @@ export async function bogopslag(pool, bruger, body) {
   }
 
   if (q) {
-    const gDa = await google(q, max, "da");
+    const [gDa, butik] = await Promise.all([google(q, max, "da"), butikSoeg(q, max)]);
     let items = gDa.data?.items || [];
     if (items.length < 3) {
       const g = await google(q, max);
       items = [...items, ...(g.data?.items || [])];
     }
     const ok = passerPaa(q);
-    const liste = items.map(googleTilBog).filter((b) => ok(`${b.titel} ${(b.forfattere || []).join(" ")}`));
+    const liste = [
+      ...butik,
+      ...items.map(googleTilBog).filter((b) => ok(`${b.titel} ${(b.forfattere || []).join(" ")}`)),
+    ];
     const set = new Map();
     for (const b of liste) {
-      const k = b.isbn || b.id;
+      const k = b.isbn || b.id || `${norm(b.titel)}|${norm((b.forfattere || [])[0] || "")}`;
       if (!set.has(k)) set.set(k, b);
     }
     return { ok: true, items: [...set.values()].slice(0, max), bruger: bruger?.id || null };

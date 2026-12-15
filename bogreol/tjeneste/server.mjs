@@ -15,7 +15,7 @@ pg.types.setTypeParser(1082, (v) => v);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DATA = process.env.HYLDEST_DATA || path.join(ROOT, "data");
 const DAY = 24 * 60 * 60;
-const MAX_BODY = 2_000_000;
+const MAX_BODY = 60_000_000;
 const PUBLIC = new Set([
   "index.html", "admin.html", "app.js", "admin.js", "store.js", "config.js", "style.css",
   "faelles.js", "isbn.js", "ebog-meta.js", "manifest.webmanifest",
@@ -42,13 +42,22 @@ function hashPassword(password, salt = crypto.randomBytes(16)) {
   return `scrypt$${salt.toString("base64url")}$${hash.toString("base64url")}`;
 }
 
-function checkPassword(password, stored) {
+function checkScrypt(password, stored) {
   const [algo, saltB64, hashB64] = String(stored || "").split("$");
   if (algo !== "scrypt" || !saltB64 || !hashB64) return false;
   const salt = Buffer.from(saltB64, "base64url");
   const want = Buffer.from(hashB64, "base64url");
   const got = crypto.scryptSync(password, salt, want.length);
   return crypto.timingSafeEqual(want, got);
+}
+
+async function checkPassword(pool, password, stored) {
+  const hash = String(stored || "");
+  if (hash.startsWith("$2a$") || hash.startsWith("$2b$") || hash.startsWith("$2y$")) {
+    const { rows } = await pool.query(`select crypt($1, $2::text) = $2::text as ok`, [password, hash]);
+    return !!rows[0]?.ok;
+  }
+  return checkScrypt(password, hash);
 }
 
 function sameOrigin(req) {
@@ -226,7 +235,7 @@ async function createApp(pool, secret) {
     const limited = await pool.query(`select 1 from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
     if (limited.rows.length) return json(res, 429, { fejl: "For mange forsøg. Vent et kvarter." });
     const found = await pool.query(`select id, password_hash from app.users where email = $1`, [email]);
-    if (!found.rows.length || !checkPassword(password, found.rows[0].password_hash)) {
+    if (!found.rows.length || !(await checkPassword(pool, password, found.rows[0].password_hash))) {
       await noteFailure(key);
       return json(res, 401, { fejl: "Forkert e-mail eller adgangskode." });
     }
@@ -299,6 +308,69 @@ async function createApp(pool, secret) {
 
       if (req.method === "POST" && pathname === "/api/login") return login(req, res, body);
       if (req.method === "POST" && pathname === "/api/invite/accept") return acceptInvite(req, res, body);
+
+      // Engangsimport fra Supabase — kræver MIGRATE_TOKEN, ikke session
+      if (req.method === "POST" && pathname === "/api/migrate") {
+        const secret = process.env.MIGRATE_TOKEN || "";
+        if (!secret || body.token !== secret) return json(res, 403, { fejl: "Afvist." });
+        const dump = body.dump || {};
+        let users = 0, books = 0, ebooks = 0;
+        for (const u of dump.users || []) {
+          await pool.query(
+            `insert into app.users (id, email, password_hash, last_sign_in_at, oprettet)
+             values ($1, $2, $3, $4, coalesce($5::timestamptz, now()))
+             on conflict (id) do update set email = excluded.email, password_hash = excluded.password_hash,
+               last_sign_in_at = excluded.last_sign_in_at`,
+            [u.id, u.email, u.password_hash, u.last_sign_in_at || null, u.oprettet || null],
+          );
+          users++;
+        }
+        for (const p of dump.profiles || []) {
+          await pool.query(
+            `insert into profiles (id, navn, rolle, email, ai_tilladt, oprettet)
+             values ($1, $2, $3, $4, $5, coalesce($6::timestamptz, now()))
+             on conflict (id) do update set navn = excluded.navn, rolle = excluded.rolle, email = excluded.email, ai_tilladt = excluded.ai_tilladt`,
+            [p.id, p.navn || "", p.rolle === "admin" ? "admin" : "bruger", p.email, !!p.ai_tilladt, p.oprettet || null],
+          );
+        }
+        for (const b of dump.boeger || []) {
+          const r = tilRaekke(b);
+          await pool.query(
+            `insert into boeger (id, ejer, isbn, titel, undertitel, originaltitel, forfattere, forlag, udgivet, udgave, format, sider, sprog, serie, serie_nr, beskrivelse, cover, hylde, laesestatus, laest_dato, bedoemmelse, noter, tags, kilde, oprettet, opdateret)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,coalesce($25::timestamptz, now()), coalesce($26::timestamptz, now()))
+             on conflict (id) do update set titel = excluded.titel, forfattere = excluded.forfattere, cover = excluded.cover,
+               hylde = excluded.hylde, laesestatus = excluded.laesestatus, laest_dato = excluded.laest_dato, opdateret = excluded.opdateret`,
+            [b.id, b.ejer, r.isbn, r.titel, r.undertitel, r.originaltitel, r.forfattere, r.forlag, r.udgivet, r.udgave, r.format, r.sider, r.sprog, r.serie, r.serie_nr, r.beskrivelse, r.cover, r.hylde || "reol", r.laesestatus || "ulaest", r.laest_dato, r.bedoemmelse, r.noter, r.tags, r.kilde, b.oprettet, b.opdateret],
+          );
+          books++;
+        }
+        for (const e of dump.eboeger || []) {
+          await pool.query(
+            `insert into eboeger (bog_id, ejer, sti, format, filnavn, stoerrelse, position, procent, oprettet, opdateret)
+             values ($1,$2,$3,$4,$5,$6,$7,$8,coalesce($9::timestamptz, now()), coalesce($10::timestamptz, now()))
+             on conflict (bog_id) do update set sti = excluded.sti, format = excluded.format, filnavn = excluded.filnavn,
+               stoerrelse = excluded.stoerrelse, position = excluded.position, procent = excluded.procent`,
+            [e.bog_id, e.ejer, e.sti, e.format, e.filnavn || null, e.stoerrelse || null, e.position || null, e.procent ?? null, e.oprettet, e.opdateret],
+          );
+          ebooks++;
+        }
+        await pool.query(`delete from app.users where email = 'hans@hrc-fotos.dk'`);
+        await pool.query(`delete from profiles where email = 'hans@hrc-fotos.dk'`);
+        return json(res, 200, { ok: true, users, books, ebooks });
+      }
+
+      if (req.method === "POST" && pathname === "/api/migrate/fil") {
+        const secret = process.env.MIGRATE_TOKEN || "";
+        if (!secret || body.token !== secret) return json(res, 403, { fejl: "Afvist." });
+        const sti = String(body.sti || "");
+        if (!/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.(epub|pdf)$/i.test(sti)) return json(res, 400, { fejl: "Ugyldig sti." });
+        const data = String(body.data || "");
+        if (!data) return json(res, 400, { fejl: "Mangler fil." });
+        const full = path.join(DATA, "eboeger", sti);
+        fs.mkdirSync(path.dirname(full), { recursive: true });
+        fs.writeFileSync(full, Buffer.from(data, "base64"));
+        return json(res, 200, { ok: true, bytes: fs.statSync(full).size });
+      }
 
       const me = await userBySession(req);
 
@@ -583,13 +655,89 @@ async function createApp(pool, secret) {
       }
 
       // ----- e-bøger (filer på disk) -----
-      if (req.method === "GET" && pathname.match(/^\/api\/eboeger\/[0-9a-f-]{36}$/i)) {
-        const id = pathname.split("/").pop();
-        const { rows } = await pool.query(`select e.*, b.ejer as bog_ejer from eboeger e join boeger b on b.id = e.bog_id where e.bog_id = $1`, [id]);
-        if (!rows.length) return json(res, 200, { ebog: null });
-        const e = rows[0];
-        if (e.bog_ejer !== me.id && !(await erAdmin(me))) return json(res, 403, { fejl: "Afvist." });
-        return json(res, 200, { ebog: { bog_id: e.bog_id, format: e.format, position: e.position, procent: e.procent, sti: e.sti } });
+      if (req.method === "GET" && pathname === "/api/eboeger") {
+        const { rows } = await pool.query(
+          `select e.bog_id, e.format, e.filnavn, e.stoerrelse, e.position, e.procent, b.titel
+           from eboeger e join boeger b on b.id = e.bog_id
+           where e.ejer = $1 or b.ejer = $1
+           order by e.opdateret desc`,
+          [me.id],
+        );
+        return json(res, 200, { eboeger: rows });
+      }
+
+      const ebogId = pathname.match(/^\/api\/eboeger\/([0-9a-f-]{36})(?:\/(fil|position))?$/i);
+      if (ebogId) {
+        const id = ebogId[1];
+        const del = ebogId[2] || "";
+        const cur = await pool.query(
+          `select e.*, b.ejer as bog_ejer from eboeger e join boeger b on b.id = e.bog_id where e.bog_id = $1`,
+          [id],
+        );
+        const bog = await pool.query(`select * from boeger where id = $1`, [id]);
+        if (!bog.rows.length) return json(res, 404, { fejl: "Bogen findes ikke." });
+        if (bog.rows[0].ejer !== me.id && !(await erAdmin(me))) return json(res, 403, { fejl: "Afvist." });
+
+        if (req.method === "GET" && !del) {
+          if (!cur.rows.length) return json(res, 200, { ebog: null });
+          const e = cur.rows[0];
+          return json(res, 200, { ebog: { bog_id: e.bog_id, format: e.format, filnavn: e.filnavn, position: e.position, procent: e.procent, sti: e.sti } });
+        }
+
+        if (req.method === "GET" && del === "fil") {
+          if (!cur.rows.length) return json(res, 404, { fejl: "Ingen e-bog." });
+          const full = path.join(DATA, "eboeger", cur.rows[0].sti);
+          if (!full.startsWith(path.join(DATA, "eboeger") + path.sep) || !fs.existsSync(full)) {
+            return json(res, 404, { fejl: "Filen mangler." });
+          }
+          const buf = fs.readFileSync(full);
+          const type = cur.rows[0].format === "pdf" ? "application/pdf" : "application/epub+zip";
+          return send(res, 200, buf, type, { "content-disposition": `inline; filename="${(cur.rows[0].filnavn || "bog").replace(/"/g, "")}"` });
+        }
+
+        if (req.method === "POST" && !del) {
+          const format = body.format === "pdf" ? "pdf" : body.format === "epub" ? "epub" : "";
+          if (!format) return json(res, 400, { fejl: "Kun PDF eller EPUB." });
+          const data = String(body.data || "");
+          if (!data || data.length > 70_000_000) return json(res, 413, { fejl: "Filen er for stor." });
+          const ejer = bog.rows[0].ejer;
+          const sti = `${ejer}/${id}.${format}`;
+          const dir = path.join(DATA, "eboeger", ejer);
+          fs.mkdirSync(dir, { recursive: true });
+          const full = path.join(DATA, "eboeger", sti);
+          fs.writeFileSync(full, Buffer.from(data, "base64"));
+          const filnavn = String(body.filnavn || `bog.${format}`).slice(0, 200);
+          const stoerrelse = fs.statSync(full).size;
+          await pool.query(
+            `insert into eboeger (bog_id, ejer, sti, format, filnavn, stoerrelse, oprettet, opdateret)
+             values ($1, $2, $3, $4, $5, $6, now(), now())
+             on conflict (bog_id) do update set sti = excluded.sti, format = excluded.format, filnavn = excluded.filnavn,
+               stoerrelse = excluded.stoerrelse, opdateret = now()`,
+            [id, ejer, sti, format, filnavn, stoerrelse],
+          );
+          return json(res, 200, { ok: true, sti, stoerrelse });
+        }
+
+        if (req.method === "POST" && del === "position") {
+          if (!cur.rows.length) return json(res, 404, { fejl: "Ingen e-bog." });
+          await pool.query(
+            `update eboeger set position = $2, procent = $3, opdateret = now() where bog_id = $1`,
+            [id, body.position == null ? null : String(body.position).slice(0, 2000), body.procent == null ? null : Number(body.procent)],
+          );
+          return json(res, 200, { ok: true });
+        }
+
+        if (req.method === "DELETE") {
+          if (cur.rows.length) {
+            const full = path.join(DATA, "eboeger", cur.rows[0].sti);
+            if (full.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(full)) {
+              const others = await pool.query(`select 1 from eboeger where sti = $1 and bog_id <> $2 limit 1`, [cur.rows[0].sti, id]);
+              if (!others.rows.length) fs.unlinkSync(full);
+            }
+            await pool.query(`delete from eboeger where bog_id = $1`, [id]);
+          }
+          return json(res, 200, { ok: true });
+        }
       }
 
       return json(res, 404, { fejl: "Ukendt kald." });

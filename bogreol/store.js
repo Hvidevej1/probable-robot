@@ -257,14 +257,54 @@ export const Store = {
     return r.data || null;
   },
 
-  async ebog() { return null; },
-  async uploadEbog() { throw new Error('E-bøger på egen server kommer snart.'); },
-  async hentEbog() { throw new Error('E-bøger på egen server kommer snart.'); },
-  async gemLaeseposition() {},
-  async harEbog() { return false; },
-  async fjernEbog() {},
-  async mineEboeger() { return []; },
-  async aktiverEbogFra() { throw new Error('E-bøger på egen server kommer snart.'); },
+  async ebog(bogId) {
+    if (demo) return null;
+    const r = await api('GET', `/api/eboeger/${bogId}`);
+    return r.ebog || null;
+  },
+  async uploadEbog(bogId, fil) {
+    if (demo) throw new Error('E-bøger kan ikke lægges op i demoen.');
+    const navn = String(fil.name || '').toLowerCase();
+    const format = navn.endsWith('.pdf') ? 'pdf' : navn.endsWith('.epub') ? 'epub' : '';
+    if (!format) throw new Error('Kun PDF eller EPUB.');
+    const buf = await fil.arrayBuffer();
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    await api('POST', `/api/eboeger/${bogId}`, { format, filnavn: fil.name, data: btoa(bin) });
+    return this.ebog(bogId);
+  },
+  async hentEbog(bogId) {
+    if (demo) throw new Error('E-bøger virker ikke i demoen.');
+    const res = await fetch(`/api/eboeger/${bogId}/fil`, { credentials: 'same-origin' });
+    if (!res.ok) throw new Error('Filen kunne ikke hentes.');
+    const blob = await res.blob();
+    return { blob };
+  },
+  async gemLaeseposition(bogId, position, procent) {
+    if (demo) return;
+    await api('POST', `/api/eboeger/${bogId}/position`, { position, procent });
+  },
+  async harEbog(bogId) {
+    return !!(await this.ebog(bogId));
+  },
+  async fjernEbog(bogId) {
+    if (demo) return;
+    await api('DELETE', `/api/eboeger/${bogId}`);
+  },
+  async mineEboeger() {
+    if (demo) return [];
+    const r = await api('GET', '/api/eboeger');
+    return r.eboeger || [];
+  },
+  async aktiverEbogFra(fraBogId, tilBogId) {
+    const fra = await this.ebog(fraBogId);
+    if (!fra) throw new Error('Kilde-bogen har ingen e-bog.');
+    const { blob } = await this.hentEbog(fraBogId);
+    const fil = new File([blob], fra.filnavn || `bog.${fra.format}`, { type: blob.type });
+    return this.uploadEbog(tilBogId, fil);
+  },
   async ebogAdgang() { return { brugere: [] }; },
   async saetEbogAdgangMasse() { return { ok: true }; },
   async saetEbogAdgang() { return { ok: true }; },
