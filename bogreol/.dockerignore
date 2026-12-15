@@ -1,0 +1,6 @@
+data
+tjeneste/node_modules
+supabase
+*.md
+.ai*
+.git
