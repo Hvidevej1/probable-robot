@@ -390,7 +390,11 @@ export const heliBeskrivelse = k => {
 // Står helikopteren på en HEMS-base? (på jorden / signal stoppet inden for basens radius, mindst 1,5 km)
 const heliBaseBy = b => (b?.navn || '').replace(/^Base\s+/i, '').replace(/\s*\(.*\)$/, '');
 const heliILuften = x => !x.paa_jorden && x.luft !== false && (Date.now() - new Date(x.set)) / 60e3 <= 15;
-export function heliPåBase(x, baser = store.state.heliBaser || []) {
+// Kun de officielle HEMS-baser (med hjem-Doc) vises på kortet. Serveren lærer selv "Base ved …"-pladser,
+// hvor fx private helikoptere eller offshore-helikoptere holder parkeret; dem bruger den kun til at sortere
+// landinger – de er ikke HEMS-baser og skal ikke fylde kortet.
+export const heliOfficielleBaser = (l = store.state.heliBaser || []) => l.filter(b => b.hjem_doc && b.aktiv !== false);
+export function heliPåBase(x, baser = heliOfficielleBaser()) {
   if (x?.lat == null || x?.lon == null || heliILuften(x)) return null;
   let bedst = null, d0 = Infinity;
   for (const b of baser) {
@@ -489,8 +493,9 @@ export function heliBaserLag(kort) {
   function tegn() {
     if (!filter) return;
     const helis = (store.state.helikoptere || []).filter(x => x.lat != null && x.lon != null);
-    ml.opdater(liste.filter(x => x.aktiv !== false && x.lat != null && x.lon != null), b => {
-      const hjemme = helis.filter(x => heliPåBase(x, liste) === b);
+    const officielle = heliOfficielleBaser(liste);
+    ml.opdater(officielle.filter(x => x.lat != null && x.lon != null), b => {
+      const hjemme = helis.filter(x => heliPåBase(x, officielle) === b);
       const by = heliBaseBy(b);
       if (hjemme.length) {
         const docs = hjemme.map(x => heliVisNavn(x).hoved);

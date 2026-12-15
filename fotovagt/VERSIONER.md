@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.79 | HEMS på kortet: kun de 5 rigtige HEMS-baser (Ringsted, Billund, Skive, Saltum, Niebüll) vises. De «Base ved …»-pladser, serveren selv lærer, når en anden helikopter (fx privat eller offshore) holder parkeret i over 3 timer, kom med som ekstra HEMS-ikoner (fx Skads og Herfølge). De bruges stadig i baggrunden til at sortere landinger, men vises ikke længere. |
 | 15.78 | Nyheder: «Ikke aktuel» skjuler artiklen; «På døgnrapport» lægger den som offentlig afsluttet post (uden aktiv opgave). SQL: `nyhed-handlinger.sql`. |
 | 15.77 | Nyheder: «Opret hændelse» direkte fra artiklen i 112-nyhedsfeedet (åbner ret-dialogen). Kobling til eksisterende er stadig der. Hint nævner også JFM Alarm 112 + Avisen.dk. |
 | 15.76 | HEMS på kortet: én markør pr. base. Står en helikopter på basen, vises den inde i basemærket (🚁 + "hjemme 2 t") i stedet for som et ekstra mærke oven i. Er basens helikopter ude, bliver basen en lille H-prik uden navn; helikopteren i luften vises i rødt med kaldesignal, fart og spor for de seneste 30 min. Andre helikoptere er grå. Udzoomet skjules basenavne. |
