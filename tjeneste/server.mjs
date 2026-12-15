@@ -43,18 +43,15 @@ export function sameOrigin(req) {
   }
 }
 
-export function trustedPeer(address) {
+export function namedProxy(address) {
   const ip = String(address || "").replace(/^::ffff:/i, "").toLowerCase();
-  if (ip === "127.0.0.1" || ip === "::1") return true;
-  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(ip)) return true;
-  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(ip)) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(ip)) return true;
-  if (/^f[cd][0-9a-f]{0,2}:/.test(ip) || ip.startsWith("fe80:")) return true;
-  return false;
+  if (!ip) return false;
+  const allowed = String(process.env.TRUSTED_PROXIES || "").split(",").map((part) => part.trim().toLowerCase().replace(/^::ffff:/, "")).filter(Boolean);
+  return allowed.includes(ip);
 }
 
 function behindProxy(req) {
-  return process.env.TRUST_PROXY === "1" && trustedPeer(req.socket?.remoteAddress);
+  return process.env.TRUST_PROXY === "1" && namedProxy(req.socket?.remoteAddress);
 }
 
 export function httpsRequest(req) {
@@ -76,6 +73,14 @@ export function watchPool(pool) {
   pool.on("error", (error) => {
     console.error("database", error && error.code ? error.code : "lukket");
   });
+}
+
+const LOGIN_EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,189}\.[a-z]{2,24}$/;
+const FAILURE_CAP = 200;
+
+export function loginEmail(value) {
+  const email = String(value || "").trim().toLowerCase();
+  return email.length <= 254 && LOGIN_EMAIL.test(email) ? email : "";
 }
 
 export function clientKey(req, secret, email) {
@@ -227,13 +232,28 @@ export function createApp(pool, secret) {
     return flags.join("; ");
   }
 
+  async function noteFailure(key) {
+    await pool.query(`delete from app.login_failures where until <= now()`);
+    const count = await pool.query(`select count(*)::int as n from app.login_failures`);
+    const existing = await pool.query(`select 1 from app.login_failures where key = $1`, [key]);
+    if (!existing.rows.length && Number(count.rows[0]?.n || 0) >= FAILURE_CAP) return false;
+    await pool.query(
+      `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
+       on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
+         until = now() + interval '15 minutes'`,
+      [key],
+    );
+    return true;
+  }
+
   async function login(req, res, body) {
     if (!httpsRequest(req)) return json(res, 400, { error: "Login kræver en krypteret forbindelse." });
-    const email = String(body.email || "").trim().toLowerCase();
+    const email = loginEmail(body.email);
     const password = String(body.password || "");
     if (!email || !password || password.length > 200) return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
     const key = clientKey(req, secret, email);
-    const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
+    const ipKey = clientKey(req, secret, "*");
+    const limited = await pool.query(`select key from app.login_failures where key = any($1::text[]) and until > now() and n >= 8`, [[key, ipKey]]);
     if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
     const found = await pool.query(
       `select u.id from auth.users u
@@ -243,15 +263,10 @@ export function createApp(pool, secret) {
       [email, password],
     );
     if (!found.rows.length) {
-      await pool.query(
-        `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
-         on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
-           until = now() + interval '15 minutes'`,
-        [key],
-      );
+      if (!await noteFailure(key) || !await noteFailure(ipKey)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
       return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
     }
-    await pool.query(`delete from app.login_failures where key = $1`, [key]);
+    await pool.query(`delete from app.login_failures where key = any($1::text[])`, [[key, ipKey]]);
     const sid = token();
     await pool.query(`insert into app.sessions (id, user_id, expires) values ($1, $2, now() + interval '24 hours')`, [sid, found.rows[0].id]);
     return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(sid, true) });
@@ -319,12 +334,7 @@ export function createApp(pool, secret) {
       const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
       if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
       const fail = async () => {
-        await pool.query(
-          `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
-           on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
-             until = now() + interval '15 minutes'`,
-          [key],
-        );
+        if (!await noteFailure(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
         return json(res, 403, { error: "Den nuværende adgangskode er forkert." });
       };
       if (!current || current.length > 200) return fail();
@@ -555,10 +565,13 @@ async function selfTest() {
   if (!sameOrigin({ headers: { origin: "https://app.example", host: "app.example" } })) throw new Error("origin");
   if (sameOrigin({ headers: { origin: "https://ond.example", host: "app.example" } })) throw new Error("fremmed-origin");
   if (sameOrigin({ headers: { host: "app.example" } })) throw new Error("uden-origin");
-  if (!trustedPeer("10.0.0.2") || !trustedPeer("::ffff:172.18.0.1") || trustedPeer("8.8.8.8")) throw new Error("peer");
+  if (namedProxy("10.0.0.2")) throw new Error("proxy-uden-liste");
+  process.env.TRUSTED_PROXIES = "10.0.0.2,172.17.0.2,10.0.0.1";
+  if (!namedProxy("::ffff:10.0.0.2") || namedProxy("172.18.0.1") || namedProxy("8.8.8.8")) throw new Error("proxy-liste");
   if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "10.0.0.2" } })) throw new Error("https-uden-proxy");
   process.env.TRUST_PROXY = "1";
   if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "8.8.8.8" } })) throw new Error("https-spoof");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "172.18.0.1" } })) throw new Error("https-nabo");
   if (!httpsRequest({ headers: { "x-forwarded-proto": "http, https" }, socket: { remoteAddress: "10.0.0.2" } })) throw new Error("https");
   if (httpsRequest({ headers: { "x-forwarded-proto": "https, http" }, socket: { remoteAddress: "172.17.0.2" } })) throw new Error("http");
   const direct = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
@@ -573,6 +586,8 @@ async function selfTest() {
   const other = clientKey({ headers: { "x-forwarded-for": "8.8.8.8, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "c@d.dk");
   if (other === direct) throw new Error("mail");
   delete process.env.TRUST_PROXY;
+  delete process.env.TRUSTED_PROXIES;
+  if (!loginEmail("a@b.dk") || loginEmail("ikke") || loginEmail("a".repeat(80) + "@b.dk")) throw new Error("mail-form");
   if (!pushEndpoint("https://fcm.googleapis.com/fcm/send/abc")) throw new Error("push");
   if (pushEndpoint("https://127.0.0.1/push")) throw new Error("push-ip");
   if (pushEndpoint("https://ond.example/push")) throw new Error("push-fremmed");
@@ -591,6 +606,7 @@ async function selfTest() {
   if (!seen.some((line) => line.includes("57P01"))) throw new Error("pool-log");
   if (seen.some((line) => line.includes("super-secret-db"))) throw new Error("pool-hemmelig");
   process.env.TRUST_PROXY = "1";
+  process.env.TRUSTED_PROXIES = "10.0.0.2";
   const secret = "0123456789abcdef0123456789abcdef";
   const sid = "a".repeat(48);
   const loginKey = clientKey({
@@ -603,6 +619,9 @@ async function selfTest() {
       async query(sql, params) {
         if (sql.includes("from app.sessions")) return { rows: [{ id: "11111111-1111-1111-1111-111111111111", email: "a@b.dk", name: "A" }] };
         if (sql.includes("from public.fuldmagt")) return { rows: [] };
+        if (sql.includes("count(*)")) return { rows: [{ n: 0 }] };
+        if (sql.includes("select 1 from app.login_failures")) return { rows: [] };
+        if (sql.includes("where until")) return { rows: [] };
         if (sql.includes("from app.login_failures") && sql.startsWith("select")) return { rows: [] };
         if (sql.includes("extensions.crypt")) return { rows: match ? [{ ok: 1 }] : [] };
         if (sql.includes("insert into app.login_failures")) { writes.push(params[0]); return { rows: [] }; }
@@ -628,7 +647,28 @@ async function selfTest() {
   if (missing.status !== 403 || missing.writes[0] !== loginKey) throw new Error("uden-kode");
   const wrong = await passwordCall({ current_password: "forkert", password: "ny-kode-1234" }, false);
   if (wrong.status !== 403 || wrong.writes[0] !== loginKey) throw new Error("forkert-kode");
+  const inserts = [];
+  const loginPool = {
+    async query(sql, params) {
+      if (sql.includes("insert into app.login_failures")) inserts.push(params[0]);
+      if (sql.includes("from auth.users")) return { rows: [] };
+      if (sql.includes("count(*)")) return { rows: [{ n: inserts.length }] };
+      if (sql.includes("select 1 from app.login_failures")) return { rows: [] };
+      if (sql.includes("select key from app.login_failures")) return { rows: [] };
+      return { rows: [] };
+    },
+  };
+  const loginReq = {
+    method: "POST", url: "/api/login",
+    headers: { host: "app.example", origin: "https://app.example", "content-type": "application/json", "x-forwarded-proto": "https" },
+    socket: { remoteAddress: "10.0.0.2" },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ email: "ikke en mail", password: "hemmelig-kode" })); },
+  };
+  const loginRes = { status: 0, body: "", writeHead(status) { this.status = status; }, end(value) { this.body = value; } };
+  await createApp(loginPool, secret).handler(loginReq, loginRes);
+  if (loginRes.status !== 401 || inserts.length) throw new Error("mail-uden-række");
   delete process.env.TRUST_PROXY;
+  delete process.env.TRUSTED_PROXIES;
   console.log("ok");
 }
 
