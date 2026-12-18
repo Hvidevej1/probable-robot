@@ -550,6 +550,15 @@ export async function geokod(adresse, { fetchFn = fetch, headers = {}, log = () 
   if (ord.length >= 3 && /\d/.test(ord[ord.length - 1])) forsøg.push([ord.slice(1).join(' '), ...resten].join(','));  // uden firmanavn
   const pb = adresse.match(/\b\d{4}\s+[^,]+$/);       // "8000 Aarhus C" som reserve
   if (pb && pb[0] !== adresse) forsøg.push(pb[0]);
+  // "Slagelse BV" og "Frøstrup+Thisted BV" er stationen, ikke en adresse. Byen kan slås op.
+  const udenBv = adresse.replace(/\s+BV$/i, '').trim();
+  if (udenBv && udenBv !== adresse) {
+    if (!forsøg.includes(udenBv)) forsøg.push(udenBv);
+    for (const del of udenBv.split('+')) {
+      const d = del.trim();
+      if (d && !forsøg.includes(d)) forsøg.push(d);
+    }
+  }
   for (const q of forsøg) {
     const u = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=dk&accept-language=da&q=' + encodeURIComponent(q);
     try {
@@ -574,3 +583,4 @@ export async function geokod(adresse, { fetchFn = fetch, headers = {}, log = () 
   log(`Ingen placering fundet for "${adresse}"`);
   return null;
 }
+
