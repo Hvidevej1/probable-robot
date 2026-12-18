@@ -100,6 +100,15 @@ async function hentKendteVeje() {
   return kendteVeje;
 }
 
+// "Uheldet er ophørt" lukker den matchende hændelse. "Forventes ophørt" og "ikke ophørt" gør ikke.
+// Findes der ingen hændelse at lukke, oprettes der intet (fotografen skal ikke se et ophørt uheld som nyt).
+function erOphoert(titel: string, tekst: string): boolean {
+  const s = `${titel || ""}\n${tekst || ""}`
+    .replace(/forvent\w*\s+(?:at\s+(?:være\s+)?)?ophørt/gi, " ")
+    .replace(/(?:endnu\s+)?ikke\s+ophørt/gi, " ");
+  return /(?:^|[^\p{L}\p{N}])ophørt(?:$|[^\p{L}\p{N}])/iu.test(s);
+}
+
 async function indsaet(b: Indgang, kilde: string, eksternId: string | null, ignorer: string[] = []) {
   const h = parseBesked({ ...b, kendteVeje: await hentKendteVeje() });
   if (skalIgnoreres(h, ignorer)) {
@@ -108,6 +117,7 @@ async function indsaet(b: Indgang, kilde: string, eksternId: string | null, igno
     await db.from("ignorerede").insert({ app: b.app || kilde, titel: h.titel, grund: egen ? `kontorets liste: "${egen}"` : h.helikopter ? "lægehelikopter ved hospital" : "radioprøve/test" });
     return { ...h, ignoreret: true };
   }
+  const ophoert = erOphoert(h.titel, h.tekst);
   const aktive = await nyligeAktive(h);
   let match = findMatch(h, aktive);
   if (!match) {
@@ -122,12 +132,25 @@ async function indsaet(b: Indgang, kilde: string, eksternId: string | null, igno
       const pos = await geokod(felter.adresse, GEO);
       if (pos) { felter.lat = pos.lat; felter.lon = pos.lon; }
     }
+    const aktivStatus = ["ny", "taget", "ankommet"].includes(match.status);
+    const lukketFordiOphoert = ophoert && aktivStatus;
+    if (lukketFordiOphoert) { felter.status = "afsluttet"; felter.afsluttet_tid = new Date().toISOString(); }
     await db.from("haendelser").update(felter).eq("id", match.id);
-    const eftersynPåLukket = !["ny", "taget", "ankommet"].includes(match.status);
-    await db.from("logbog").insert({ haendelse_id: match.id, handling: eftersynPåLukket
+    if (lukketFordiOphoert) {
+      // Fotografen skal ikke blive hængende på en hændelse, der er ophørt
+      await db.from("profiles").update({ haendelse_id: null, status: "ledig", status_tid: new Date().toISOString() }).eq("haendelse_id", match.id);
+    }
+    const eftersynPåLukket = !aktivStatus;
+    await db.from("logbog").insert({ haendelse_id: match.id, handling: lukketFordiOphoert
+      ? `lukket: Pushover-besked om at uheldet er ophørt (fra ${b.app || kilde})`
+      : eftersynPåLukket
       ? `eftersyn på den tidligere brand (fra ${b.app || kilde}) – lagt ind i den lukkede hændelse`
       : `ekstra besked fra ${b.app || kilde}` });
-    return { ...h, slaaet_sammen_med: match.id };
+    return { ...h, slaaet_sammen_med: match.id, lukket: lukketFordiOphoert };
+  }
+  if (ophoert) {
+    await db.from("ignorerede").insert({ app: b.app || kilde, titel: h.titel, grund: "ophørt uheld, som Fotovagt ikke havde i forvejen" });
+    return { ...h, ignoreret: true };
   }
   if (h.opfoelgning) return { ...h, ignoreret: true }; // fx "personen er fundet" uden efterlysning at høre til
   const ny = { ...række(h), kilde, ekstern_id: eksternId };
@@ -259,3 +282,4 @@ Deno.serve(async (req) => {
     return json({ ok: false, fejl: String((e as Error).message ?? e) }, 500);
   }
 });
+
