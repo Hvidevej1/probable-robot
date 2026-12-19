@@ -78,7 +78,12 @@ const opret = kilde.slice(kilde.indexOf("async function opretEllerKnyt"), kilde.
 tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf("await log("));
 const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("// Efter et lykkedes Datex-kald"));
 tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
-tjek("fotograf frigøres før hændelsen lukkes", kilde.indexOf("await frigørFotograf(h.id, nu)") < kilde.indexOf('status: "afsluttet"'));
+const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
+tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
+tjek("fotograf frigøres først når lukningen er sket", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørFotograf"));
+const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
+tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
+tjek("hængende fotograf rettes også når lukning springes over", /await retHaengendeFotografer\(\)/.test(kilde) && kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("const skalLukke"));
 tjek("sidst_antal gemmes kun når lukning er tilladt", /if \(harAntal && skalLukke && antal > 0\) gemt\.sidst_antal = antal;/.test(kilde));
 tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
 
@@ -94,25 +99,29 @@ tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.
 const hel = gemtAntal(100, 80);
 tjek("hel fil gemmer det nye antal", hel.skalLukke === true && hel.sidst === 80);
 
-// Mock-db: lukning fejler efter at fotografen er frigjort. Næste kørsel retter en hængende henvisning.
+// Mock-db: fejler lukningen, bliver fotografen på den åbne hændelse. Fejler frigørelsen efter lukning, retter næste kørsel det.
 async function lukMedMock(db) {
   const h = db.haendelse;
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) {
     if (h?.status === "afsluttet" && db.fotograf.haendelse_id === h.id) db.fotograf = { haendelse_id: null, status: "ledig" };
     return false;
   }
-  db.fotograf = { haendelse_id: null, status: "ledig" };
   if (db.fejlVedLuk) throw new Error("luk fejlede");
   h.status = "afsluttet";
+  if (db.fejlVedFrigør) throw new Error("frigør fejlede");
+  db.fotograf = { haendelse_id: null, status: "ledig" };
   return true;
 }
 const mock = { haendelse: { id: "h1", status: "taget" }, fotograf: { haendelse_id: "h1", status: "ude" }, fejlVedLuk: true };
 let lukFejl = false;
 try { await lukMedMock(mock); } catch { lukFejl = true; }
-tjek("fejl midt i lukning frigør fotografen og lader hændelsen stå åben", lukFejl && mock.fotograf.haendelse_id === null && mock.haendelse.status === "taget");
+tjek("fejl ved lukning lader både hændelse og fotograf være", lukFejl && mock.fotograf.haendelse_id === "h1" && mock.haendelse.status === "taget");
 mock.fejlVedLuk = false;
-mock.fotograf = { haendelse_id: "h1", status: "ude" };
-mock.haendelse.status = "afsluttet";
+mock.fejlVedFrigør = true;
+let frigørFejl = false;
+try { await lukMedMock(mock); } catch { frigørFejl = true; }
+tjek("lukket hændelse med hængende fotograf", frigørFejl && mock.haendelse.status === "afsluttet" && mock.fotograf.haendelse_id === "h1");
+mock.fejlVedFrigør = false;
 await lukMedMock(mock);
 tjek("næste kørsel retter en fotograf der hænger på en lukket hændelse", mock.fotograf.haendelse_id === null && mock.fotograf.status === "ledig");
 

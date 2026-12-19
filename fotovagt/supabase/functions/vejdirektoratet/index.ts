@@ -84,16 +84,35 @@ async function frigørFotograf(haendelseId: string, nu: string) {
   if (error) throw new Error(error.message);
 }
 
+// Fotografer, der stadig peger på en lukket hændelse, frigøres ved hver kørsel.
+// Det gælder også, når Datex-filen er halv, eller situationen er kommet igen.
+async function retHaengendeFotografer() {
+  const { data: profiler, error } = await db.from("profiles").select("haendelse_id").not("haendelse_id", "is", null);
+  if (error) throw new Error(error.message);
+  const ids = [...new Set((profiler ?? []).map((p) => p.haendelse_id).filter(Boolean))];
+  if (!ids.length) return;
+  const { data: lukkede, error: hFejl } = await db.from("haendelser").select("id,status").in("id", ids);
+  if (hFejl) throw new Error(hFejl.message);
+  const nu = new Date().toISOString();
+  for (const h of lukkede ?? []) {
+    if (h.status === "afsluttet" || h.status === "annulleret") await frigørFotograf(h.id, nu);
+  }
+}
+
 async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!haendelseId) return false;
   const nu = new Date().toISOString();
-  const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status").eq("id", haendelseId).maybeSingle();
+  const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status,taget_af").eq("id", haendelseId).maybeSingle();
   if (læsFejl) throw new Error(læsFejl.message);
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) return false;
-  // Frigør fotografen først. Fejler lukningen bagefter, er hændelsen stadig åben, og næste kørsel prøver igen.
-  await frigørFotograf(h.id, nu);
-  const { error: lukFejl } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id);
+  // Luk kun, hvis status og fotograf er de samme som ved læsningen. Ellers kan en ny tildeling blive lukket med.
+  let lukQuery = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id).eq("status", h.status);
+  lukQuery = h.taget_af ? lukQuery.eq("taget_af", h.taget_af) : lukQuery.is("taget_af", null);
+  const { data: ændret, error: lukFejl } = await lukQuery.select("id");
   if (lukFejl) throw new Error(lukFejl.message);
+  if (!ændret?.length) return false;
+  // Frigør først, når lukningen er sket. Fejler frigørelsen, retter retHaengendeFotografer det ved næste kørsel.
+  await frigørFotograf(h.id, nu);
   await log(h.id, handling);
   return true;
 }
@@ -136,10 +155,11 @@ async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
     if (!erStatsvej(h)) continue;
     if (nu - new Date(h.oprettet).getTime() < STATSVEJ_GRACE_MS) continue;
     if (dækketAfDatex(h, situationer)) continue;
-    await frigørFotograf(h.id, lukketTid);
+    // Luk kun, mens hændelsen stadig er ny. Er den taget imens, må fotografen ikke frigøres.
     const { data: ændret, error } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: lukketTid }).eq("id", h.id).eq("status", "ny").select("id");
     if (error) throw new Error(error.message);
     if (!ændret?.length) continue;
+    await frigørFotograf(h.id, lukketTid);
     await log(h.id, "lukket: ingen melding hos Vejdirektoratet (statsvej)");
     lukket++;
   }
@@ -244,6 +264,7 @@ async function hent() {
     return { ok: false, fejl: fil.fejl };
   }
   const situationer = fil.situationer ?? [];
+  await retHaengendeFotografer();
   let nye = 0, knyttet = 0, lukket = 0;
   for (const s of situationer.filter((x) => !x.slut)) {
     const resultat = await opretEllerKnyt(s);
