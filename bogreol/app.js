@@ -44,10 +44,8 @@ async function start() {
 
   let profil = null;
   try { profil = await Store.start(); } catch (e) { toast(e.message); }
-  if (!profil) {
-    if (Store.fraMail === 'invite') return visNyKode();
-    return visLogin();
-  }
+  if (Store.fraMail === 'invite') return visNyKode();
+  if (!profil) return visLogin();
   visApp();
 }
 
@@ -73,9 +71,17 @@ $('#btn-glemt').addEventListener('click', async () => {
   catch (err) { msg.className = 'besked'; msg.textContent = err.message; }
 });
 
-function visNyKode() {
+function visNyKode({ kraevNuvaerende = false } = {}) {
   $('#login').hidden = true;
+  $('#app').hidden = true;
   $('#ny-kode').hidden = false;
+  const felt = $('#ny-kode-nuværende-felt');
+  const input = $('#ny-kode-form').nuværende;
+  if (felt && input) {
+    felt.hidden = !kraevNuvaerende;
+    input.required = kraevNuvaerende;
+    if (!kraevNuvaerende) input.value = '';
+  }
 }
 $('#ny-kode-form').addEventListener('submit', async e => {
   e.preventDefault();
@@ -84,7 +90,10 @@ $('#ny-kode-form').addEventListener('submit', async e => {
   const invite = /#invite=([A-Za-z0-9_-]+)/.exec(location.hash)?.[1];
   try {
     if (invite) await Store.accepterInvitation(invite, f.kode.value);
-    else await Store.nyAdgangskode(f.kode.value, f.nuværende?.value);
+    else {
+      if (!f.nuværende?.value) { msg.textContent = 'Skriv din nuværende adgangskode.'; return; }
+      await Store.nyAdgangskode(f.kode.value, f.nuværende.value);
+    }
     $('#ny-kode').hidden = true;
     visApp();
     toast('Adgangskoden er gemt. Velkommen!');
@@ -1804,9 +1813,9 @@ $('#m-navn').addEventListener('click', async () => {
 $('#m-kode').addEventListener('click', () => {
   if (Store.demo) { toast('Ikke i demoen.'); return; }
   $('#dlg-menu').close();
-  visNyKode();
+  visNyKode({ kraevNuvaerende: true });
   $('#ny-kode h1').textContent = 'Ny adgangskode';
-  $('#ny-kode .undertekst').textContent = 'Skriv din nye adgangskode to gange.';
+  $('#ny-kode .undertekst').textContent = 'Skriv din nuværende adgangskode og den nye to gange.';
   $('#app').hidden = true;
 });
 $('#m-logud').addEventListener('click', async () => {

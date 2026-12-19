@@ -209,7 +209,10 @@ export async function bogopslag(pool, bruger, body) {
   if (isbn && isbn.length >= 10) {
     if (body.kunButik) {
       const butik = await dinBoghandel(isbn);
-      if (butik) await gemKatalog(pool, isbn, butik, true);
+      if (butik) {
+        const kat = await katalogIsbn(pool, isbn);
+        if (!kat) await gemKatalog(pool, isbn, butik, true);
+      }
       return { ok: true, data: butik || null };
     }
     const kat = await katalogIsbn(pool, isbn);

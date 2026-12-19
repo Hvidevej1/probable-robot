@@ -512,11 +512,21 @@ async function createApp(pool, secret) {
               const { rows: c } = await pool.query(`select count(*)::int as n from profiles where rolle = 'admin'`);
               if (c[0].n <= 1) return json(res, 400, { fejl: "Der skal være mindst én admin." });
             }
+            const stier = await pool.query(
+              `select distinct sti from eboeger where ejer = $1 or bog_id in (select id from boeger where ejer = $1)`,
+              [id],
+            );
+            await pool.query(`delete from app.users where id = $1`, [id]);
+            for (const row of stier.rows) {
+              const others = await pool.query(`select 1 from eboeger where sti = $1 limit 1`, [row.sti]);
+              if (others.rows.length) continue;
+              const full = path.join(DATA, "eboeger", row.sti);
+              if (full.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(full)) fs.unlinkSync(full);
+            }
             const dir = path.join(DATA, "eboeger", id);
             if (dir.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(dir)) {
-              fs.rmSync(dir, { recursive: true, force: true });
+              try { fs.rmdirSync(dir); } catch { /* mappen bruges stadig af en delt fil */ }
             }
-            await pool.query(`delete from app.users where id = $1`, [id]);
             if (rows[0].email) await pool.query(`delete from invitationer where email = $1`, [rows[0].email]);
             return json(res, 200, { ok: true });
           }
