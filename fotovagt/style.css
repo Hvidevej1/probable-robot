@@ -331,7 +331,8 @@ body.kontor #app { display: flex; flex-direction: column; height: 100vh; height:
 .top-knapper .secondary:hover { background: rgba(255, 255, 255, .13); }
 .kontor-grid {
   flex: 1; min-height: 0; display: grid; gap: 12px; padding: 12px;
-  grid-template-columns: 300px minmax(0, 1fr) 420px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "foto kort haend";
+  grid-template-columns: 440px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "haend kort foto";
+  /* Samme regel som Marken: Hændelser altid i venstre kolonne, kortet i midten; Fotografer (kun kontor) yderst til højre */
 }
 .panel { background: var(--flade); border: 1px solid var(--kant); border-radius: var(--radius); padding: 14px; overflow-y: auto; min-height: 0; box-shadow: var(--skygge-s); }
 .panel.fotografer { grid-area: foto; }
@@ -376,15 +377,15 @@ body.kontor #app { display: flex; flex-direction: column; height: 100vh; height:
 .afstand { font-variant-numeric: tabular-nums; color: var(--dæmpet); font-weight: 500; }
 .kontor-fod { margin: 0; padding: 0 12px 10px; }
 
-/* Mellemstore skærme / iPad på langs: kort til højre, fotografer + hændelser til venstre */
+/* Mellemstore skærme / iPad på langs: kort til højre, hændelser (øverst) + fotografer til venstre – som Marken */
 /* Bredere hændelseskolonne, når en hændelse er valgt (store skærme) */
 @media (min-width: 1280px) {
   .kontor-grid { transition: grid-template-columns .25s ease; }
-  .kontor-grid.har-valgt { grid-template-columns: 260px minmax(0, 1fr) min(640px, 42vw); }
+  .kontor-grid.har-valgt { grid-template-columns: min(640px, 42vw) minmax(0, 1fr) 260px; }
 }
 @media (max-width: 1279px) {
-  .kontor-grid { grid-template-columns: minmax(320px, 390px) minmax(0, 1fr); grid-template-rows: minmax(0, .8fr) minmax(0, 1.2fr);
-    grid-template-areas: "foto kort" "haend kort"; }
+  .kontor-grid { grid-template-columns: minmax(320px, 390px) minmax(0, 1fr); grid-template-rows: minmax(0, 1.2fr) minmax(0, .8fr);
+    grid-template-areas: "haend kort" "foto kort"; }
   .nøgletal .tal:last-child { display: none; }
   .tal { min-width: 58px; padding: 4px 10px; }
   .top-knapper button { padding: 9px 12px; }
