@@ -5,8 +5,10 @@
 create table if not exists public.vd_status (
   id int primary key default 1 check (id = 1),
   sidst_ok timestamptz,
+  sidst_antal int,
   fejl text
 );
+alter table public.vd_status add column if not exists sidst_antal int;
 insert into public.vd_status (id) values (1) on conflict do nothing;
 alter table public.vd_status enable row level security;
 

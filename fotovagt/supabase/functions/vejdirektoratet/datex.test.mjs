@@ -1,10 +1,10 @@
 // Tester Datex-læseren. Kør: node datex.test.mjs
-// Finder den downloadede fil fra feed 1206, hvis den ligger i Downloads, på skrivebordet,
-// i projektet eller under .grok.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { dækketAfDatex, erStatsvej, findEksisterende, parseFil } from "./datex.js";
+// Bruger kun den anonymiserede fil i testdata/. Ingen søgning på en lokal disk.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, parseFil } from "./datex.js";
 
 let fejl = 0;
 const tjek = (navn, ok) => { if (!ok) { fejl++; console.error("FEJL:", navn); } else console.log("ok", navn); };
@@ -54,59 +54,38 @@ tjek("nærmeste uheld på samme vej matches", findEksisterende(ny, [a, b])?.id =
 tjek("to lige nære uheld matches ikke", findEksisterende({ ...ny, lat: 55.455, lon: 11.695 }, [a, b])?.flertydig === true);
 tjek("E20 er statsvej", erStatsvej({ titel: "Havareret køretøj – E20 Fynske Motorvej", adresse: "Nyborg" }) === true);
 tjek("villavej er ikke statsvej", erStatsvej({ titel: "Uheld", adresse: "Byvej 12, Aarhus" }) === false);
+tjek("Motorvejsvej er ikke statsvej", erStatsvej({ titel: "Uheld", adresse: "Motorvejsvej 4, Aarhus" }) === false);
+tjek("tom fil lukker ikke", maaLukke(0, 4) === false);
+tjek("halveret fil lukker ikke", maaLukke(1, 4) === false);
+tjek("hel fil må lukke", maaLukke(3, 4) === true);
 tjek("statsvej uden Datex-dækning", dækketAfDatex({ id: "a", status: "ny", kategori: "Trafik", lat: 55.31, lon: 10.81, titel: "Havareret – E20", adresse: "Nyborg", tekst: "E20" }, []) === false);
 
-function findXml() {
-  const rødder = [
-    join(homedir(), "Downloads"),
-    join(homedir(), "Desktop"),
-    join(homedir(), "Skrivebord"),
-    "C:\\Users\\hvide\\.cursor\\probable-robot",
-    "C:\\Users\\hvide\\.grok",
-  ];
-  const fund = [];
-  for (const rod of rødder) {
-    if (fund.length) break;
-    if (!existsSync(rod)) continue;
-    const stak = [[rod, 0]];
-    while (stak.length && !fund.length) {
-      const [mappe, dybde] = stak.pop();
-      let navne;
-      try { navne = readdirSync(mappe); } catch { continue; }
-      for (const navn of navne) {
-        if (navn === "node_modules" || navn === ".git") continue;
-        const sti = join(mappe, navn);
-        let st;
-        try { st = statSync(sti); } catch { continue; }
-        if (st.isDirectory()) {
-          if (dybde < 4) stak.push([sti, dybde + 1]);
-          continue;
-        }
-        if (/datex|snapshot|traffic\+events/i.test(navn) && navn.endsWith(".xml")) fund.push(sti);
-      }
-    }
-  }
-  return fund;
-}
+const filSti = join(dirname(fileURLToPath(import.meta.url)), "testdata", "snapshot.xml");
+const xml = readFileSync(filSti, "utf8");
+const fil = parseFil(xml, new Date("2026-12-15T17:43:30Z"));
+tjek("filen er Datex II", fil.ok === true);
+tjek("tre hændelser", fil.situationer.length === 3);
+tjek("havareret køretøj på Kalundborgmotorvejen", fil.situationer.some((s) => /Havareret køretøj/.test(s.titel) && /Kalundborgmotorvejen/.test(s.titel)));
+tjek("tabt gods på Køge Bugt", fil.situationer.some((s) => /Tabt gods/.test(s.titel) && /Køge Bugt/.test(s.titel)));
+tjek("køretøj i brand på Vestmotorvejen", fil.situationer.some((s) => /Køretøj i brand/.test(s.titel) && /Vestmotorvejen/.test(s.titel)));
+tjek("teksten er på dansk", fil.situationer.every((s) => /Kilde: Vejdirektoratet/.test(s.tekst) && !/&lt;|&amp;/.test(s.adresse)));
+tjek("ingen er ophørt i det snapshot", fil.situationer.every((s) => s.slut === false && s.kategori === "Trafik"));
+tjek("koordinater ligger i Danmark", fil.situationer.every((s) => s.lat > 54 && s.lat < 58 && s.lon > 8 && s.lon < 13));
 
-const filer = findXml();
-if (!filer.length) {
-  console.error("FEJL: fandt ingen Datex-fil i Downloads, på skrivebordet, i probable-robot eller under .grok");
-  fejl++;
+const kilde = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.ts"), "utf8");
+tjek("luk-variablen skygger ikke funktionen luk", !/\bconst luk\b/.test(kilde) && /\bawait luk\(/.test(kilde));
+const opret = kilde.slice(kilde.indexOf("async function opretEllerKnyt"), kilde.indexOf("async function hent()"));
+tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf("await log("));
+const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("// Efter et lykkedes Datex-kald"));
+tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
+
+const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
+if (deno.error && deno.error.code === "ENOENT") {
+  tjek("deno check index.ts", false);
+  console.error("deno mangler, så typetjekket kan ikke køre");
 } else {
-  const xml = readFileSync(filer[0], "utf8");
-  const fil = parseFil(xml, new Date("2026-12-15T17:43:30Z"));
-  console.log("fil", filer[0]);
-  tjek("filen er Datex II", fil.ok === true);
-  tjek("tre hændelser", fil.situationer.length === 3);
-  const titler = fil.situationer.map((s) => s.titel).join(" | ");
-  console.log("titler", titler);
-  tjek("havareret køretøj på Kalundborgmotorvejen", fil.situationer.some((s) => /Havareret køretøj/.test(s.titel) && /Kalundborgmotorvejen/.test(s.titel)));
-  tjek("tabt gods på Køge Bugt", fil.situationer.some((s) => /Tabt gods/.test(s.titel) && /Køge Bugt/.test(s.titel)));
-  tjek("køretøj i brand på Vestmotorvejen", fil.situationer.some((s) => /Køretøj i brand/.test(s.titel) && /Vestmotorvejen/.test(s.titel)));
-  tjek("teksten er på dansk", fil.situationer.every((s) => /Kilde: Vejdirektoratet/.test(s.tekst) && !/&lt;|&amp;/.test(s.adresse)));
-  tjek("ingen er ophørt i det snapshot", fil.situationer.every((s) => s.slut === false && s.kategori === "Trafik"));
-  tjek("koordinater ligger i Danmark", fil.situationer.every((s) => s.lat > 54 && s.lat < 58 && s.lon > 8 && s.lon < 13));
+  tjek("deno check index.ts", deno.status === 0);
+  if (deno.status !== 0) console.error(deno.stderr || deno.stdout);
 }
 
 console.log(fejl ? `\n${fejl} fejl` : "\nAlt OK");
