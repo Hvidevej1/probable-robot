@@ -77,6 +77,13 @@ async function alleVdUheld(kunÅbne: boolean) {
   return rækker;
 }
 
+async function frigørFotograf(haendelseId: string, nu: string) {
+  const { error } = await db.from("profiles").update({
+    haendelse_id: null, status: "ledig", status_tid: nu,
+  }).eq("haendelse_id", haendelseId);
+  if (error) throw new Error(error.message);
+}
+
 async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!haendelseId) return false;
   const nu = new Date().toISOString();
@@ -85,10 +92,7 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) return false;
   const { error: lukFejl } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id);
   if (lukFejl) throw new Error(lukFejl.message);
-  const { error: fotoFejl } = await db.from("profiles").update({
-    haendelse_id: null, status: "ledig", status_tid: nu,
-  }).eq("haendelse_id", h.id);
-  if (fotoFejl) throw new Error(fotoFejl.message);
+  await frigørFotograf(h.id, nu);
   await log(h.id, handling);
   return true;
 }
@@ -101,6 +105,8 @@ async function luk(haendelseId: string | null, situationId: string) {
       const { data: h, error } = await db.from("haendelser").select("status").eq("id", haendelseId).maybeSingle();
       if (error) throw new Error(error.message);
       if (h && ["ny", "taget", "ankommet"].includes(h.status)) return;
+      // En tidligere kørsel kan have lukket hændelsen og derefter fejlet, før fotografen blev frigjort.
+      if (h?.status === "afsluttet") await frigørFotograf(haendelseId, nu);
     }
   }
   const { error: koblingFejl } = await db.from("vd_uheld").update({ lukket_tid: nu }).eq("situation_id", situationId);
@@ -151,6 +157,7 @@ async function opretEllerKnyt(s: {
   const match = findEksisterende(s, aktive ?? []);
   if (match?.flertydig) return "flertydig";
   let haendelseId = match?.id ?? null;
+  let oprettet = false;
   if (match) {
     const felter: Record<string, unknown> = {};
     if (s.kommentar && !String(match.tekst || "").includes(s.kommentar)) {
@@ -158,7 +165,6 @@ async function opretEllerKnyt(s: {
     }
     if (match.lat == null && s.lat != null) { felter.lat = s.lat; felter.lon = s.lon; felter.cirka = false; }
     if (Object.keys(felter).length) await db.from("haendelser").update(felter).eq("id", match.id);
-    await log(match.id, "ekstra melding fra Vejdirektoratet");
   } else {
     const række = {
       titel: s.titel, tekst: s.tekst, adresse: s.adresse, kategori: s.kategori, prioritet: s.prioritet,
@@ -172,13 +178,17 @@ async function opretEllerKnyt(s: {
       haendelseId = eks?.id ?? null;
     } else {
       haendelseId = data.id;
-      await log(data.id, "ny hændelse fra Vejdirektoratet");
+      oprettet = true;
     }
   }
   if (!haendelseId) return "uden-hændelse";
-  await db.from("vd_uheld").upsert({
+  // Koblingen gemmes før loggen. Ellers kan en logfejl efterlade en hændelse, som Datex ikke kan lukke.
+  const { error: koblingFejl } = await db.from("vd_uheld").upsert({
     situation_id: s.id, haendelse_id: haendelseId, set_sidst: new Date().toISOString(), lukket_tid: null,
   });
+  if (koblingFejl) throw new Error(koblingFejl.message);
+  if (match) await log(match.id, "ekstra melding fra Vejdirektoratet");
+  else if (oprettet) await log(haendelseId, "ny hændelse fra Vejdirektoratet");
   return match ? "knyttet" : "ny";
 }
 
