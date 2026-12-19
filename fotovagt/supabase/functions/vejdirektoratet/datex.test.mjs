@@ -80,10 +80,11 @@ const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("/
 tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
 const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
 tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
-tjek("fotograf frigøres først når lukningen er sket", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørFotograf"));
+tjek("fotograf frigøres før lukningen, så opgaven ikke kan slippes tilbage", lukHaendelseFn.indexOf("await frigørFotograf") < lukHaendelseFn.indexOf('status: "afsluttet"'));
+tjek("fejlet lukning giver fotografen opgaven igen", /gendanFotograf/.test(lukHaendelseFn));
 const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
 tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
-tjek("hængende fotograf rettes også når lukning springes over", /await retHaengendeFotografer\(\)/.test(kilde) && kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("const skalLukke"));
+tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
 tjek("sidst_antal gemmes kun når lukning er tilladt", /if \(harAntal && skalLukke && antal > 0\) gemt\.sidst_antal = antal;/.test(kilde));
 tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
 
@@ -99,29 +100,29 @@ tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.
 const hel = gemtAntal(100, 80);
 tjek("hel fil gemmer det nye antal", hel.skalLukke === true && hel.sidst === 80);
 
-// Mock-db: fejler lukningen, bliver fotografen på den åbne hændelse. Fejler frigørelsen efter lukning, retter næste kørsel det.
+// Mock-db: fotografen frigøres før lukningen. Fejler lukningen, får fotografen opgaven igen.
 async function lukMedMock(db) {
   const h = db.haendelse;
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) {
     if (h?.status === "afsluttet" && db.fotograf.haendelse_id === h.id) db.fotograf = { haendelse_id: null, status: "ledig" };
     return false;
   }
-  if (db.fejlVedLuk) throw new Error("luk fejlede");
-  h.status = "afsluttet";
-  if (db.fejlVedFrigør) throw new Error("frigør fejlede");
   db.fotograf = { haendelse_id: null, status: "ledig" };
+  if (db.fejlVedLuk) {
+    if (["taget", "ankommet"].includes(h.status) && db.fotograf.haendelse_id == null) db.fotograf = { haendelse_id: h.id, status: "ude" };
+    throw new Error("luk fejlede");
+  }
+  h.status = "afsluttet";
   return true;
 }
 const mock = { haendelse: { id: "h1", status: "taget" }, fotograf: { haendelse_id: "h1", status: "ude" }, fejlVedLuk: true };
 let lukFejl = false;
 try { await lukMedMock(mock); } catch { lukFejl = true; }
-tjek("fejl ved lukning lader både hændelse og fotograf være", lukFejl && mock.fotograf.haendelse_id === "h1" && mock.haendelse.status === "taget");
+tjek("fejl ved lukning giver fotografen opgaven igen", lukFejl && mock.fotograf.haendelse_id === "h1" && mock.haendelse.status === "taget");
 mock.fejlVedLuk = false;
-mock.fejlVedFrigør = true;
-let frigørFejl = false;
-try { await lukMedMock(mock); } catch { frigørFejl = true; }
-tjek("lukket hændelse med hængende fotograf", frigørFejl && mock.haendelse.status === "afsluttet" && mock.fotograf.haendelse_id === "h1");
-mock.fejlVedFrigør = false;
+await lukMedMock(mock);
+tjek("lykket lukning efterlader fotografen ledig", mock.haendelse.status === "afsluttet" && mock.fotograf.haendelse_id === null);
+mock.fotograf = { haendelse_id: "h1", status: "ude" };
 await lukMedMock(mock);
 tjek("næste kørsel retter en fotograf der hænger på en lukket hændelse", mock.fotograf.haendelse_id === null && mock.fotograf.status === "ledig");
 

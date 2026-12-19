@@ -77,11 +77,27 @@ async function alleVdUheld(kunÅbne: boolean) {
   return rækker;
 }
 
-async function frigørFotograf(haendelseId: string, nu: string) {
-  const { error } = await db.from("profiles").update({
+async function frigørFotograf(haendelseId: string, nu: string, fotoId?: string | null) {
+  let q = db.from("profiles").update({
     haendelse_id: null, status: "ledig", status_tid: nu,
   }).eq("haendelse_id", haendelseId);
+  if (fotoId) q = q.eq("id", fotoId);
+  const { error } = await q;
   if (error) throw new Error(error.message);
+}
+
+// Hvis lukningen ikke sker, skal den fotograf, vi lige har frigjort, have opgaven igen.
+// Kun hvis hændelsen stadig er åben, stadig peger på samme fotograf, og fotografen er ledig.
+async function gendanFotograf(fotoId: string, haendelseId: string, nu: string) {
+  const { data: h, error } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!h || h.taget_af !== fotoId || !["taget", "ankommet"].includes(h.status)) return;
+  const { error: retFejl } = await db.from("profiles").update({
+    haendelse_id: haendelseId,
+    status: h.status === "ankommet" ? "ankommet" : "optaget",
+    status_tid: nu,
+  }).eq("id", fotoId).is("haendelse_id", null);
+  if (retFejl) throw new Error(retFejl.message);
 }
 
 // Fotografer, der stadig peger på en lukket hændelse, frigøres ved hver kørsel.
@@ -105,14 +121,23 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
   const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status,taget_af").eq("id", haendelseId).maybeSingle();
   if (læsFejl) throw new Error(læsFejl.message);
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) return false;
-  // Luk kun, hvis status og fotograf er de samme som ved læsningen. Ellers kan en ny tildeling blive lukket med.
-  let lukQuery = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id).eq("status", h.status);
-  lukQuery = h.taget_af ? lukQuery.eq("taget_af", h.taget_af) : lukQuery.is("taget_af", null);
-  const { data: ændret, error: lukFejl } = await lukQuery.select("id");
-  if (lukFejl) throw new Error(lukFejl.message);
-  if (!ændret?.length) return false;
-  // Frigør først, når lukningen er sket. Fejler frigørelsen, retter retHaengendeFotografer det ved næste kørsel.
-  await frigørFotograf(h.id, nu);
+  // Frigør den nuværende fotograf først. Ellers kan slip_haendelse eller meld_status
+  // nå at åbne hændelsen igen, mens den allerede står som afsluttet.
+  if (h.taget_af) await frigørFotograf(h.id, nu, h.taget_af);
+  try {
+    // Luk kun, hvis status og fotograf er de samme som ved læsningen. Ellers kan en ny tildeling blive lukket med.
+    let lukQuery = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id).eq("status", h.status);
+    lukQuery = h.taget_af ? lukQuery.eq("taget_af", h.taget_af) : lukQuery.is("taget_af", null);
+    const { data: ændret, error: lukFejl } = await lukQuery.select("id");
+    if (lukFejl) throw new Error(lukFejl.message);
+    if (!ændret?.length) {
+      if (h.taget_af) await gendanFotograf(h.taget_af, h.id, nu);
+      return false;
+    }
+  } catch (e) {
+    if (h.taget_af) await gendanFotograf(h.taget_af, h.id, nu);
+    throw e;
+  }
   await log(h.id, handling);
   return true;
 }
@@ -226,6 +251,8 @@ async function opretEllerKnyt(s: {
 }
 
 async function hent() {
+  // Ret hængende fotografer, før feedet hentes. En nede eller ugyldig fil må ikke lade dem stå.
+  await retHaengendeFotografer();
   let status: { sidst_ok?: string | null; sidst_antal?: number | null } | null = null;
   let harAntal = true;
   const medAntal = await db.from("vd_status").select("sidst_ok,sidst_antal").eq("id", 1).maybeSingle();
@@ -264,7 +291,6 @@ async function hent() {
     return { ok: false, fejl: fil.fejl };
   }
   const situationer = fil.situationer ?? [];
-  await retHaengendeFotografer();
   let nye = 0, knyttet = 0, lukket = 0;
   for (const s of situationer.filter((x) => !x.slut)) {
     const resultat = await opretEllerKnyt(s);
