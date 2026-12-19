@@ -97,11 +97,13 @@ export function parseFil(xml, nu = new Date()) {
   const tekst = String(xml || "");
   if (!/SituationPublication/.test(tekst)) return { ok: false, fejl: "Ikke en Datex II SituationPublication" };
   const situationer = [];
+  const ids = [];
   for (const s of tekst.matchAll(/<(?:[\w]+:)?situation\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:[\w]+:)?situation>/gi)) {
+    ids.push(s[1]);
     const h = læsSituation(s[1], s[2], nu);
     if (h) situationer.push(h);
   }
-  return { ok: true, situationer };
+  return { ok: true, situationer, ids };
 }
 
 function læsSituation(id, krop, nu) {
@@ -164,6 +166,19 @@ export function dækketAfDatex(h, situationer) {
     if (s.slut) continue;
     const m = findEksisterende(s, [h]);
     if (m && !m.flertydig && m.id === h.id) return true;
+  }
+  return false;
+}
+
+// Et usikkert match må ikke lukke hændelsen. Tæt på, eller samme vej uden koordinater, tæller som stadig meldt.
+export function muligDatex(h, situationer) {
+  if (dækketAfDatex(h, situationer)) return true;
+  for (const s of situationer || []) {
+    if (s.slut) continue;
+    const d = afstandKm(s, h);
+    if (d != null && d < 2) return true;
+    const sammeVej = !!(s.vej && vejNøgle(`${h.titel} ${h.adresse} ${h.tekst}`) === s.vej);
+    if (d == null && sammeVej) return true;
   }
   return false;
 }

@@ -476,9 +476,20 @@ const FÆRDIG = /færdige (?:med [a-zæøå ]+ )?på (?:uhelds|ulykkes|gerningss
 // "Uheldet er ophørt" lukker den matchende hændelse. "Forventes ophørt kl. …" og "ikke ophørt" gør ikke.
 export function erOphoert(...tekster) {
   const s = tekster.filter(Boolean).join('\n')
-    .replace(/forvent(?:es|et)\s+(?:at\s+)?ophør\w*[^.!\n]*/gi, ' ')
+    .replace(/forvent\w*\s+(?:at\s+(?:være\s+)?)?ophør\w*/gi, ' ')
     .replace(/(?:endnu\s+)?ikke\s+ophørt/gi, ' ');
   return /(?:^|[^\p{L}\p{N}])ophørt(?:$|[^\p{L}\p{N}])/iu.test(s);
+}
+
+// Ophør må kun lukke, når stedet er det samme. Cirka-adresser og løse match lukker ikke.
+export function præcistMatch(ny, gammel) {
+  if (!ny || !gammel || ny.cirka || gammel.cirka) return false;
+  const a = String(ny.adresse || '').trim().toLowerCase();
+  const b = String(gammel.adresse || '').trim().toLowerCase();
+  if (a && a === b && /\d/.test(a)) return true;
+  if (ny.lat == null || gammel.lat == null || ny.lon == null || gammel.lon == null) return false;
+  const km = Math.hypot((ny.lat - gammel.lat) * 111, (ny.lon - gammel.lon) * 111 * Math.cos(gammel.lat * Math.PI / 180));
+  return km < 0.3;
 }
 const klokkenDK = () => new Intl.DateTimeFormat('da-DK', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Copenhagen' }).format(new Date());
 
@@ -542,12 +553,7 @@ export function flet(h, ny, app) {
     const liste = (h.nyheder || []).length ? h.nyheder : (erNyhedslink(h.url) ? [{ url: h.url, titel: h.titel, tid: h.oprettet }] : []);
     felter.nyheder = [...liste, { url: ny.url, titel: ny.titel, tid: new Date().toISOString() }].slice(-20);
   }
-  // Ophør matcher en hændelse, der allerede står i listen: den lukkes, så den forsvinder fra fotografens aktive liste.
-  // Kontoret beholder den som afsluttet og kan gemme den. Andre Pushover-beskeder ændrer ikke status.
-  if (ny.ophoert && ['ny', 'taget', 'ankommet'].includes(h.status)) {
-    felter.status = 'afsluttet';
-    felter.afsluttet_tid = new Date().toISOString();
-  }
+  // Ophør lukkes ikke her. Kalderen lukker kun ved præcist match og frigør fotografen.
   return felter;
 }
 

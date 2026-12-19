@@ -13,7 +13,7 @@
 // Den kan også sættes som FOTOVAGT_SECRET under Edge Functions -> Secrets.
 // "Verify JWT" skal være slået FRA for denne funktion (den tjekker selv login og hemmelighed).
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { findKoordinater, findMatch, flet, geokod, parseBesked, pressemeddelelseNr, række, skalIgnoreres, skalSlåsOp } from "./parse.js";
+import { findKoordinater, findMatch, flet, geokod, parseBesked, præcistMatch, pressemeddelelseNr, række, skalIgnoreres, skalSlåsOp } from "./parse.js";
 
 const API = "https://api.pushover.net/1";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -102,13 +102,6 @@ async function hentKendteVeje() {
 
 // "Uheldet er ophørt" lukker den matchende hændelse. "Forventes ophørt" og "ikke ophørt" gør ikke.
 // Findes der ingen hændelse at lukke, oprettes der intet (fotografen skal ikke se et ophørt uheld som nyt).
-function erOphoert(titel: string, tekst: string): boolean {
-  const s = `${titel || ""}\n${tekst || ""}`
-    .replace(/forvent\w*\s+(?:at\s+(?:være\s+)?)?ophørt/gi, " ")
-    .replace(/(?:endnu\s+)?ikke\s+ophørt/gi, " ");
-  return /(?:^|[^\p{L}\p{N}])ophørt(?:$|[^\p{L}\p{N}])/iu.test(s);
-}
-
 async function indsaet(b: Indgang, kilde: string, eksternId: string | null, ignorer: string[] = []) {
   const h = parseBesked({ ...b, kendteVeje: await hentKendteVeje() });
   if (skalIgnoreres(h, ignorer)) {
@@ -117,14 +110,14 @@ async function indsaet(b: Indgang, kilde: string, eksternId: string | null, igno
     await db.from("ignorerede").insert({ app: b.app || kilde, titel: h.titel, grund: egen ? `kontorets liste: "${egen}"` : h.helikopter ? "lægehelikopter ved hospital" : "radioprøve/test" });
     return { ...h, ignoreret: true };
   }
-  const ophoert = erOphoert(h.titel, h.tekst);
+  const ophoert = !!h.ophoert;
   const aktive = await nyligeAktive(h);
   let match = findMatch(h, aktive);
   if (!match) {
     await placér(h);
     match = findMatch(h, aktive);
-  } else if (match.cirka || match.lat == null) {
-    await placér(h); // den eksisterende har kun en cirka-placering: måske kan denne besked gøre den præcis
+  } else if (match.cirka || match.lat == null || (ophoert && h.lat == null)) {
+    await placér(h); // cirka-placering, eller ophør uden koordinater: slå stedet op før vi afgør match
   }
   if (match) {
     const felter = flet(match, h, b.app);
@@ -133,12 +126,7 @@ async function indsaet(b: Indgang, kilde: string, eksternId: string | null, igno
       if (pos) { felter.lat = pos.lat; felter.lon = pos.lon; }
     }
     const aktivStatus = ["ny", "taget", "ankommet"].includes(match.status);
-    const sammeAdresse = String(h.adresse || "").trim().toLowerCase() === String(match.adresse || "").trim().toLowerCase()
-      && /\d/.test(String(h.adresse || ""));
-    const afstand = h.lat != null && match.lat != null
-      ? Math.hypot((h.lat - match.lat) * 111, (h.lon - match.lon) * 111 * Math.cos(match.lat * Math.PI / 180))
-      : null;
-    const præcist = !h.cirka && !match.cirka && (sammeAdresse || (afstand != null && afstand < 0.3));
+    const præcist = præcistMatch(h, match);
     if (ophoert && !præcist) {
       await db.from("ignorerede").insert({ app: b.app || kilde, titel: h.titel, grund: "ophørt uheld uden præcist match" });
       return { ...h, ignoreret: true };

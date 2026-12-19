@@ -11,7 +11,7 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { dækketAfDatex, erStatsvej, findEksisterende, parseFil } from "./datex.js";
+import { erStatsvej, findEksisterende, muligDatex, parseFil } from "./datex.js";
 
 // Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
 // lukkes, bare fordi den ikke står i Datex-filen endnu.
@@ -95,7 +95,7 @@ async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
   for (const h of aktive ?? []) {
     if (!erStatsvej(h)) continue;
     if (nu - new Date(h.oprettet).getTime() < STATSVEJ_GRACE_MS) continue;
-    if (dækketAfDatex(h, situationer)) continue;
+    if (muligDatex(h, situationer)) continue;
     if (await lukHaendelse(h.id, "lukket: ingen melding hos Vejdirektoratet (statsvej)")) lukket++;
   }
   return lukket;
@@ -105,9 +105,21 @@ async function opretEllerKnyt(s: {
   id: string; titel: string; tekst: string; adresse: string; kategori: string; prioritet: number;
   lat: number | null; lon: number | null; kommentar: string; vej: string; gade: string;
 }) {
-  const { data: kendt } = await db.from("vd_uheld").select("situation_id,lukket_tid").eq("situation_id", s.id).maybeSingle();
+  const { data: kendt } = await db.from("vd_uheld").select("situation_id,haendelse_id,lukket_tid").eq("situation_id", s.id).maybeSingle();
   if (kendt) {
-    if (!kendt.lukket_tid) await db.from("vd_uheld").update({ set_sidst: new Date().toISOString() }).eq("situation_id", s.id);
+    const nu = new Date().toISOString();
+    if (kendt.lukket_tid) {
+      await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
+      if (kendt.haendelse_id) {
+        const { data: h } = await db.from("haendelser").select("id,status").eq("id", kendt.haendelse_id).maybeSingle();
+        if (h?.status === "afsluttet") {
+          await db.from("haendelser").update({ status: "ny", afsluttet_tid: null }).eq("id", h.id);
+          await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
+        }
+      }
+    } else {
+      await db.from("vd_uheld").update({ set_sidst: nu }).eq("situation_id", s.id);
+    }
     return "kendt";
   }
   const siden = new Date(Date.now() - 6 * 3600e3).toISOString();
@@ -166,7 +178,7 @@ async function hent() {
     return { ok: false, fejl: fil.fejl };
   }
   let nye = 0, knyttet = 0, lukket = 0;
-  const setIFilen = new Set(fil.situationer.map((s) => s.id));
+  const setIFilen = new Set(fil.ids ?? fil.situationer.map((s) => s.id));
   for (const s of fil.situationer.filter((x) => !x.slut)) {
     const resultat = await opretEllerKnyt(s);
     if (resultat === "ny") nye++;

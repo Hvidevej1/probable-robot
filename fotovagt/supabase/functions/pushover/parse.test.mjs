@@ -124,8 +124,10 @@ tjek('"Færdselsuheld på Randersvej" og "Færdselsuheld E45" ved Vejle holdes a
 tjek('Politiets "færdige på uheldsstedet" markeres med ✅ (opgaven lukkes ikke)', (() => { const f = flet(aktiv(P.politiRandersvej), P.politiDød, 'PF-Upload'); return /✅/.test(f.tekst) && !f.status; })());
 const ophoertBesked = parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheld\nE45 fra Randers\nUheldet er ophørt.' });
 tjek('"Uheldet er ophørt" genkendes som ophør', ophoertBesked.ophoert === true);
-tjek('Ophør lukker den matchende hændelse', (() => { const f = flet(aktiv(P.trafikUheld), ophoertBesked, 'Trafik Server'); return f.status === 'afsluttet' && !!f.afsluttet_tid; })());
+tjek('Ophør lukkes ikke af flet alene', (() => { const f = flet(aktiv(P.trafikUheld), ophoertBesked, 'Trafik Server'); return !f.status; })());
 tjek('"Forventes ophørt" lukker ikke hændelsen', !parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheld\nE45\nForventes ophørt kl. 17:45.' }).ophoert);
+tjek('"Forventes at være ophørt" er ikke ophør', !parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheld\nE45\nForventes at være ophørt kl. 17.' }).ophoert);
+tjek('"Forventer ophørt" er ikke ophør', !parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheld\nE45\nForventer ophørt kl. 17.' }).ophoert);
 tjek('"Ikke ophørt" lukker ikke hændelsen', !parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheldet er ikke ophørt.' }).ophoert);
 tjek('Breaking-overskriften gentages ikke i opdateringen', (() => { const f = flet(aktiv(P.politiRandersvej), P.breakingTv2, 'PF-Upload'); return (f.tekst.match(/alt er spærret/g) || []).length === 1; })());
 tjek('Samme ABA på samme adresse 60 min senere lægges ind (forsinket kilde)', findMatch(P.abaMast, [aktiv(P.aba112, 60)]));

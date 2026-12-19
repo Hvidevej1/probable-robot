@@ -1,7 +1,7 @@
 // Datalaget. Med Supabase-nøgler i config.js bruges den fælles database med live-opdatering.
 // Uden nøgler kører DEMO: alt gemmes i browseren, og faner i samme browser opdaterer hinanden,
 // så man kan have "Marken" og "Kontoret" åbne side om side og se det virke.
-import { parseBesked, geokod, findMatch, flet, række, skalIgnoreres } from './supabase/functions/pushover/parse.js';
+import { parseBesked, geokod, findMatch, flet, præcistMatch, række, skalIgnoreres } from './supabase/functions/pushover/parse.js';
 
 const cfg = window.FOTOVAGT_CONFIG || {};
 const cloud = !!(cfg.supabaseUrl && cfg.supabaseAnonKey) && !/[?&]demo\b/.test(location.search);
@@ -960,19 +960,27 @@ async function simulerBesked(title, message, url, app, ignorer = []) {
     if (pos) { h.lat = pos.lat; h.lon = pos.lon; }
     match = findMatch(h, state.haendelser);
   }
-  if (match && (match.cirka || match.lat == null) && h.lat == null && h.adresse) {
-    // den eksisterende mangler en god placering: måske kan denne besked give den
+  if (match && (match.cirka || match.lat == null || (h.ophoert && h.lat == null)) && h.adresse) {
+    // den eksisterende mangler en god placering, eller ophør skal kunne måles præcist
     const pos = await geokod(h.adresse).catch(() => null);
     if (pos) { h.lat = pos.lat; h.lon = pos.lon; }
   }
   if (match) {
+    if (h.ophoert && !præcistMatch(h, match)) return { ...h, ignoreret: true };
     const felter = flet(match, h, app);
     if (felter.adresse && felter.lat === null) {
       const pos = await geokod(felter.adresse).catch(() => null);
       if (pos) { felter.lat = pos.lat; felter.lon = pos.lon; }
     }
+    const luk = h.ophoert && præcistMatch(h, match) && ['ny', 'taget', 'ankommet'].includes(match.status);
+    if (luk) { felter.status = 'afsluttet'; felter.afsluttet_tid = new Date().toISOString(); }
     await backend.ret(match.id, felter);
-    return { ...h, lat: h.lat ?? match.lat, slaaetSammen: match };
+    if (luk) {
+      for (const p of state.profiler.filter(x => x.haendelse_id === match.id)) {
+        await backend.retFotograf(p.id, { haendelse_id: null, status: 'ledig', status_tid: new Date().toISOString() });
+      }
+    }
+    return { ...h, lat: h.lat ?? match.lat, slaaetSammen: match, lukket: !!luk };
   }
   if (h.opfoelgning || h.ophoert) return { ...h, ignoreret: true }; // ophør uden match bliver ikke en ny hændelse
   await backend.opret({ ...række(h), kilde: cloud ? 'manuel' : 'pushover' });
