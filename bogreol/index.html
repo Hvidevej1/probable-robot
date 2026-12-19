@@ -15,7 +15,6 @@
   <meta name="apple-mobile-web-app-title" content="Hyldest">
   <link rel="stylesheet" href="style.css">
   <script src="config.js"></script>
-  <script src="vendor/supabase-js-2.119.0.js"></script>
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -43,6 +42,7 @@
       <img class="login-logo" src="icon.svg" alt="" width="72" height="72">
       <h1>Velkommen</h1>
       <p class="undertekst">Vælg en adgangskode til Hyldest.</p>
+      <label id="ny-kode-nuværende-felt" hidden>Nuværende adgangskode <input name="nuværende" type="password" autocomplete="current-password"></label>
       <label>Ny adgangskode <input name="kode" type="password" autocomplete="new-password" minlength="8" required></label>
       <label>Gentag <input name="kode2" type="password" autocomplete="new-password" minlength="8" required></label>
       <button type="submit" class="knap primaer">Gem og fortsæt</button>

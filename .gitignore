@@ -5,3 +5,11 @@ node_modules/
 # Aldrig persondata i koden
 *.json.bak
 vores-medicin-*.json
+
+bogreol/tjeneste/migrate/*.json
+migrate/*.json
+migrate/filer/
+migrate/migrate-token.txt
+migrate/*.mjs
+bogreol/data/
+.hyldest-*

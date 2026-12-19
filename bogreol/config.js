@@ -1,8 +1,8 @@
-// Hyldest – forbindelse til databasen (Supabase).
-// Står felterne tomme (eller åbnes appen med ?demo i adressen), kører appen i DEMO: alt gemmes kun i browseren.
-// Nøglen her er Supabases offentlige "anon/publishable" nøgle og må gerne stå her – databasens adgangsregler
-// sørger for, at hver bruger kun ser sine egne bøger. Læg ALDRIG "service_role"/"secret"-nøglen her.
+// Hyldest – forbindelse til databasen.
+// service: true = egen tjeneste på samme adresse (ingen Supabase i browseren).
+// Står felterne tomme og service er false (eller ?demo i adressen), kører appen i DEMO.
 window.HYLDEST_CONFIG = {
-  supabaseUrl: 'https://ebpdaxkrquuffagmjgqt.supabase.co',
-  supabaseAnonKey: 'sb_publishable_YqZCBxmpYJYHonw2up5Cig_jtdiaWpw',
+  service: true,
+  supabaseUrl: '',
+  supabaseAnonKey: '',
 };
