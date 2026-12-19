@@ -1,5 +1,6 @@
 // Tester Datex-læseren. Kør: node datex.test.mjs
 // Bruger kun den anonymiserede fil i testdata/. Ingen søgning på en lokal disk.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,6 +71,18 @@ tjek("køretøj i brand på Vestmotorvejen", fil.situationer.some((s) => /Køret
 tjek("teksten er på dansk", fil.situationer.every((s) => /Kilde: Vejdirektoratet/.test(s.tekst) && !/&lt;|&amp;/.test(s.adresse)));
 tjek("ingen er ophørt i det snapshot", fil.situationer.every((s) => s.slut === false && s.kategori === "Trafik"));
 tjek("koordinater ligger i Danmark", fil.situationer.every((s) => s.lat > 54 && s.lat < 58 && s.lon > 8 && s.lon < 13));
+
+const kilde = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.ts"), "utf8");
+tjek("luk-variablen skygger ikke funktionen luk", !/\bconst luk\b/.test(kilde) && /\bawait luk\(/.test(kilde));
+
+const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
+if (deno.error && deno.error.code === "ENOENT") {
+  tjek("deno check index.ts", false);
+  console.error("deno mangler, så typetjekket kan ikke køre");
+} else {
+  tjek("deno check index.ts", deno.status === 0);
+  if (deno.status !== 0) console.error(deno.stderr || deno.stdout);
+}
 
 console.log(fejl ? `\n${fejl} fejl` : "\nAlt OK");
 process.exit(fejl ? 1 : 0);

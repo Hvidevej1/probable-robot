@@ -59,7 +59,8 @@ async function hentXml() {
 }
 
 async function log(haendelseId: string, handling: string) {
-  await db.from("logbog").insert({ haendelse_id: haendelseId, handling });
+  const { error } = await db.from("logbog").insert({ haendelse_id: haendelseId, handling });
+  if (error) throw new Error(error.message);
 }
 
 // Supabase giver højst 1000 rækker pr. kald. Hent resten, så ingen kobling mangler.
@@ -79,20 +80,31 @@ async function alleVdUheld(kunÅbne: boolean) {
 async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!haendelseId) return false;
   const nu = new Date().toISOString();
-  const { data: h } = await db.from("haendelser").select("id,status").eq("id", haendelseId).maybeSingle();
+  const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status").eq("id", haendelseId).maybeSingle();
+  if (læsFejl) throw new Error(læsFejl.message);
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) return false;
-  await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id);
-  await db.from("profiles").update({
+  const { error: lukFejl } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id);
+  if (lukFejl) throw new Error(lukFejl.message);
+  const { error: fotoFejl } = await db.from("profiles").update({
     haendelse_id: null, status: "ledig", status_tid: nu,
   }).eq("haendelse_id", h.id);
+  if (fotoFejl) throw new Error(fotoFejl.message);
   await log(h.id, handling);
   return true;
 }
 
 async function luk(haendelseId: string | null, situationId: string) {
   const nu = new Date().toISOString();
-  await lukHaendelse(haendelseId, "lukket: Vejdirektoratet meldte uheldet ophørt");
-  await db.from("vd_uheld").update({ lukket_tid: nu }).eq("situation_id", situationId);
+  if (haendelseId) {
+    const lukket = await lukHaendelse(haendelseId, "lukket: Vejdirektoratet meldte uheldet ophørt");
+    if (!lukket) {
+      const { data: h, error } = await db.from("haendelser").select("status").eq("id", haendelseId).maybeSingle();
+      if (error) throw new Error(error.message);
+      if (h && ["ny", "taget", "ankommet"].includes(h.status)) return;
+    }
+  }
+  const { error: koblingFejl } = await db.from("vd_uheld").update({ lukket_tid: nu }).eq("situation_id", situationId);
+  if (koblingFejl) throw new Error(koblingFejl.message);
 }
 
 // Efter et lykkedes Datex-kald: luk trafik på statsveje, der ikke står i filen.
@@ -202,20 +214,21 @@ async function hent() {
     await db.from("vd_status").upsert({ id: 1, fejl: fil.fejl });
     return { ok: false, fejl: fil.fejl };
   }
+  const situationer = fil.situationer ?? [];
   let nye = 0, knyttet = 0, lukket = 0;
-  const setIFilen = new Set(fil.situationer.map((s) => s.id));
-  for (const s of fil.situationer.filter((x) => !x.slut)) {
+  const setIFilen = new Set(situationer.map((s) => s.id));
+  for (const s of situationer.filter((x) => !x.slut)) {
     const resultat = await opretEllerKnyt(s);
     if (resultat === "ny") nye++;
     if (resultat === "knyttet") knyttet++;
   }
-  const antal = fil.situationer.length;
+  const antal = situationer.length;
   // Uden kolonnen kan sidste antal ikke læses. Så lukkes intet, men nye hændelser oprettes.
-  const luk = harAntal && maaLukke(antal, status?.sidst_antal ?? null);
-  if (luk) {
+  const skalLukke = harAntal && maaLukke(antal, status?.sidst_antal ?? null);
+  if (skalLukke) {
     const åbne = await alleVdUheld(true);
     for (const row of åbne) {
-      const iFilen = fil.situationer.find((s) => s.id === row.situation_id);
+      const iFilen = situationer.find((s) => s.id === row.situation_id);
       if (iFilen && !iFilen.slut) continue;
       if (!iFilen && !setIFilen.has(row.situation_id)) {
         await luk(row.haendelse_id, row.situation_id);
@@ -227,14 +240,14 @@ async function hent() {
         lukket++;
       }
     }
-    lukket += await lukUdenDatex(fil.situationer);
+    lukket += await lukUdenDatex(situationer);
   }
   const gemt: Record<string, unknown> = { id: 1, sidst_ok: new Date().toISOString(), fejl: null };
   // Gem også et lavere antal, når det ikke er 0. Ellers bliver lukning ved med at være spærret efter et reelt fald.
   if (harAntal && antal > 0) gemt.sidst_antal = antal;
   const { error: gemFejl } = await db.from("vd_status").upsert(gemt);
   if (gemFejl) throw new Error(gemFejl.message);
-  return { ok: true, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !luk };
+  return { ok: true, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };
 }
 
 async function hemmeligOk(req: Request) {
@@ -251,6 +264,8 @@ Deno.serve(async (req) => {
   try {
     return json(await hent());
   } catch (e) {
-    return json({ ok: false, fejl: String((e as Error).message ?? e) }, 500);
+    const fejl = String((e as Error).message ?? e).slice(0, 500);
+    await db.from("vd_status").upsert({ id: 1, fejl });
+    return json({ ok: false, fejl }, 500);
   }
 });
