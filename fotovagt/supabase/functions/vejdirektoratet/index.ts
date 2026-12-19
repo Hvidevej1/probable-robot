@@ -65,8 +65,8 @@ async function log(haendelseId: string, handling: string) {
 // Genåbn kun, når det var Datex, der lukkede. En lukning fra kontoret eller fotografen bliver stående.
 async function datexLukkede(haendelseId: string) {
   const { data: logs } = await db.from("logbog").select("handling").eq("haendelse_id", haendelseId).order("tid", { ascending: false }).limit(30);
-  const seneste = (logs ?? []).find((l) => /lukket:|afsluttede opgaven|satte hændelsen til/i.test(l.handling || ""));
-  return !!seneste && /Vejdirektoratet/i.test(seneste.handling || "");
+  const seneste = (logs ?? []).find((l) => /^(lukket automatisk|lukket:|afsluttede opgaven|satte hændelsen til)/i.test(l.handling || ""));
+  return !!seneste && /^(lukket: Vejdirektoratet meldte uheldet ophørt|lukket: ingen melding hos Vejdirektoratet \(statsvej\))$/.test(seneste.handling || "");
 }
 
 async function lukHaendelse(haendelseId: string | null, handling: string) {
