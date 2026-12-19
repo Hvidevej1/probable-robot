@@ -11,7 +11,7 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { dækketAfDatex, erStatsvej, findEksisterende, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, parseFil } from "./datex.js";
 
 // Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
 // lukkes, bare fordi den ikke står i Datex-filen endnu.
@@ -85,18 +85,27 @@ async function luk(haendelseId: string | null, situationId: string) {
 // Kun når filen er gyldig. Et fejlende kald lukker ingenting.
 async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
   const siden = new Date(Date.now() - 12 * 3600e3).toISOString();
-  const { data: aktive } = await db.from("haendelser")
-    .select("id,status,kategori,titel,adresse,tekst,lat,lon,oprettet")
-    .in("status", ["ny", "taget", "ankommet"])
+  const { data: egne, error: egneFejl } = await db.from("vd_uheld").select("haendelse_id");
+  if (egneFejl) throw new Error(egneFejl.message);
+  const datexIds = new Set((egne ?? []).map((r) => r.haendelse_id).filter(Boolean));
+  const { data: aktive, error: aktiveFejl } = await db.from("haendelser")
+    .select("id,status,kategori,kilde,titel,adresse,tekst,lat,lon,oprettet")
+    .eq("status", "ny")
     .eq("kategori", "Trafik")
     .gt("oprettet", siden);
+  if (aktiveFejl) throw new Error(aktiveFejl.message);
   let lukket = 0;
   const nu = Date.now();
+  const lukketTid = new Date().toISOString();
   for (const h of aktive ?? []) {
+    if (h.kilde !== "Vejdirektoratet" && !datexIds.has(h.id)) continue;
     if (!erStatsvej(h)) continue;
     if (nu - new Date(h.oprettet).getTime() < STATSVEJ_GRACE_MS) continue;
     if (dækketAfDatex(h, situationer)) continue;
-    if (await lukHaendelse(h.id, "lukket: ingen melding hos Vejdirektoratet (statsvej)")) lukket++;
+    const { error } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: lukketTid }).eq("id", h.id).eq("status", "ny");
+    if (error) throw new Error(error.message);
+    await log(h.id, "lukket: ingen melding hos Vejdirektoratet (statsvej)");
+    lukket++;
   }
   return lukket;
 }
@@ -148,7 +157,8 @@ async function opretEllerKnyt(s: {
 }
 
 async function hent() {
-  const { data: status } = await db.from("vd_status").select("sidst_ok").eq("id", 1).maybeSingle();
+  const { data: status, error: statusFejl } = await db.from("vd_status").select("sidst_ok,sidst_antal").eq("id", 1).maybeSingle();
+  if (statusFejl) return { ok: false, fejl: statusFejl.message };
   if (status?.sidst_ok && Date.now() - new Date(status.sidst_ok).getTime() < 50_000) {
     return { ok: true, sprunget_over: true };
   }
@@ -172,23 +182,31 @@ async function hent() {
     if (resultat === "ny") nye++;
     if (resultat === "knyttet") knyttet++;
   }
-  const { data: åbne } = await db.from("vd_uheld").select("situation_id,haendelse_id").is("lukket_tid", null);
-  for (const row of åbne ?? []) {
-    const iFilen = fil.situationer.find((s) => s.id === row.situation_id);
-    if (iFilen && !iFilen.slut) continue;
-    if (!iFilen && !setIFilen.has(row.situation_id)) {
-      await luk(row.haendelse_id, row.situation_id);
-      lukket++;
-      continue;
+  const antal = fil.situationer.length;
+  const luk = maaLukke(antal, status?.sidst_antal ?? null);
+  if (luk) {
+    const { data: åbne, error: åbneFejl } = await db.from("vd_uheld").select("situation_id,haendelse_id").is("lukket_tid", null);
+    if (åbneFejl) throw new Error(åbneFejl.message);
+    for (const row of åbne ?? []) {
+      const iFilen = fil.situationer.find((s) => s.id === row.situation_id);
+      if (iFilen && !iFilen.slut) continue;
+      if (!iFilen && !setIFilen.has(row.situation_id)) {
+        await luk(row.haendelse_id, row.situation_id);
+        lukket++;
+        continue;
+      }
+      if (iFilen?.slut) {
+        await luk(row.haendelse_id, row.situation_id);
+        lukket++;
+      }
     }
-    if (iFilen?.slut) {
-      await luk(row.haendelse_id, row.situation_id);
-      lukket++;
-    }
+    lukket += await lukUdenDatex(fil.situationer);
   }
-  lukket += await lukUdenDatex(fil.situationer);
-  await db.from("vd_status").upsert({ id: 1, sidst_ok: new Date().toISOString(), fejl: null });
-  return { ok: true, i_filen: fil.situationer.length, nye, knyttet, lukket };
+  const gemt: Record<string, unknown> = { id: 1, sidst_ok: new Date().toISOString(), fejl: null };
+  if (luk) gemt.sidst_antal = antal;
+  const { error: gemFejl } = await db.from("vd_status").upsert(gemt);
+  if (gemFejl) throw new Error(gemFejl.message);
+  return { ok: true, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !luk };
 }
 
 async function hemmeligOk(req: Request) {
