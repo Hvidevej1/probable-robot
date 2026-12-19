@@ -517,17 +517,21 @@ async function createApp(pool, secret) {
               [id],
             );
             await pool.query(`delete from app.users where id = $1`, [id]);
+            if (rows[0].email) await pool.query(`delete from invitationer where email = $1`, [rows[0].email]);
             for (const row of stier.rows) {
-              const others = await pool.query(`select 1 from eboeger where sti = $1 limit 1`, [row.sti]);
-              if (others.rows.length) continue;
-              const full = path.join(DATA, "eboeger", row.sti);
-              if (full.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(full)) fs.unlinkSync(full);
+              try {
+                const others = await pool.query(`select 1 from eboeger where sti = $1 limit 1`, [row.sti]);
+                if (others.rows.length) continue;
+                const full = path.join(DATA, "eboeger", row.sti);
+                if (full.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(full)) fs.unlinkSync(full);
+              } catch (error) {
+                console.error("hyldest ebook cleanup", error.code || error.message);
+              }
             }
             const dir = path.join(DATA, "eboeger", id);
             if (dir.startsWith(path.join(DATA, "eboeger") + path.sep) && fs.existsSync(dir)) {
               try { fs.rmdirSync(dir); } catch { /* mappen bruges stadig af en delt fil */ }
             }
-            if (rows[0].email) await pool.query(`delete from invitationer where email = $1`, [rows[0].email]);
             return json(res, 200, { ok: true });
           }
           if (email) {
