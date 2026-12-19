@@ -78,6 +78,43 @@ const opret = kilde.slice(kilde.indexOf("async function opretEllerKnyt"), kilde.
 tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf("await log("));
 const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("// Efter et lykkedes Datex-kald"));
 tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
+tjek("fotograf frigøres før hændelsen lukkes", kilde.indexOf("await frigørFotograf(h.id, nu)") < kilde.indexOf('status: "afsluttet"'));
+tjek("sidst_antal gemmes kun når lukning er tilladt", /if \(harAntal && skalLukke && antal > 0\) gemt\.sidst_antal = antal;/.test(kilde));
+tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
+
+// Halv fil to gange: antallet gemmes kun, når lukning var tilladt. Ellers ville anden kørsel lukke.
+function gemtAntal(sidst, antal) {
+  const skalLukke = maaLukke(antal, sidst);
+  return { skalLukke, sidst: skalLukke && antal > 0 ? antal : sidst };
+}
+let halv = gemtAntal(100, 10);
+tjek("halv fil første gang lukker ikke", halv.skalLukke === false && halv.sidst === 100);
+halv = gemtAntal(halv.sidst, 10);
+tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.sidst === 100);
+const hel = gemtAntal(100, 80);
+tjek("hel fil gemmer det nye antal", hel.skalLukke === true && hel.sidst === 80);
+
+// Mock-db: lukning fejler efter at fotografen er frigjort. Næste kørsel retter en hængende henvisning.
+async function lukMedMock(db) {
+  const h = db.haendelse;
+  if (!h || !["ny", "taget", "ankommet"].includes(h.status)) {
+    if (h?.status === "afsluttet" && db.fotograf.haendelse_id === h.id) db.fotograf = { haendelse_id: null, status: "ledig" };
+    return false;
+  }
+  db.fotograf = { haendelse_id: null, status: "ledig" };
+  if (db.fejlVedLuk) throw new Error("luk fejlede");
+  h.status = "afsluttet";
+  return true;
+}
+const mock = { haendelse: { id: "h1", status: "taget" }, fotograf: { haendelse_id: "h1", status: "ude" }, fejlVedLuk: true };
+let lukFejl = false;
+try { await lukMedMock(mock); } catch { lukFejl = true; }
+tjek("fejl midt i lukning frigør fotografen og lader hændelsen stå åben", lukFejl && mock.fotograf.haendelse_id === null && mock.haendelse.status === "taget");
+mock.fejlVedLuk = false;
+mock.fotograf = { haendelse_id: "h1", status: "ude" };
+mock.haendelse.status = "afsluttet";
+await lukMedMock(mock);
+tjek("næste kørsel retter en fotograf der hænger på en lukket hændelse", mock.fotograf.haendelse_id === null && mock.fotograf.status === "ledig");
 
 const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
 if (deno.error && deno.error.code === "ENOENT") {
