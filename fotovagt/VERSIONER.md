@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.80 | Samlet udgave: 15.79 med HEMS og nyheder, plus Vejdirektoratets Datex-feed. Trafik på statsveje lukkes, når en gyldig Datex-fil ikke længere har meldingen. En Pushover-besked om ophør lukker kun en hændelse ved præcist match. |
 | 15.79 | HEMS på kortet: kun de 5 rigtige HEMS-baser (Ringsted, Billund, Skive, Saltum, Niebüll) vises. De «Base ved …»-pladser, serveren selv lærer, når en anden helikopter (fx privat eller offshore) holder parkeret i over 3 timer, kom med som ekstra HEMS-ikoner (fx Skads og Herfølge). De bruges stadig i baggrunden til at sortere landinger, men vises ikke længere. |
 | 15.78 | Nyheder: «Ikke aktuel» skjuler artiklen; «På døgnrapport» lægger den som offentlig afsluttet post (uden aktiv opgave). SQL: `nyhed-handlinger.sql`. |
 | 15.77 | Nyheder: «Opret hændelse» direkte fra artiklen i 112-nyhedsfeedet (åbner ret-dialogen). Kobling til eksisterende er stadig der. Hint nævner også JFM Alarm 112 + Avisen.dk. |

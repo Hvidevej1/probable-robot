@@ -133,7 +133,17 @@ async function indsaet(b: Indgang, kilde: string, eksternId: string | null, igno
       if (pos) { felter.lat = pos.lat; felter.lon = pos.lon; }
     }
     const aktivStatus = ["ny", "taget", "ankommet"].includes(match.status);
-    const lukketFordiOphoert = ophoert && aktivStatus;
+    const sammeAdresse = String(h.adresse || "").trim().toLowerCase() === String(match.adresse || "").trim().toLowerCase()
+      && /\d/.test(String(h.adresse || ""));
+    const afstand = h.lat != null && match.lat != null
+      ? Math.hypot((h.lat - match.lat) * 111, (h.lon - match.lon) * 111 * Math.cos(match.lat * Math.PI / 180))
+      : null;
+    const præcist = !h.cirka && !match.cirka && (sammeAdresse || (afstand != null && afstand < 0.3));
+    if (ophoert && !præcist) {
+      await db.from("ignorerede").insert({ app: b.app || kilde, titel: h.titel, grund: "ophørt uheld uden præcist match" });
+      return { ...h, ignoreret: true };
+    }
+    const lukketFordiOphoert = ophoert && aktivStatus && præcist;
     if (lukketFordiOphoert) { felter.status = "afsluttet"; felter.afsluttet_tid = new Date().toISOString(); }
     await db.from("haendelser").update(felter).eq("id", match.id);
     if (lukketFordiOphoert) {

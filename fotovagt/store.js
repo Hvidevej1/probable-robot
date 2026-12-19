@@ -921,7 +921,12 @@ function demoBackend() {
       log(id, ja ? 'opgraderede hændelsen til stor hændelse' : 'afviste opgradering');
     }),
     saetStatus: kør((foto, s) => { kontor(); const f = P(foto); Object.assign(f, { status: s, status_tid: nu() }); log(null, `satte ${f.navn} til ${s}`); }),
-    ret: kør((id, felter) => { kontor(); Object.assign(H(id), felter); }),
+    ret: kør((id, felter) => {
+      kontor(); const h = H(id); Object.assign(h, felter);
+      if (felter.status === 'afsluttet' || felter.status === 'annulleret') {
+        db.profiler.filter(p => p.haendelse_id === id).forEach(p => Object.assign(p, { haendelse_id: null, status: 'ledig', status_tid: nu() }));
+      }
+    }),
     retFotograf: kør((id, felter) => { kontor(); Object.assign(P(id), felter); }),
     opret: kør(felter => {
       const h = { id: uid(), oprettet: nu(), kilde: 'manuel', status: 'ny', prioritet: 0, kategori: 'Andet', tilbudKlar: true, ...felter };
@@ -969,7 +974,7 @@ async function simulerBesked(title, message, url, app, ignorer = []) {
     await backend.ret(match.id, felter);
     return { ...h, lat: h.lat ?? match.lat, slaaetSammen: match };
   }
-  if (h.opfoelgning) return { ...h, ignoreret: true };
+  if (h.opfoelgning || h.ophoert) return { ...h, ignoreret: true }; // ophør uden match bliver ikke en ny hændelse
   await backend.opret({ ...række(h), kilde: cloud ? 'manuel' : 'pushover' });
   return h;
 }

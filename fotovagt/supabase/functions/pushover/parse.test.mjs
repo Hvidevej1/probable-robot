@@ -122,6 +122,11 @@ tjek('Breaking fra Aalestrup og Kolding holdes adskilt', !findMatch(P.tvMidtvest
 tjek('Samme Breaking-tekst tilføjes ikke to gange', (() => { const f = flet(aktiv(P.breakingTv2), P.breakingTv2Kort, 'PF-Upload'); return f.tekst === P.breakingTv2.tekst; })());
 tjek('"Færdselsuheld på Randersvej" og "Færdselsuheld E45" ved Vejle holdes adskilt', !findMatch(P.politiRandersvej, [aktiv({ titel: 'Færdselsuheld E45', tekst: 'Trafikuheld E45 ved Vejle', adresse: 'E45 ved Vejle', kategori: 'Trafik', lat: 55.72, lon: 9.5 })]));
 tjek('Politiets "færdige på uheldsstedet" markeres med ✅ (opgaven lukkes ikke)', (() => { const f = flet(aktiv(P.politiRandersvej), P.politiDød, 'PF-Upload'); return /✅/.test(f.tekst) && !f.status; })());
+const ophoertBesked = parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheld\nE45 fra Randers\nUheldet er ophørt.' });
+tjek('"Uheldet er ophørt" genkendes som ophør', ophoertBesked.ophoert === true);
+tjek('Ophør lukker den matchende hændelse', (() => { const f = flet(aktiv(P.trafikUheld), ophoertBesked, 'Trafik Server'); return f.status === 'afsluttet' && !!f.afsluttet_tid; })());
+tjek('"Forventes ophørt" lukker ikke hændelsen', !parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheld\nE45\nForventes ophørt kl. 17:45.' }).ophoert);
+tjek('"Ikke ophørt" lukker ikke hændelsen', !parseBesked({ app: 'Trafik Server', title: 'Trafikmelding', message: 'Uheldet er ikke ophørt.' }).ophoert);
 tjek('Breaking-overskriften gentages ikke i opdateringen', (() => { const f = flet(aktiv(P.politiRandersvej), P.breakingTv2, 'PF-Upload'); return (f.tekst.match(/alt er spærret/g) || []).length === 1; })());
 tjek('Samme ABA på samme adresse 60 min senere lægges ind (forsinket kilde)', findMatch(P.abaMast, [aktiv(P.aba112, 60)]));
 tjek('Gammel hændelse (over 3 timer) bruges ikke', !findMatch(P.abaMast, [aktiv(P.aba112, 200)]));
