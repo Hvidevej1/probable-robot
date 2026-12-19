@@ -62,6 +62,13 @@ async function log(haendelseId: string, handling: string) {
   await db.from("logbog").insert({ haendelse_id: haendelseId, handling });
 }
 
+// Genåbn kun, når det var Datex, der lukkede. En lukning fra kontoret eller fotografen bliver stående.
+async function datexLukkede(haendelseId: string) {
+  const { data: logs } = await db.from("logbog").select("handling").eq("haendelse_id", haendelseId).order("tid", { ascending: false }).limit(30);
+  const seneste = (logs ?? []).find((l) => /lukket:|afsluttede opgaven|satte hændelsen til/i.test(l.handling || ""));
+  return !!seneste && /Vejdirektoratet/i.test(seneste.handling || "");
+}
+
 async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!haendelseId) return false;
   const nu = new Date().toISOString();
@@ -83,7 +90,7 @@ async function luk(haendelseId: string | null, situationId: string) {
 
 // Efter et lykkedes Datex-kald: luk trafik på statsveje, der ikke står i filen.
 // Kun når filen er gyldig. Et fejlende kald lukker ingenting.
-async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
+async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>, beskyttet: Set<string>) {
   const siden = new Date(Date.now() - 12 * 3600e3).toISOString();
   const { data: aktive } = await db.from("haendelser")
     .select("id,status,kategori,titel,adresse,tekst,lat,lon,oprettet")
@@ -95,6 +102,7 @@ async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
   for (const h of aktive ?? []) {
     if (!erStatsvej(h)) continue;
     if (nu - new Date(h.oprettet).getTime() < STATSVEJ_GRACE_MS) continue;
+    if (beskyttet.has(h.id)) continue; // situationen står stadig i filen, også hvis den blev filtreret fra
     if (muligDatex(h, situationer)) continue;
     if (await lukHaendelse(h.id, "lukket: ingen melding hos Vejdirektoratet (statsvej)")) lukket++;
   }
@@ -112,8 +120,13 @@ async function opretEllerKnyt(s: {
       await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
       if (kendt.haendelse_id) {
         const { data: h } = await db.from("haendelser").select("id,status").eq("id", kendt.haendelse_id).maybeSingle();
-        if (h?.status === "afsluttet") {
-          await db.from("haendelser").update({ status: "ny", afsluttet_tid: null }).eq("id", h.id);
+        if (h?.status === "afsluttet" && await datexLukkede(h.id)) {
+          await db.from("haendelser").update({
+            status: "ny", afsluttet_tid: null, taget_af: null, taget_tid: null, ankommet_tid: null,
+          }).eq("id", h.id);
+          await db.from("profiles").update({
+            haendelse_id: null, status: "ledig", status_tid: nu,
+          }).eq("haendelse_id", h.id);
           await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
         }
       }
@@ -185,20 +198,25 @@ async function hent() {
     if (resultat === "knyttet") knyttet++;
   }
   const { data: åbne } = await db.from("vd_uheld").select("situation_id,haendelse_id").is("lukket_tid", null);
+  const beskyttet = new Set<string>();
   for (const row of åbne ?? []) {
     const iFilen = fil.situationer.find((s) => s.id === row.situation_id);
-    if (iFilen && !iFilen.slut) continue;
+    if (iFilen && !iFilen.slut) {
+      if (row.haendelse_id) beskyttet.add(row.haendelse_id);
+      continue;
+    }
     if (!iFilen && !setIFilen.has(row.situation_id)) {
       await luk(row.haendelse_id, row.situation_id);
       lukket++;
       continue;
     }
+    if (!iFilen && setIFilen.has(row.situation_id) && row.haendelse_id) beskyttet.add(row.haendelse_id);
     if (iFilen?.slut) {
       await luk(row.haendelse_id, row.situation_id);
       lukket++;
     }
   }
-  lukket += await lukUdenDatex(fil.situationer);
+  lukket += await lukUdenDatex(fil.situationer, beskyttet);
   await db.from("vd_status").upsert({ id: 1, sidst_ok: new Date().toISOString(), fejl: null });
   return { ok: true, i_filen: fil.situationer.length, nye, knyttet, lukket };
 }
