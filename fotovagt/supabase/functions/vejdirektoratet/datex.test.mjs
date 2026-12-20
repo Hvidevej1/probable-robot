@@ -85,6 +85,8 @@ tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.statu
 tjek("lukning kræver samme tildelingstid", /medTagetTid\(lukQuery, h\.taget_tid/.test(lukHaendelseFn) && /select\("id,status,taget_af,taget_tid"\)/.test(lukHaendelseFn));
 tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
 tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /eq\("status", efter\.status\)/.test(lukHaendelseFn) && /nyTildeling/.test(lukHaendelseFn));
+tjek("ankomst på samme tildeling lukkes igen, selv om fotografen stadig er knyttet", /kunSammeFotograf/.test(lukHaendelseFn) && /knyttet\[0\]\.id === h\.taget_af/.test(lukHaendelseFn));
+tjek("åben samme tildeling lader ikke Datex-koblingen blive lukket", /if \(!ny && !anden\) return false/.test(lukHaendelseFn));
 tjek("lukning frigør kun den fotograf, lukningen gjaldt", /frigørHvisLukningenStadigGælder\(h\.id, nu, h\.taget_af, h\.taget_tid/.test(lukHaendelseFn));
 tjek("samme fotografs nye tildeling frigøres ikke", /sammeTid\(før\.taget_tid, tagetTid\)/.test(kilde) && /gendanFotograf\(fotoId, haendelseId, nu\)/.test(kilde));
 tjek("Datex-loggen skrives før fotografen frigøres", lukHaendelseFn.indexOf("await log(") < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
@@ -205,6 +207,25 @@ const stadigLukket = {
 };
 frigørKunSammeTildeling(stadigLukket, "t1");
 tjek("den oprindelige tildeling frigøres, når lukningen stadig gælder", stadigLukket.fotograf.haendelse_id === null);
+
+// meld_status('ankommet') kan åbne den lukkede hændelse, mens fotografen stadig er knyttet.
+function lukIgenEfterAnkomst(db) {
+  const sammeTid = db.haendelse.taget_tid === db.læstTid;
+  const kunSamme = db.fotograf.haendelse_id === db.haendelse.id && db.fotograf.id === db.haendelse.taget_af;
+  if (db.haendelse.status === "ankommet" && sammeTid && kunSamme) {
+    db.haendelse.status = "afsluttet";
+    db.haendelse.taget_af = null;
+    db.fotograf = { ...db.fotograf, haendelse_id: null, status: "ledig" };
+    return true;
+  }
+  return db.haendelse.status === "afsluttet";
+}
+const ankomst = {
+  læstTid: "t1",
+  haendelse: { id: "h1", status: "ankommet", taget_af: "f1", taget_tid: "t1" },
+  fotograf: { id: "f1", haendelse_id: "h1", status: "ankommet" },
+};
+tjek("ankomst efter lukning lukker hændelsen igen og frigør fotografen", lukIgenEfterAnkomst(ankomst) && ankomst.haendelse.status === "afsluttet" && ankomst.fotograf.haendelse_id === null);
 
 const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
 if (deno.error && deno.error.code === "ENOENT") {

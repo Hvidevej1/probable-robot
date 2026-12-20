@@ -251,7 +251,10 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
     if (kFejl) throw new Error(kFejl.message);
     const samme = !efter.taget_af || efter.taget_af === h.taget_af;
     const nyTildeling = !!efter.taget_tid && !sammeTid(efter.taget_tid, h.taget_tid);
-    if (!knyttet?.length && samme && !nyTildeling) {
+    // meld_status('ankommet') kan sætte den lukkede hændelse tilbage, mens fotografen stadig er knyttet.
+    // Det er samme tildeling, ikke en ny. Luk igen, og frigør bagefter.
+    const kunSammeFotograf = !knyttet?.length || (knyttet.length === 1 && knyttet[0].id === h.taget_af);
+    if (kunSammeFotograf && samme && !nyTildeling) {
       let igen = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu, taget_af: null }).eq("id", h.id).eq("status", efter.status);
       igen = efter.taget_af ? igen.eq("taget_af", efter.taget_af) : igen.is("taget_af", null);
       igen = medTagetTid(igen, efter.taget_tid ?? null);
@@ -259,6 +262,14 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
       if (igenFejl) throw new Error(igenFejl.message);
       if (lukketIgen?.length && h.taget_af) await frigørHvisLukningenStadigGælder(h.id, nu, h.taget_af, h.taget_tid ?? null);
     }
+  }
+  // Står samme tildeling stadig åben, må koblingen ikke lukkes. Næste kørsel prøver igen.
+  const { data: slut, error: slutFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", h.id).maybeSingle();
+  if (slutFejl) throw new Error(slutFejl.message);
+  if (slut && ["ny", "taget", "ankommet"].includes(slut.status)) {
+    const ny = !!slut.taget_tid && !sammeTid(slut.taget_tid, h.taget_tid);
+    const anden = !!slut.taget_af && slut.taget_af !== h.taget_af;
+    if (!ny && !anden) return false;
   }
   return true;
 }
