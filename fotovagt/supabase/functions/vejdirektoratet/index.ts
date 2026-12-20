@@ -109,7 +109,7 @@ async function frigørHvisLukningenStadigGælder(haendelseId: string, nu: string
 
 // Frigørelsen kan ramme en ny tildeling, hvis samme fotograf fik opgaven igen.
 // En log er ikke nok: opgaven kan være sluppet, eller kontoret kan have givet den til en anden.
-// Hvis fejningen satte hændelsen til ny, gendannes den kun, når fotografen stadig peger på den.
+// En hændelse, der står som ny, sættes ikke tilbage. Samme tilstand opstår, mens opgaven slippes.
 async function gendanHvisNyTildeling(fotoId: string, haendelseId: string, nu: string, tagetTid: string | null) {
   const { data: efter, error: efterFejl } = await db.from("haendelser").select("status,taget_af,taget_tid,ankommet_tid").eq("id", haendelseId).maybeSingle();
   if (efterFejl) throw new Error(efterFejl.message);
@@ -117,42 +117,37 @@ async function gendanHvisNyTildeling(fotoId: string, haendelseId: string, nu: st
     await gendanGemtTildeling(fotoId, haendelseId, nu, efter);
     return;
   }
-  await gendanFejetTildeling(fotoId, haendelseId, nu, null);
-}
-
-// tag_haendelse skriver hændelsen før profilen. En anden kørsel kan nå at sætte den til ny.
-// Gendan kun, hvis netop denne fotograf peger på hændelsen, og ingen anden har taget den.
-async function gendanFejetTildeling(fotoId: string, haendelseId: string, nu: string, gemt: { status: string; taget_tid: string | null; ankommet_tid: string | null } | null) {
-  const { data: h, error } = await db.from("haendelser").select("status,taget_af,taget_tid,ankommet_tid").eq("id", haendelseId).maybeSingle();
-  if (error) throw new Error(error.message);
-  if (!h || h.status !== "ny" || h.taget_af) return;
-  const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id,status").eq("id", fotoId).maybeSingle();
-  if (fotoFejl) throw new Error(fotoFejl.message);
-  if (foto?.haendelse_id !== haendelseId) return;
-  const { data: knyttet, error: kFejl } = await db.from("profiles").select("id").eq("haendelse_id", haendelseId);
-  if (kFejl) throw new Error(kFejl.message);
-  if ((knyttet?.length ?? 0) !== 1 || knyttet?.[0]?.id !== fotoId) return;
-  const ankommet = gemt?.status === "ankommet" || foto.status === "ankommet";
-  const { error: retFejl } = await db.from("haendelser").update({
-    status: ankommet ? "ankommet" : "taget",
-    taget_af: fotoId,
-    taget_tid: gemt?.taget_tid ?? nu,
-    ankommet_tid: ankommet ? (gemt?.ankommet_tid ?? nu) : null,
-  }).eq("id", haendelseId).eq("status", "ny").is("taget_af", null);
-  if (retFejl) throw new Error(retFejl.message);
+  await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
 }
 
 // Den gamle fotograf må ikke blive siddende, når hændelsen er givet til en anden.
+// En hændelse, der står som ny, kan være en tagning, fejningen lige har sat tilbage.
+// Den frigøres ikke her. En levende tildeling har status taget eller ankommet.
 async function frigørHvisOpgavenErGivetVidere(fotoId: string, haendelseId: string, nu: string) {
   const { data: h, error } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
   if (error) throw new Error(error.message);
-  if (h && h.taget_af === fotoId && ["taget", "ankommet"].includes(h.status)) return;
+  if (!h || h.status === "ny") return;
+  if (h.taget_af === fotoId && ["taget", "ankommet"].includes(h.status)) return;
   const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
   if (fotoFejl) throw new Error(fotoFejl.message);
-  if (foto?.haendelse_id === haendelseId) await frigørFotograf(haendelseId, nu, fotoId);
+  if (foto?.haendelse_id !== haendelseId) return;
+  // Læs igen. Samme fotograf kan nå at få opgaven, efter første læsning.
+  const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
+  if (igenFejl) throw new Error(igenFejl.message);
+  if (!igen || igen.status === "ny") return;
+  if (igen.taget_af === fotoId && ["taget", "ankommet"].includes(igen.status)) return;
+  await frigørFotograf(haendelseId, nu, fotoId);
 }
 
 async function gendanGemtTildeling(fotoId: string, haendelseId: string, nu: string, gemt: { status: string; taget_tid: string | null; ankommet_tid: string | null }) {
+  // Knyt ikke fotografen igen, før hændelsen stadig viser den tildeling, vi så.
+  // Er opgaven sluppet, står hændelsen som ny, og en ledig fotograf må ikke sættes på.
+  const { data: før, error: førFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
+  if (førFejl) throw new Error(førFejl.message);
+  if (!før || !["taget", "ankommet"].includes(før.status) || før.taget_af !== fotoId || !sammeTid(før.taget_tid, gemt.taget_tid)) {
+    await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
+    return;
+  }
   const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
   if (fotoFejl) throw new Error(fotoFejl.message);
   // Fotografen har en anden opgave. Den nye tildeling må ikke blive stående uden fotograf.
@@ -179,11 +174,6 @@ async function gendanGemtTildeling(fotoId: string, haendelseId: string, nu: stri
   const { data: nuH, error: nuFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
   if (nuFejl) throw new Error(nuFejl.message);
   if (nuH && ["taget", "ankommet"].includes(nuH.status) && nuH.taget_af === fotoId && sammeTid(nuH.taget_tid, gemt.taget_tid)) return;
-  // Fejningen kan have sat den sete tildeling til ny, efter fotografen blev knyttet.
-  if (nuH?.status === "ny" && !nuH.taget_af) {
-    await gendanFejetTildeling(fotoId, haendelseId, nu, gemt);
-    return;
-  }
   await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
 }
 
@@ -278,10 +268,12 @@ async function retHaengendeFotografer() {
     if (hFejl) throw new Error(hFejl.message);
     for (const h of lukkede ?? []) {
       if (h.status === "afsluttet" || h.status === "annulleret") await frigørFotograf(h.id, nu);
-      // Profilen kan være skrevet, efter fejningen satte hændelsen til ny.
+      // En hændelse, der står som ny, sættes ikke tilbage til fotografen.
+      // slip_haendelse og genåbning har samme tilstand, før profilen er ryddet.
+      // Peger fotografen stadig, frigøres vedkommende. Ellers bliver fotografen siddende.
       if (h.status === "ny" && !h.taget_af) {
         const peger = (profiler ?? []).filter((p) => p.haendelse_id === h.id);
-        if (peger.length === 1) await gendanFejetTildeling(peger[0].id, h.id, nu, null);
+        for (const p of peger) await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
       }
     }
   }
