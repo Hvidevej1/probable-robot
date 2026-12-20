@@ -1,0 +1,727 @@
+// Tjeneste til vores-medicin. Browseren taler kun med denne proces.
+// Databasenøgler og sessionshemmeligheden læses fra miljøet og sendes aldrig ud.
+// Forbindelsen til Postgres omgår RLS, så hvert kald tjekker medlem og ejer her.
+
+import http from "node:http";
+import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import webpush from "web-push";
+
+pg.types.setTypeParser(1082, (value) => value);
+pg.types.setTypeParser(1083, (value) => value);
+pg.types.setTypeParser(1266, (value) => value);
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const PUBLIC = new Set([
+  "index.html", "app.js", "store.js", "config.js", "style.css", "tema.js", "ctr.js",
+  "csv.js", "dagens.js", "fmk-hent.js", "sw.js", "manifest.webmanifest",
+  "icon-192.png", "icon-512.png", "apple-touch-icon.png",
+]);
+const DAY = 24 * 60 * 60;
+const MAX_BODY = 1_000_000;
+const MED_COLS = ["id", "name", "strength", "kind", "owner", "status", "runs_out", "note", "created", "updated", "price", "tilskud", "updated_by", "recept_udloeb", "udleveringer", "varenr", "tilskudspris", "pris_opdateret", "billigst_navn", "billigst_varenr", "billigst_pris", "dosering"];
+const PROD_COLS = ["id", "name", "strength", "pack", "price", "varenr", "ean"];
+
+export function token() {
+  return crypto.randomBytes(32).toString("base64url");
+}
+
+export function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  const host = req.headers.host;
+  if (!host) return false;
+  try {
+    const url = new URL(origin);
+    return url.host === host;
+  } catch {
+    return false;
+  }
+}
+
+export function namedProxy(address) {
+  const ip = String(address || "").replace(/^::ffff:/i, "").toLowerCase();
+  if (!ip) return false;
+  const allowed = String(process.env.TRUSTED_PROXIES || "").split(",").map((part) => part.trim().toLowerCase().replace(/^::ffff:/, "")).filter(Boolean);
+  return allowed.includes(ip);
+}
+
+function behindProxy(req) {
+  return process.env.TRUST_PROXY === "1" && namedProxy(req.socket?.remoteAddress);
+}
+
+export function httpsRequest(req) {
+  if (req.socket?.encrypted) return true;
+  if (!behindProxy(req)) return false;
+  const parts = String(req.headers["x-forwarded-proto"] || "").split(",").map((part) => part.trim().toLowerCase()).filter(Boolean);
+  return parts.at(-1) === "https";
+}
+
+export function clientAddress(req) {
+  if (behindProxy(req)) {
+    const parts = String(req.headers["x-forwarded-for"] || "").split(",").map((part) => part.trim()).filter(Boolean);
+    if (parts.length) return parts[parts.length - 1];
+  }
+  return req.socket?.remoteAddress || "";
+}
+
+export function watchPool(pool) {
+  pool.on("error", (error) => {
+    console.error("database", error && error.code ? error.code : "lukket");
+  });
+}
+
+const LOGIN_EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,189}\.[a-z]{2,24}$/;
+const FAILURE_CAP = 200;
+
+export function loginEmail(value) {
+  const email = String(value || "").trim().toLowerCase();
+  return email.length <= 254 && LOGIN_EMAIL.test(email) ? email : "";
+}
+
+export function clientKey(req, secret, email) {
+  const who = String(email || "").trim().toLowerCase();
+  return crypto.createHmac("sha256", secret).update(clientAddress(req) + "\n" + who).digest("hex");
+}
+
+const PUSH_HOSTS = ["fcm.googleapis.com", "updates.push.services.mozilla.com", "web.push.apple.com", "notify.windows.com", "wns.windows.com"];
+
+export function pushEndpoint(value) {
+  if (typeof value !== "string" || value.length > 2000) return false;
+  let url;
+  try { url = new URL(value); } catch { return false; }
+  if (url.protocol !== "https:" || url.username || url.password) return false;
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host.includes(":")) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return false;
+  return PUSH_HOSTS.some((ok) => host === ok || host.endsWith("." + ok));
+}
+
+export function noPack(strength) {
+  return String(strength || "").split(",").map((part) => part.trim())
+    .filter((part) => part && !/\bstk\b|\bpk\b|pakning|\d\s*x\s*\d|\bx\s*\d/i.test(part)).join(", ");
+}
+
+export function reminderBody(row, names) {
+  const pre = row.tekst ? String(row.tekst).slice(0, 80) + ": " : "";
+  const list = (names || []).map((name) => String(name).slice(0, 160)).filter(Boolean);
+  if (row.slags === "doseringsaeske") {
+    return pre + "I dag skal doseringsæsken fyldes." + (list.length ? " Med: " + list.join("; ") + "." : "");
+  }
+  return list.length ? pre + "Husk at tage: " + list.join("; ") + "." : pre + "Husk at tage din medicin.";
+}
+
+export function canSee(me, owner, grants) {
+  if (!me || !owner) return false;
+  if (owner === me) return true;
+  return grants.some((g) => g.owner === owner && g.grantee === me);
+}
+
+export function safeId(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(value);
+}
+
+export function safeUuid(value) {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+export function idList(value) {
+  return Array.isArray(value) && value.length <= 200 && value.every(safeId) ? value : null;
+}
+
+function pick(row, cols) {
+  const out = {};
+  for (const key of cols) if (key in row) out[key] = row[key];
+  return out;
+}
+
+function cookie(req, name) {
+  const raw = req.headers.cookie || "";
+  for (const part of raw.split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) return decodeURIComponent(rest.join("="));
+  }
+  return "";
+}
+
+function send(res, status, body, type, extra = {}) {
+  const headers = {
+    "content-type": type,
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "DENY",
+    "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    ...extra,
+  };
+  res.writeHead(status, headers);
+  res.end(body);
+}
+
+function json(res, status, value, extra) {
+  send(res, status, JSON.stringify(value), "application/json; charset=utf-8", extra);
+}
+
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > MAX_BODY) throw Object.assign(new Error("for stor"), { status: 413 });
+    chunks.push(chunk);
+  }
+  if (!chunks.length) return {};
+  if (!String(req.headers["content-type"] || "").includes("application/json")) {
+    throw Object.assign(new Error("forkert indhold"), { status: 415 });
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("ikke objekt");
+    return value;
+  } catch (error) {
+    if (error.status) throw error;
+    throw Object.assign(new Error("ugyldig json"), { status: 400 });
+  }
+}
+
+export function createApp(pool, secret) {
+  async function setup() {
+    await pool.query(`create schema if not exists app`);
+    await pool.query(`create table if not exists app.sessions (
+      id text primary key,
+      user_id uuid not null,
+      expires timestamptz not null
+    )`);
+    await pool.query(`create table if not exists app.login_failures (
+      key text primary key,
+      n int not null,
+      until timestamptz not null
+    )`);
+  }
+
+  async function userBySession(req) {
+    const sid = cookie(req, "sid");
+    if (!/^[A-Za-z0-9_-]{40,80}$/.test(sid)) return null;
+    const { rows } = await pool.query(
+      `select u.id, u.email::text as email,
+              coalesce(nullif(u.raw_user_meta_data ->> 'name', ''), split_part(u.email::text, '@', 1)) as name
+       from app.sessions s
+       join auth.users u on u.id = s.user_id
+       join public.members m on lower(m.email) = lower(u.email::text)
+       where s.id = $1 and s.expires > now()`,
+      [sid],
+    );
+    return rows[0] || null;
+  }
+
+  async function grantsFor(me) {
+    const { rows } = await pool.query(
+      `select owner::text, grantee::text from public.fuldmagt where owner = $1 or grantee = $1`,
+      [me],
+    );
+    return rows;
+  }
+
+  function sessionCookie(sid, secure) {
+    const flags = [`sid=${encodeURIComponent(sid)}`, "HttpOnly", "SameSite=Strict", "Path=/", `Max-Age=${DAY}`];
+    if (secure) flags.push("Secure");
+    return flags.join("; ");
+  }
+
+  async function roomFor(key) {
+    await pool.query(`delete from app.login_failures where until <= now()`);
+    const count = await pool.query(`select count(*)::int as n from app.login_failures`);
+    const existing = await pool.query(`select 1 from app.login_failures where key = $1`, [key]);
+    return existing.rows.length > 0 || Number(count.rows[0]?.n || 0) < FAILURE_CAP;
+  }
+
+  async function noteFailure(key) {
+    if (!await roomFor(key)) return false;
+    await pool.query(
+      `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
+       on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
+         until = now() + interval '15 minutes'`,
+      [key],
+    );
+    return true;
+  }
+
+  async function login(req, res, body) {
+    if (!httpsRequest(req)) return json(res, 400, { error: "Login kræver en krypteret forbindelse." });
+    const email = loginEmail(body.email);
+    const password = String(body.password || "");
+    if (!email || !password || password.length > 200) return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
+    const key = clientKey(req, secret, email);
+    const ipKey = clientKey(req, secret, "*");
+    const limited = await pool.query(`select key from app.login_failures where key = any($1::text[]) and until > now() and n >= 8`, [[key, ipKey]]);
+    if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+    if (!await roomFor(key) || !await roomFor(ipKey)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+    const found = await pool.query(
+      `select u.id from auth.users u
+       join public.members m on lower(m.email) = lower(u.email::text)
+       where lower(u.email::text) = $1
+         and u.encrypted_password = extensions.crypt($2, u.encrypted_password)`,
+      [email, password],
+    );
+    if (!found.rows.length) {
+      if (!await noteFailure(key) || !await noteFailure(ipKey)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+      return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
+    }
+    await pool.query(`delete from app.login_failures where key = any($1::text[])`, [[key, ipKey]]);
+    const sid = token();
+    await pool.query(`insert into app.sessions (id, user_id, expires) values ($1, $2, now() + interval '24 hours')`, [sid, found.rows[0].id]);
+    return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(sid, true) });
+  }
+
+  async function handler(req, res) {
+    const url = new URL(req.url || "/", "http://lokal");
+    const pathname = decodeURIComponent(url.pathname);
+    if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
+      return send(res, 200, fs.readFileSync(path.join(ROOT, "index.html")), "text/html; charset=utf-8");
+    }
+    if (req.method === "GET" && pathname.startsWith("/vendor/")) {
+      const file = path.normalize(pathname.slice(1));
+      if (!file.startsWith("vendor/") || file.includes("..")) return send(res, 404, "Ikke fundet.\n", "text/plain; charset=utf-8");
+      const full = path.join(ROOT, file);
+      if (!full.startsWith(path.join(ROOT, "vendor") + path.sep) || !fs.existsSync(full)) {
+        return send(res, 404, "Ikke fundet.\n", "text/plain; charset=utf-8");
+      }
+      return send(res, 200, fs.readFileSync(full), file.endsWith(".js") ? "text/javascript; charset=utf-8" : "application/octet-stream");
+    }
+    if (req.method === "GET" && PUBLIC.has(pathname.slice(1).split("?")[0])) {
+      const name = pathname.slice(1);
+      const full = path.join(ROOT, name);
+      const type = name.endsWith(".js") ? "text/javascript; charset=utf-8"
+        : name.endsWith(".css") ? "text/css; charset=utf-8"
+        : name.endsWith(".webmanifest") ? "application/manifest+json"
+        : name.endsWith(".png") ? "image/png" : "text/plain; charset=utf-8";
+      return send(res, 200, fs.readFileSync(full), type);
+    }
+    if (!pathname.startsWith("/api/")) return send(res, 404, "Ikke fundet.\n", "text/plain; charset=utf-8");
+    if (!httpsRequest(req)) return json(res, 400, { error: "Login kræver en krypteret forbindelse." });
+    if (req.method !== "GET" && req.method !== "HEAD" && !sameOrigin(req)) {
+      return json(res, 403, { error: "Afvist." });
+    }
+    let body = {};
+    if (req.method !== "GET" && req.method !== "HEAD") body = await readBody(req);
+    if (req.method === "POST" && pathname === "/api/login") return login(req, res, body);
+    const me = await userBySession(req);
+    if (!me) return json(res, 401, { error: "Log ind." });
+    const grants = await grantsFor(me.id);
+
+    if (req.method === "POST" && pathname === "/api/logout") {
+      await pool.query(`delete from app.sessions where id = $1`, [cookie(req, "sid")]);
+      return json(res, 200, { ok: true }, { "set-cookie": "sid=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure" });
+    }
+    if (req.method === "GET" && pathname === "/api/me") return json(res, 200, { id: me.id, email: me.email, name: me.name });
+    if (req.method === "GET" && pathname === "/api/data") {
+      const [meds, products, settings, ctr, users] = await Promise.all([
+        pool.query(`select * from public.meds where owner = $1 or owner in (select owner from public.fuldmagt where grantee = $1)`, [me.id]),
+        pool.query(`select * from public.products`),
+        pool.query(`select * from public.settings where id = 1`),
+        pool.query(`select * from public.ctr where owner = $1 or owner in (select owner from public.fuldmagt where grantee = $1)`, [me.id]),
+        pool.query(`select u.id::text, coalesce(nullif(u.raw_user_meta_data ->> 'name', ''), split_part(u.email::text, '@', 1)) as name, u.email::text as email
+                    from auth.users u join public.members m on lower(m.email) = lower(u.email::text)`),
+      ]);
+      return json(res, 200, {
+        meds: meds.rows, products: products.rows, settings: settings.rows[0] || null,
+        ctr: ctr.rows, grants, users: users.rows,
+      });
+    }
+    if (req.method === "POST" && pathname === "/api/password") {
+      const current = String(body.current_password || "");
+      const password = String(body.password || "");
+      const key = clientKey(req, secret, me.email);
+      const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
+      if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+      if (!await roomFor(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+      const fail = async () => {
+        if (!await noteFailure(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+        return json(res, 403, { error: "Den nuværende adgangskode er forkert." });
+      };
+      if (!current || current.length > 200) return fail();
+      const ok = await pool.query(
+        `select 1 from auth.users where id = $1 and encrypted_password = extensions.crypt($2, encrypted_password)`,
+        [me.id, current],
+      );
+      if (!ok.rows.length) return fail();
+      if (password.length < 10 || password.length > 200) return json(res, 400, { error: "Adgangskoden skal være mindst 10 tegn." });
+      if (current === password) return json(res, 400, { error: "Den nye adgangskode skal være forskellig fra den gamle." });
+      await pool.query(`delete from app.login_failures where key = $1`, [key]);
+      await pool.query(`update auth.users set encrypted_password = extensions.crypt($2, extensions.gen_salt('bf', 10)), updated_at = now() where id = $1`, [me.id, password]);
+      await pool.query(`delete from app.sessions where user_id = $1 and id <> $2`, [me.id, cookie(req, "sid")]);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/meds") {
+      const row = pick(body, MED_COLS);
+      if (!safeId(row.id) || typeof row.name !== "string" || !row.name.trim() || row.name.length > 200) return json(res, 400, { error: "Ugyldig medicin." });
+      const owner = row.owner || me.id;
+      if (!safeUuid(owner) || !canSee(me.id, owner, grants)) return json(res, 403, { error: "Afvist." });
+      const result = await pool.query(
+        `insert into public.meds (
+           id, name, strength, kind, owner, status, runs_out, note, created, updated, price, tilskud, updated_by,
+           recept_udloeb, udleveringer, varenr, tilskudspris, pris_opdateret, billigst_navn, billigst_varenr, billigst_pris, dosering
+         ) values (
+           $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22
+         )
+         on conflict (id) do update set
+           name = excluded.name, strength = excluded.strength, kind = excluded.kind, owner = excluded.owner,
+           status = excluded.status, runs_out = excluded.runs_out, note = excluded.note, updated = excluded.updated,
+           price = excluded.price, tilskud = excluded.tilskud, updated_by = excluded.updated_by,
+           recept_udloeb = excluded.recept_udloeb, udleveringer = excluded.udleveringer, varenr = excluded.varenr,
+           tilskudspris = excluded.tilskudspris, pris_opdateret = excluded.pris_opdateret,
+           billigst_navn = excluded.billigst_navn, billigst_varenr = excluded.billigst_varenr,
+           billigst_pris = excluded.billigst_pris, dosering = excluded.dosering
+         where (public.meds.owner = $23 or public.meds.owner in (select owner from public.fuldmagt where grantee = $23))
+           and (public.meds.owner = excluded.owner or public.meds.owner = $23)`,
+        [row.id, row.name.trim(), row.strength || null, row.kind || "recept", owner, row.status || "bestil", row.runs_out || null, row.note || null, row.created || new Date().toISOString(), row.updated || new Date().toISOString(), row.price ?? null, row.tilskud !== false, me.email, row.recept_udloeb || null, row.udleveringer ?? null, row.varenr || null, row.tilskudspris ?? null, row.pris_opdateret || null, row.billigst_navn || null, row.billigst_varenr || null, row.billigst_pris ?? null, row.dosering || null, me.id],
+      );
+      if (!result.rowCount) return json(res, 403, { error: "Afvist." });
+      return json(res, 200, { ok: true });
+    }
+    const medId = pathname.match(/^\/api\/meds\/([^/]+)$/);
+    if (req.method === "DELETE" && medId) {
+      if (!safeId(medId[1])) return json(res, 400, { error: "Afvist." });
+      const result = await pool.query(
+        `delete from public.meds where id = $1 and (owner = $2 or owner in (select owner from public.fuldmagt where grantee = $2))`,
+        [medId[1], me.id],
+      );
+      if (!result.rowCount) return json(res, 404, { error: "Ikke fundet." });
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/products") {
+      const rows = Array.isArray(body.rows) ? body.rows.slice(0, 500) : [];
+      for (const item of rows) {
+        const row = pick(item, PROD_COLS);
+        if (!safeId(row.id) || typeof row.name !== "string" || row.name.length > 200) return json(res, 400, { error: "Ugyldigt produkt." });
+        await pool.query(
+          `insert into public.products (id, name, strength, pack, price, varenr, ean) values ($1,$2,$3,$4,$5,$6,$7)
+           on conflict (id) do update set name = excluded.name, strength = excluded.strength, pack = excluded.pack, price = excluded.price, varenr = excluded.varenr, ean = excluded.ean`,
+          [row.id, row.name.trim(), row.strength || null, row.pack || null, row.price || null, row.varenr || null, row.ean || null],
+        );
+      }
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/settings") {
+      const people = Array.isArray(body.people) ? body.people.slice(0, 20).map((p) => String(p).slice(0, 80)) : ["Mig", "Min kone"];
+      const days = Number(body.remind_days);
+      const ctr = JSON.stringify(body.ctr && typeof body.ctr === "object" && !Array.isArray(body.ctr) ? body.ctr : {});
+      if (ctr.length > 20000) return json(res, 400, { error: "Afvist." });
+      await pool.query(
+        `insert into public.settings (id, people, remind_days, ctr) values (1, $1, $2, $3::jsonb)
+         on conflict (id) do update set people = excluded.people, remind_days = excluded.remind_days, ctr = excluded.ctr`,
+        [people, Number.isFinite(days) ? Math.min(Math.max(days, 0), 60) : 10, ctr],
+      );
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/ctr") {
+      if (!safeUuid(body.owner) || !canSee(me.id, body.owner, grants)) return json(res, 403, { error: "Afvist." });
+      await pool.query(
+        `insert into public.ctr (owner, saldo, period_end, updated_on, danmark) values ($1, $2, $3, $4, $5)
+         on conflict (owner) do update set saldo = excluded.saldo, period_end = excluded.period_end, updated_on = excluded.updated_on, danmark = excluded.danmark`,
+        [body.owner, body.saldo ?? null, body.period_end || null, body.updated_on || null, String(body.danmark || "").slice(0, 80)],
+      );
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/grants") {
+      if (!safeUuid(body.grantee) || body.grantee === me.id) return json(res, 400, { error: "Afvist." });
+      const member = await pool.query(`select 1 from auth.users u join public.members m on lower(m.email) = lower(u.email::text) where u.id = $1`, [body.grantee]);
+      if (!member.rows.length) return json(res, 404, { error: "Ukendt bruger." });
+      await pool.query(`insert into public.fuldmagt (owner, grantee) values ($1, $2) on conflict do nothing`, [me.id, body.grantee]);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "DELETE" && pathname === "/api/grants") {
+      if (!safeUuid(body.owner) || !safeUuid(body.grantee)) return json(res, 400, { error: "Afvist." });
+      if (body.owner !== me.id && body.grantee !== me.id) return json(res, 403, { error: "Afvist." });
+      await pool.query(`delete from public.fuldmagt where owner = $1 and grantee = $2`, [body.owner, body.grantee]);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "GET" && pathname === "/api/reminders") {
+      const { rows } = await pool.query(`select * from public.paamindelser where user_id = $1 order by tid`, [me.id]);
+      return json(res, 200, { rows });
+    }
+    if (req.method === "POST" && pathname === "/api/reminders") {
+      const tid = String(body.tid || "");
+      if (!/^\d{2}:\d{2}(:\d{2})?$/.test(tid)) return json(res, 400, { error: "Ugyldigt tidspunkt." });
+      const hver = Number(body.hver);
+      if (!Number.isInteger(hver) || hver < 1 || hver > 60) return json(res, 400, { error: "Ugyldig gentagelse." });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(body.start_dato || ""))) return json(res, 400, { error: "Ugyldig dato." });
+      if (String(body.tekst || "").length > 200) return json(res, 400, { error: "Afvist." });
+      const medIds = idList(body.med_ids || []);
+      const produktIds = idList(body.produkt_ids || []);
+      if (!medIds || !produktIds) return json(res, 400, { error: "Afvist." });
+      if (body.id) {
+        if (!safeUuid(body.id)) return json(res, 400, { error: "Afvist." });
+        const result = await pool.query(
+          `update public.paamindelser set slags = $2, tekst = $3, tid = $4, start_dato = $5, hver = $6, aktiv = $7, med_ids = $8, produkt_ids = $9
+           where id = $1 and user_id = $10`,
+          [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id],
+        );
+        if (!result.rowCount) return json(res, 404, { error: "Ikke fundet." });
+      } else {
+        await pool.query(
+          `insert into public.paamindelser (user_id, slags, tekst, tid, start_dato, hver, aktiv, med_ids, produkt_ids)
+           values ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+          [me.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds],
+        );
+      }
+      return json(res, 200, { ok: true });
+    }
+    const reminderId = pathname.match(/^\/api\/reminders\/([^/]+)$/);
+    if (req.method === "DELETE" && reminderId) {
+      if (!safeUuid(reminderId[1])) return json(res, 400, { error: "Afvist." });
+      const result = await pool.query(`delete from public.paamindelser where id = $1 and user_id = $2`, [reminderId[1], me.id]);
+      if (!result.rowCount) return json(res, 404, { error: "Ikke fundet." });
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/push") {
+      const endpoint = String(body.endpoint || "");
+      if (!pushEndpoint(endpoint)) return json(res, 400, { error: "Afvist." });
+      await pool.query(
+        `insert into public.push_subscriptions (endpoint, p256dh, auth, email, user_id) values ($1, $2, $3, $4, $5)
+         on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth, email = excluded.email, user_id = excluded.user_id`,
+        [endpoint, String(body.p256dh || "").slice(0, 200), String(body.auth || "").slice(0, 200), me.email, me.id],
+      );
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "DELETE" && pathname === "/api/push") {
+      await pool.query(`delete from public.push_subscriptions where endpoint = $1 and user_id = $2`, [String(body.endpoint || ""), me.id]);
+      return json(res, 200, { ok: true });
+    }
+    if (req.method === "POST" && pathname === "/api/push/test") {
+      const sent = await sendTo([me.id], "Prøve: Sådan ser og lyder en påmindelse fra appen.", "proeve");
+      return json(res, 200, { sent });
+    }
+    return json(res, 404, { error: "Ikke fundet." });
+  }
+
+  async function sendTo(users, text, tag) {
+    const pub = process.env.VAPID_PUBLIC_KEY || "";
+    const priv = process.env.VAPID_PRIVATE_KEY || "";
+    if (!pub || !priv) return 0;
+    webpush.setVapidDetails("https://medicin.hrc-fotos.dk", pub, priv);
+    const { rows } = await pool.query(`select endpoint, p256dh, auth from public.push_subscriptions where user_id = any($1::uuid[])`, [users]);
+    let sent = 0;
+    for (const row of rows) {
+      if (!pushEndpoint(row.endpoint)) {
+        await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [row.endpoint]);
+        continue;
+      }
+      try {
+        await webpush.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, JSON.stringify({ title: "Vores medicin", body: text, tag }));
+        sent++;
+      } catch (error) {
+        if (error.statusCode === 404 || error.statusCode === 410) {
+          await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [row.endpoint]);
+        }
+      }
+    }
+    return sent;
+  }
+
+  async function jobs() {
+    const pub = process.env.VAPID_PUBLIC_KEY || "";
+    const priv = process.env.VAPID_PRIVATE_KEY || "";
+    if (!pub || !priv) return;
+    const due = await pool.query(`select * from public.paamindelser_nu()`);
+    for (const row of due.rows) {
+      const names = [];
+      const medIds = idList(row.med_ids || []) || [];
+      const produktIds = idList(row.produkt_ids || []) || [];
+      if (medIds.length) {
+        const meds = await pool.query(
+          `select name, strength, dosering from public.meds
+           where id = any($1::text[]) and (owner = $2 or owner in (select owner from public.fuldmagt where grantee = $2))`,
+          [medIds, row.user_id],
+        );
+        names.push(...meds.rows.map((item) => [item.name, noPack(item.strength)].filter(Boolean).join(" ") + (item.dosering ? " – " + item.dosering : "")));
+      }
+      if (produktIds.length) {
+        const products = await pool.query(`select name, strength from public.products where id = any($1::text[])`, [produktIds]);
+        names.push(...products.rows.map((item) => [item.name, noPack(item.strength)].filter(Boolean).join(" ")));
+      }
+      const text = reminderBody(row, names);
+      const claimed = await pool.query(
+        `update public.paamindelser set sendt = now() where id = $1 and sendt is not distinct from $2 returning id`,
+        [row.id, row.sendt],
+      );
+      if (!claimed.rows.length) continue;
+      await sendTo([row.user_id], text, "paamindelse-" + row.id);
+    }
+  }
+
+  return { handler, setup, jobs, sendTo };
+}
+
+async function selfTest() {
+  if (!canSee("a", "a", [])) throw new Error("egen");
+  if (canSee("a", "b", [])) throw new Error("fremmed");
+  if (!canSee("a", "b", [{ owner: "b", grantee: "a" }])) throw new Error("fuldmagt");
+  if (canSee("", "a", [])) throw new Error("tom");
+  if (!idList(["abc_12"])) throw new Error("liste");
+  if (idList(["../x"])) throw new Error("liste-nej");
+  if (!safeId("abc_12")) throw new Error("id");
+  if (safeId("../x")) throw new Error("sti");
+  if (!safeUuid("11111111-1111-1111-1111-111111111111")) throw new Error("uuid");
+  if (safeUuid("ikke")) throw new Error("uuid-nej");
+  if (!sameOrigin({ headers: { origin: "https://app.example", host: "app.example" } })) throw new Error("origin");
+  if (sameOrigin({ headers: { origin: "https://ond.example", host: "app.example" } })) throw new Error("fremmed-origin");
+  if (sameOrigin({ headers: { host: "app.example" } })) throw new Error("uden-origin");
+  if (namedProxy("10.0.0.2")) throw new Error("proxy-uden-liste");
+  process.env.TRUSTED_PROXIES = "10.0.0.2,172.17.0.2,10.0.0.1";
+  if (!namedProxy("::ffff:10.0.0.2") || namedProxy("172.18.0.1") || namedProxy("8.8.8.8")) throw new Error("proxy-liste");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "10.0.0.2" } })) throw new Error("https-uden-proxy");
+  process.env.TRUST_PROXY = "1";
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "8.8.8.8" } })) throw new Error("https-spoof");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "172.18.0.1" } })) throw new Error("https-nabo");
+  if (!httpsRequest({ headers: { "x-forwarded-proto": "http, https" }, socket: { remoteAddress: "10.0.0.2" } })) throw new Error("https");
+  if (httpsRequest({ headers: { "x-forwarded-proto": "https, http" }, socket: { remoteAddress: "172.17.0.2" } })) throw new Error("http");
+  const direct = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
+  delete process.env.TRUST_PROXY;
+  const ignored = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
+  if (direct === ignored) throw new Error("proxy");
+  process.env.TRUST_PROXY = "1";
+  const spoofed = clientKey({ headers: { "x-forwarded-for": "8.8.8.8, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "a@b.dk");
+  if (spoofed !== direct) throw new Error("spoof");
+  const publicPeer = clientKey({ headers: { "x-forwarded-for": "9.9.9.9, 1.2.3.4" }, socket: { remoteAddress: "8.8.8.8" } }, "hemmelig", "a@b.dk");
+  if (publicPeer === direct) throw new Error("offentlig-peer");
+  const other = clientKey({ headers: { "x-forwarded-for": "8.8.8.8, 1.2.3.4" }, socket: { remoteAddress: "10.0.0.1" } }, "hemmelig", "c@d.dk");
+  if (other === direct) throw new Error("mail");
+  delete process.env.TRUST_PROXY;
+  delete process.env.TRUSTED_PROXIES;
+  if (!loginEmail("a@b.dk") || loginEmail("ikke") || loginEmail("a".repeat(80) + "@b.dk")) throw new Error("mail-form");
+  if (!pushEndpoint("https://fcm.googleapis.com/fcm/send/abc")) throw new Error("push");
+  if (pushEndpoint("https://127.0.0.1/push")) throw new Error("push-ip");
+  if (pushEndpoint("https://ond.example/push")) throw new Error("push-fremmed");
+  if (!reminderBody({ tekst: "Morgen", slags: "medicin" }, ["Pinex 500 mg"]).includes("Pinex 500 mg")) throw new Error("tekst");
+  if (!reminderBody({ slags: "doseringsaeske" }, []).includes("doseringsæsken")) throw new Error("æske");
+  const seen = [];
+  const write = console.error;
+  console.error = (...args) => seen.push(args.map(String).join(" "));
+  try {
+    const noisy = new EventEmitter();
+    watchPool(noisy);
+    noisy.emit("error", Object.assign(new Error("super-secret-db"), { code: "57P01" }));
+  } finally {
+    console.error = write;
+  }
+  if (!seen.some((line) => line.includes("57P01"))) throw new Error("pool-log");
+  if (seen.some((line) => line.includes("super-secret-db"))) throw new Error("pool-hemmelig");
+  process.env.TRUST_PROXY = "1";
+  process.env.TRUSTED_PROXIES = "10.0.0.2";
+  const secret = "0123456789abcdef0123456789abcdef";
+  const sid = "a".repeat(48);
+  const loginKey = clientKey({
+    headers: { "x-forwarded-for": "" },
+    socket: { remoteAddress: "10.0.0.2" },
+  }, secret, "a@b.dk");
+  async function passwordCall(body, match) {
+    const writes = [];
+    const pool = {
+      async query(sql, params) {
+        if (sql.includes("from app.sessions")) return { rows: [{ id: "11111111-1111-1111-1111-111111111111", email: "a@b.dk", name: "A" }] };
+        if (sql.includes("from public.fuldmagt")) return { rows: [] };
+        if (sql.includes("count(*)")) return { rows: [{ n: 0 }] };
+        if (sql.includes("select 1 from app.login_failures")) return { rows: [] };
+        if (sql.includes("where until")) return { rows: [] };
+        if (sql.includes("from app.login_failures") && sql.startsWith("select")) return { rows: [] };
+        if (sql.includes("extensions.crypt")) return { rows: match ? [{ ok: 1 }] : [] };
+        if (sql.includes("insert into app.login_failures")) { writes.push(params[0]); return { rows: [] }; }
+        return { rows: [] };
+      },
+    };
+    const payload = Buffer.from(JSON.stringify(body));
+    const req = {
+      method: "POST",
+      url: "/api/password",
+      headers: {
+        host: "app.example", origin: "https://app.example", "content-type": "application/json",
+        "x-forwarded-proto": "https", cookie: "sid=" + sid,
+      },
+      socket: { remoteAddress: "10.0.0.2" },
+      async *[Symbol.asyncIterator]() { yield payload; },
+    };
+    const res = { status: 0, body: "", writeHead(status) { this.status = status; }, end(value) { this.body = value; } };
+    await createApp(pool, secret).handler(req, res);
+    return { status: res.status, body: JSON.parse(res.body || "{}"), writes };
+  }
+  const missing = await passwordCall({ password: "ny-kode-1234" }, true);
+  if (missing.status !== 403 || missing.writes[0] !== loginKey) throw new Error("uden-kode");
+  const wrong = await passwordCall({ current_password: "forkert", password: "ny-kode-1234" }, false);
+  if (wrong.status !== 403 || wrong.writes[0] !== loginKey) throw new Error("forkert-kode");
+  const inserts = [];
+  const loginPool = {
+    async query(sql, params) {
+      if (sql.includes("insert into app.login_failures")) inserts.push(params[0]);
+      if (sql.includes("from auth.users")) return { rows: [] };
+      if (sql.includes("count(*)")) return { rows: [{ n: inserts.length }] };
+      if (sql.includes("select 1 from app.login_failures")) return { rows: [] };
+      if (sql.includes("select key from app.login_failures")) return { rows: [] };
+      return { rows: [] };
+    },
+  };
+  const loginReq = {
+    method: "POST", url: "/api/login",
+    headers: { host: "app.example", origin: "https://app.example", "content-type": "application/json", "x-forwarded-proto": "https" },
+    socket: { remoteAddress: "10.0.0.2" },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ email: "ikke en mail", password: "hemmelig-kode" })); },
+  };
+  const loginRes = { status: 0, body: "", writeHead(status) { this.status = status; }, end(value) { this.body = value; } };
+  await createApp(loginPool, secret).handler(loginReq, loginRes);
+  if (loginRes.status !== 401 || inserts.length) throw new Error("mail-uden-række");
+  let crypts = 0;
+  const fullPool = {
+    async query(sql) {
+      if (sql.includes("from auth.users")) { crypts += 1; return { rows: [] }; }
+      if (sql.includes("count(*)")) return { rows: [{ n: FAILURE_CAP }] };
+      if (sql.includes("select 1 from app.login_failures")) return { rows: [] };
+      if (sql.includes("select key from app.login_failures")) return { rows: [] };
+      if (sql.includes("insert into app.login_failures")) throw new Error("fuld-tabel-skrev");
+      return { rows: [] };
+    },
+  };
+  const fullReq = {
+    method: "POST", url: "/api/login",
+    headers: { host: "app.example", origin: "https://app.example", "content-type": "application/json", "x-forwarded-proto": "https" },
+    socket: { remoteAddress: "10.0.0.2" },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ email: "ny@b.dk", password: "hemmelig-kode" })); },
+  };
+  const fullRes = { status: 0, writeHead(status) { this.status = status; }, end() {} };
+  await createApp(fullPool, secret).handler(fullReq, fullRes);
+  if (fullRes.status !== 429 || crypts) throw new Error("fuld-tabel");
+  delete process.env.TRUST_PROXY;
+  delete process.env.TRUSTED_PROXIES;
+  console.log("ok");
+}
+
+if (process.argv[2] === "--test") {
+  selfTest();
+} else if (process.argv[1] && process.argv[1].endsWith("server.mjs")) {
+  const secret = process.env.SESSION_SECRET || "";
+  const dbUrl = process.env.DATABASE_URL || "";
+  if (secret.length < 32 || !dbUrl) {
+    console.error("SESSION_SECRET og DATABASE_URL skal sættes i miljøet.");
+    process.exit(1);
+  }
+  const pool = new pg.Pool({ connectionString: dbUrl, max: 5, statement_timeout: 10000 });
+  watchPool(pool);
+  const app = createApp(pool, secret);
+  app.setup().then(() => {
+    const port = Number(process.env.PORT || 3000);
+    http.createServer((req, res) => {
+      Promise.resolve(app.handler(req, res)).catch((error) => {
+        const status = error.status || 500;
+        if (status === 500) console.error("kald", error && error.code ? error.code : "fejl");
+        json(res, status, { error: status === 500 ? "Fejl." : error.message });
+      });
+    }).listen(port, "0.0.0.0");
+    setInterval(() => app.jobs().catch((error) => console.error("job", error && error.code ? error.code : "fejl")), 60_000).unref();
+  }).catch((error) => {
+    console.error("Kunne ikke starte.");
+    process.exit(1);
+  });
+}

@@ -843,7 +843,7 @@
     e.preventDefault();
     if (formPw.pw1.value !== formPw.pw2.value) { $('#pw-msg').textContent = 'De to adgangskoder er ikke ens.'; return; }
     try {
-      await Store.changePassword(formPw.pw1.value);
+      await Store.changePassword(formPw.pw1.value, formPw.current.value);
       dlgPw.close(); toast('Din nye adgangskode er gemt');
     } catch (err) { $('#pw-msg').textContent = err.message || 'Kunne ikke gemme adgangskoden.'; }
   });
@@ -950,7 +950,15 @@
 
   // ---------- start ----------
   (async () => {
-    const res = await Store.init({ onChange: rerenderAll, onError: toast });
+    const res = await Store.init({
+      onChange: rerenderAll, onError: toast,
+      onAuthLost() {
+        stopScan();
+        document.querySelectorAll('dialog[open]').forEach((dlg) => dlg.close('cancel'));
+        showApp(false);
+        toast('Log ind igen.');
+      },
+    });
     fillFmkBookmark();
     if (res.needsLogin) { showApp(false); return; }
     showApp(true);
