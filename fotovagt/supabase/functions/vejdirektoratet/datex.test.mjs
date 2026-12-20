@@ -57,7 +57,9 @@ tjek("villavej er ikke statsvej", erStatsvej({ titel: "Uheld", adresse: "Byvej 1
 tjek("Motorvejsvej er ikke statsvej", erStatsvej({ titel: "Uheld", adresse: "Motorvejsvej 4, Aarhus" }) === false);
 tjek("tom fil lukker ikke", maaLukke(0, 4) === false);
 tjek("halveret fil lukker ikke", maaLukke(1, 4) === false);
+tjek("første kørsel uden grundlag lukker ikke", maaLukke(3, null) === false);
 tjek("hel fil må lukke", maaLukke(3, 4) === true);
+tjek("rå id bliver i filen, også når situationen filtreres fra", parseFil(`<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication"><situation id="filtreret"><informationStatus>test</informationStatus></situation></d2:payload>`).ids?.includes("filtreret") === true);
 tjek("statsvej uden Datex-dækning", dækketAfDatex({ id: "a", status: "ny", kategori: "Trafik", lat: 55.31, lon: 10.81, titel: "Havareret – E20", adresse: "Nyborg", tekst: "E20" }, []) === false);
 
 const filSti = join(dirname(fileURLToPath(import.meta.url)), "testdata", "snapshot.xml");
@@ -75,13 +77,13 @@ tjek("koordinater ligger i Danmark", fil.situationer.every((s) => s.lat > 54 && 
 const kilde = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.ts"), "utf8");
 tjek("luk-variablen skygger ikke funktionen luk", !/\bconst luk\b/.test(kilde) && /\bawait luk\(/.test(kilde));
 const opret = kilde.slice(kilde.indexOf("async function opretEllerKnyt"), kilde.indexOf("async function hent()"));
-tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf("await log("));
+tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf('await log(haendelseId, "ny hændelse fra Vejdirektoratet")'));
 const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("// Efter et lykkedes Datex-kald"));
 tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
 const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
 tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
-tjek("fotograf frigøres før lukningen, så opgaven ikke kan slippes tilbage", lukHaendelseFn.indexOf("await frigørFotograf") < lukHaendelseFn.indexOf('status: "afsluttet"'));
-tjek("fejlet lukning giver fotografen opgaven igen", /gendanFotograf/.test(lukHaendelseFn));
+tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørFotograf"));
+tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /in\("status", \["ny", "taget", "ankommet"\]\)/.test(lukHaendelseFn));
 const gendanFn = kilde.slice(kilde.indexOf("async function gendanFotograf"), kilde.indexOf("async function slipHvisUdenFotograf"));
 tjek("gendannelse tjekker hændelsen igen efter fotografen er knyttet", /slipHvisHændelsenIkkePasser/.test(gendanFn) && gendanFn.indexOf("haendelse_id !== haendelseId") < gendanFn.indexOf("slipHvisHændelsenIkkePasser"));
 tjek("optaget fotograf efterlader ikke hændelsen taget uden fotograf", /slipHvisUdenFotograf/.test(gendanFn));
@@ -95,7 +97,10 @@ tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await
 const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
 tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
 tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
-tjek("grundlaget opdateres efter et fald, men ikke ved tom fil", /næsteSidstAntal\(antal, status\?\.sidst_antal/.test(kilde) && /if \(harAntal && antal > 0\)/.test(kilde));
+tjek("grundlaget opdateres efter et fald, men ikke ved tom fil", /gemGrundlag\(antal, status\?\.sidst_antal/.test(kilde) && /if \(harAntal && antal > 0\)/.test(kilde));
+tjek("en filtreret situation lukkes ikke som forsvundet", /setIFilen\.has\(row\.situation_id\)/.test(kilde));
+tjek("åben Datex-kobling beskytter mod statsvej-lukning", /beskyttet\.has\(h\.id\)/.test(kilde));
+tjek("en melding der kommer igen kan genåbne", /genåbnet: Vejdirektoratet har meldingen igen/.test(opret));
 tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
 
 // Halv fil lukker ikke. Grundlaget sænkes højst 20 %, så anden kørsel stadig ikke lukker.
@@ -125,25 +130,22 @@ for (let i = 1; i <= 12; i++) {
 }
 tjek("vedvarende fald bliver lukket inden for få kørsler", lukketEfter === 2 && lavt === 45);
 
-// Mock-db: fotografen frigøres før lukningen. Fejler lukningen, får fotografen opgaven igen.
+// Mock-db: hændelsen lukkes først. Fejler lukningen, bliver fotografen siddende.
 async function lukMedMock(db) {
   const h = db.haendelse;
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) {
     if (h?.status === "afsluttet" && db.fotograf.haendelse_id === h.id) db.fotograf = { haendelse_id: null, status: "ledig" };
     return false;
   }
-  db.fotograf = { haendelse_id: null, status: "ledig" };
-  if (db.fejlVedLuk) {
-    if (["taget", "ankommet"].includes(h.status) && db.fotograf.haendelse_id == null) db.fotograf = { haendelse_id: h.id, status: "ude" };
-    throw new Error("luk fejlede");
-  }
+  if (db.fejlVedLuk) throw new Error("luk fejlede");
   h.status = "afsluttet";
+  db.fotograf = { haendelse_id: null, status: "ledig" };
   return true;
 }
 const mock = { haendelse: { id: "h1", status: "taget" }, fotograf: { haendelse_id: "h1", status: "ude" }, fejlVedLuk: true };
 let lukFejl = false;
 try { await lukMedMock(mock); } catch { lukFejl = true; }
-tjek("fejl ved lukning giver fotografen opgaven igen", lukFejl && mock.fotograf.haendelse_id === "h1" && mock.haendelse.status === "taget");
+tjek("fejl ved lukning lader fotografen blive på opgaven", lukFejl && mock.fotograf.haendelse_id === "h1" && mock.haendelse.status === "taget");
 mock.fejlVedLuk = false;
 await lukMedMock(mock);
 tjek("lykket lukning efterlader fotografen ledig", mock.haendelse.status === "afsluttet" && mock.fotograf.haendelse_id === null);
