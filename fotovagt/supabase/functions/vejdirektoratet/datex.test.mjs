@@ -87,11 +87,13 @@ tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('stat
 tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /eq\("status", efter\.status\)/.test(lukHaendelseFn) && /nyTildeling/.test(lukHaendelseFn));
 tjek("ankomst på samme tildeling lukkes igen, selv om fotografen stadig er knyttet", /kunSammeFotograf/.test(lukHaendelseFn) && /knyttet\[0\]\.id === fotoId/.test(lukHaendelseFn));
 tjek("genlukning nulstiller ikke fotografen før frigørelsen", !/taget_af: null/.test(lukHaendelseFn) && /hængende\?\.length === 1/.test(lukHaendelseFn));
-tjek("hængende fotograf på lukket hændelse lader ikke koblingen blive lukket", /if \(ny \|\| anden\) return true/.test(lukHaendelseFn) && /return false/.test(lukHaendelseFn));
+tjek("hængende fotograf på lukket hændelse lader ikke koblingen blive lukket", /if \(ny \|\| anden\)/.test(lukHaendelseFn) && /return false/.test(lukHaendelseFn));
+tjek("gammel fotograf frigøres når opgaven er givet videre", /frigørHvisOpgavenErGivetVidere\(fotoId, h\.id, nu\)/.test(lukHaendelseFn));
 tjek("åben samme tildeling lader ikke Datex-koblingen blive lukket", /if \(!ny && !anden\) return false/.test(lukHaendelseFn));
 tjek("lukning frigør kun den fotograf, lukningen gjaldt", /frigørHvisLukningenStadigGælder\(h\.id, nu, fotoId, h\.taget_tid/.test(lukHaendelseFn));
 tjek("samme fotografs nye tildeling frigøres ikke", /sammeTid\(før\.taget_tid, tagetTid\)/.test(kilde) && /gendanHvisNyTildeling\(fotoId, haendelseId, nu, tagetTid\)/.test(kilde));
-tjek("gendannelse sker kun mens hændelsen stadig viser den nye tildeling", /Gendan kun, mens hændelsen stadig viser den nye tildeling/.test(kilde) && !/gav opgaven til/.test(kilde.slice(kilde.indexOf("async function gendanHvisNyTildeling"), kilde.indexOf("async function gendanGemtTildeling"))));
+tjek("gendannelse bruger ikke loggen", /En log er ikke nok/.test(kilde) && !/gav opgaven til/.test(kilde.slice(kilde.indexOf("async function gendanHvisNyTildeling"), kilde.indexOf("async function gendanGemtTildeling"))));
+tjek("fejet tildeling gendannes kun når fotografen peger på hændelsen", /async function gendanFejetTildeling/.test(kilde) && /foto\?\.haendelse_id !== haendelseId/.test(kilde.slice(kilde.indexOf("async function gendanFejetTildeling"), kilde.indexOf("async function frigørHvisOpgavenErGivetVidere"))) && /\.eq\("status", "ny"\)\.is\("taget_af", null\)/.test(kilde));
 tjek("fotograf på anden opgave efterlader ikke den nye tildeling uden fotograf", /slipHvisUdenFotograf\(haendelseId, fotoId\)/.test(kilde.slice(kilde.indexOf("async function gendanGemtTildeling"), kilde.indexOf("async function gendanFotograf"))));
 tjek("mislykket tilknytning sætter ikke hændelsen til taget", /if \(!rettet\?\.length\)/.test(kilde.slice(kilde.indexOf("async function gendanGemtTildeling"), kilde.indexOf("async function gendanFotograf"))));
 tjek("Datex-loggen skrives før fotografen frigøres", lukHaendelseFn.indexOf("await log(") < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
