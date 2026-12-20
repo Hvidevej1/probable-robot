@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.81 | Samlet udgave: 15.80 med faste kolonner, plus Vejdirektoratets Datex-feed. Trafik på statsveje lukkes kun, når en gyldig Datex-fil ikke har en nær melding. En situation, der kommer igen, genåbnes. En Pushover-besked om ophør lukker kun ved præcist match og frigør fotografen. |
 | 15.80 | Faste kolonner: Hændelser står altid i venstre kolonne og kortet i midten, og Kontoret har Fotografer yderst til højre – samme placering i Marken og på Kontoret. Pushover-funktionen er Supabase v26 (ophørt-reglen). Vejdirektoratet/Datex er ikke med (kommer som egen opgave). |
 | 15.79 | HEMS på kortet: kun de 5 rigtige HEMS-baser (Ringsted, Billund, Skive, Saltum, Niebüll) vises. De «Base ved …»-pladser, serveren selv lærer, når en anden helikopter (fx privat eller offshore) holder parkeret i over 3 timer, kom med som ekstra HEMS-ikoner (fx Skads og Herfølge). De bruges stadig i baggrunden til at sortere landinger, men vises ikke længere. |
 | 15.78 | Nyheder: «Ikke aktuel» skjuler artiklen; «På døgnrapport» lægger den som offentlig afsluttet post (uden aktiv opgave). SQL: `nyhed-handlinger.sql`. |
