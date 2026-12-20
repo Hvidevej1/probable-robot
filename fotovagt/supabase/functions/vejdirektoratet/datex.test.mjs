@@ -78,6 +78,91 @@ const opret = kilde.slice(kilde.indexOf("async function opretEllerKnyt"), kilde.
 tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf("await log("));
 const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("// Efter et lykkedes Datex-kald"));
 tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
+const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
+tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
+tjek("fotograf frigøres før lukningen, så opgaven ikke kan slippes tilbage", lukHaendelseFn.indexOf("await frigørFotograf") < lukHaendelseFn.indexOf('status: "afsluttet"'));
+tjek("fejlet lukning giver fotografen opgaven igen", /gendanFotograf/.test(lukHaendelseFn));
+const gendanFn = kilde.slice(kilde.indexOf("async function gendanFotograf"), kilde.indexOf("async function slipHvisUdenFotograf"));
+tjek("gendannelse tjekker hændelsen igen efter fotografen er knyttet", /slipHvisHændelsenIkkePasser/.test(gendanFn) && gendanFn.indexOf("haendelse_id !== haendelseId") < gendanFn.indexOf("slipHvisHændelsenIkkePasser"));
+tjek("optaget fotograf efterlader ikke hændelsen taget uden fotograf", /slipHvisUdenFotograf/.test(gendanFn));
+const slipFn = kilde.slice(kilde.indexOf("async function slipHvisUdenFotograf"), kilde.indexOf("async function retHaengendeFotografer"));
+tjek("gendannet tildeling beholder taget_tid og ankommet_tid", /taget_tid: før\?\.taget_tid/.test(slipFn) && /ankommet_tid: ankommet/.test(slipFn));
+tjek("flere tilknyttede fotografer får ikke hændelsen tildelt tilfældigt", /igen\?\.length \?\? 0\) > 1/.test(slipFn) && !/limit\(1\)/.test(slipFn));
+tjek("ny fotograf slippes ikke, når flere peger på hændelsen", /p\.id !== behold/.test(slipFn) && /taget_af/.test(slipFn));
+const retFn = kilde.slice(kilde.indexOf("async function retHaengendeFotografer"), kilde.indexOf("async function lukHaendelse"));
+tjek("åben hændelse uden fotograf sættes tilbage til ny", /slipHvisUdenFotograf/.test(retFn) && !/gendanFotograf/.test(retFn));
+tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await frigørFotograf") > lukHaendelseFn.indexOf('status: "afsluttet"'));
+const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
+tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
+tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
+tjek("sidst_antal gemmes kun når lukning er tilladt", /if \(harAntal && skalLukke && antal > 0\) gemt\.sidst_antal = antal;/.test(kilde));
+tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
+
+// Halv fil to gange: antallet gemmes kun, når lukning var tilladt. Ellers ville anden kørsel lukke.
+function gemtAntal(sidst, antal) {
+  const skalLukke = maaLukke(antal, sidst);
+  return { skalLukke, sidst: skalLukke && antal > 0 ? antal : sidst };
+}
+let halv = gemtAntal(100, 10);
+tjek("halv fil første gang lukker ikke", halv.skalLukke === false && halv.sidst === 100);
+halv = gemtAntal(halv.sidst, 10);
+tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.sidst === 100);
+const hel = gemtAntal(100, 80);
+tjek("hel fil gemmer det nye antal", hel.skalLukke === true && hel.sidst === 80);
+
+// Mock-db: fotografen frigøres før lukningen. Fejler lukningen, får fotografen opgaven igen.
+async function lukMedMock(db) {
+  const h = db.haendelse;
+  if (!h || !["ny", "taget", "ankommet"].includes(h.status)) {
+    if (h?.status === "afsluttet" && db.fotograf.haendelse_id === h.id) db.fotograf = { haendelse_id: null, status: "ledig" };
+    return false;
+  }
+  db.fotograf = { haendelse_id: null, status: "ledig" };
+  if (db.fejlVedLuk) {
+    if (["taget", "ankommet"].includes(h.status) && db.fotograf.haendelse_id == null) db.fotograf = { haendelse_id: h.id, status: "ude" };
+    throw new Error("luk fejlede");
+  }
+  h.status = "afsluttet";
+  return true;
+}
+const mock = { haendelse: { id: "h1", status: "taget" }, fotograf: { haendelse_id: "h1", status: "ude" }, fejlVedLuk: true };
+let lukFejl = false;
+try { await lukMedMock(mock); } catch { lukFejl = true; }
+tjek("fejl ved lukning giver fotografen opgaven igen", lukFejl && mock.fotograf.haendelse_id === "h1" && mock.haendelse.status === "taget");
+mock.fejlVedLuk = false;
+await lukMedMock(mock);
+tjek("lykket lukning efterlader fotografen ledig", mock.haendelse.status === "afsluttet" && mock.fotograf.haendelse_id === null);
+mock.fotograf = { haendelse_id: "h1", status: "ude" };
+await lukMedMock(mock);
+tjek("næste kørsel retter en fotograf der hænger på en lukket hændelse", mock.fotograf.haendelse_id === null && mock.fotograf.status === "ledig");
+
+// Fejlet lukning, mens fotografen når at tage en anden opgave: den gamle hændelse må ikke blive hængende.
+function gendanEfterFejl(db) {
+  const h = db.haendelse;
+  if (!h || h.taget_af !== db.fotograf.id || !["taget", "ankommet"].includes(h.status)) return;
+  if (db.fotograf.haendelse_id && db.fotograf.haendelse_id !== h.id) {
+    if (h.status === "taget" || h.status === "ankommet") {
+      h.status = "ny";
+      h.taget_af = null;
+    }
+    return;
+  }
+  if (db.fotograf.haendelse_id !== h.id) db.fotograf.haendelse_id = h.id;
+  if (db.lukketUnderGendan) h.status = "afsluttet";
+  if (!["taget", "ankommet"].includes(h.status) || h.taget_af !== db.fotograf.id) db.fotograf.haendelse_id = null;
+}
+const allerede = { id: "f1", haendelse_id: "h1", status: "ude" };
+const lukketEfterKnyt = { id: "h1", status: "taget", taget_af: "f1" };
+gendanEfterFejl({ fotograf: allerede, haendelse: lukketEfterKnyt, lukketUnderGendan: true });
+tjek("allerede knyttet fotograf slippes, hvis hændelsen lukkes før gentjek", allerede.haendelse_id === null && lukketEfterKnyt.status === "afsluttet");
+const anden = { id: "f1", haendelse_id: "h2", status: "ude" };
+const haengende = { id: "h1", status: "taget", taget_af: "f1" };
+gendanEfterFejl({ fotograf: anden, haendelse: haengende });
+tjek("fotograf på anden opgave får ikke den gamle hændelse, og den bliver ny", anden.haendelse_id === "h2" && haengende.status === "ny" && haengende.taget_af === null);
+const lukketImens = { id: "h1", status: "taget", taget_af: "f1" };
+const ledig = { id: "f1", haendelse_id: null, status: "ledig" };
+gendanEfterFejl({ fotograf: ledig, haendelse: lukketImens, lukketUnderGendan: true });
+tjek("gendannelse slipper fotografen, hvis hændelsen blev lukket imens", ledig.haendelse_id === null && lukketImens.status === "afsluttet");
 
 const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
 if (deno.error && deno.error.code === "ENOENT") {
