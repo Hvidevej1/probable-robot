@@ -212,7 +212,10 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
   const { data: ændret, error: lukFejl } = await lukQuery.select("id");
   if (lukFejl) throw new Error(lukFejl.message);
   if (!ændret?.length) return false;
-  await frigørFotograf(h.id, nu);
+  // Loggen skrives med det samme. Ellers kan en senere fejl lukke koblingen uden den log, genåbningen kræver.
+  await log(h.id, handling);
+  // Frigør kun den fotograf, lukningen gjaldt. En ny tildeling må ikke rives af.
+  if (h.taget_af) await frigørFotograf(h.id, nu, h.taget_af);
   // slip_haendelse og meld_status tjekker ikke, om hændelsen allerede er lukket.
   const { data: efter, error: efterFejl } = await db.from("haendelser").select("status,taget_af").eq("id", h.id).maybeSingle();
   if (efterFejl) throw new Error(efterFejl.message);
@@ -221,12 +224,13 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
     if (kFejl) throw new Error(kFejl.message);
     const samme = !efter.taget_af || efter.taget_af === h.taget_af;
     if (!knyttet?.length && samme) {
-      const { error: igenFejl } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu, taget_af: null }).eq("id", h.id).in("status", ["ny", "taget", "ankommet"]);
+      let igen = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu, taget_af: null }).eq("id", h.id).eq("status", efter.status);
+      igen = efter.taget_af ? igen.eq("taget_af", efter.taget_af) : igen.is("taget_af", null);
+      const { data: lukketIgen, error: igenFejl } = await igen.select("id");
       if (igenFejl) throw new Error(igenFejl.message);
-      await frigørFotograf(h.id, nu);
+      if (lukketIgen?.length && h.taget_af) await frigørFotograf(h.id, nu, h.taget_af);
     }
   }
-  await log(h.id, handling);
   return true;
 }
 
@@ -240,6 +244,7 @@ async function luk(haendelseId: string | null, situationId: string) {
       if (error) throw new Error(error.message);
       if (h && ["ny", "taget", "ankommet"].includes(h.status)) return false;
       // En tidligere kørsel kan have lukket hændelsen og derefter fejlet, før fotografen blev frigjort.
+      // Frigør ikke, hvis hændelsen er åben igen og en fotograf har taget den.
       if (h?.status === "afsluttet") await frigørFotograf(haendelseId, nu);
     }
   }
@@ -289,20 +294,42 @@ async function opretEllerKnyt(s: {
   if (kendt) {
     const nu = new Date().toISOString();
     if (kendt.lukket_tid) {
-      const { error: genFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
-      if (genFejl) throw new Error(genFejl.message);
       if (kendt.haendelse_id) {
-        const { data: h, error: hFejl } = await db.from("haendelser").select("id,status").eq("id", kendt.haendelse_id).maybeSingle();
+        const { data: h, error: hFejl } = await db.from("haendelser").select("id,status,taget_af").eq("id", kendt.haendelse_id).maybeSingle();
         if (hFejl) throw new Error(hFejl.message);
         if (h?.status === "afsluttet" && await datexLukkede(h.id)) {
-          const { error: åbnFejl } = await db.from("haendelser").update({
+          // Genåbn før koblingen åbnes. Fejler det, står lukket_tid stadig, og næste kørsel prøver igen.
+          const { data: åbnet, error: åbnFejl } = await db.from("haendelser").update({
             status: "ny", afsluttet_tid: null, taget_af: null, taget_tid: null, ankommet_tid: null,
-          }).eq("id", h.id).eq("status", "afsluttet");
+          }).eq("id", h.id).eq("status", "afsluttet").select("id");
           if (åbnFejl) throw new Error(åbnFejl.message);
-          await frigørFotograf(h.id, nu);
+          if (åbnet?.length) {
+            const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", h.id).maybeSingle();
+            if (igenFejl) throw new Error(igenFejl.message);
+            if (igen?.status === "ny" && !igen.taget_af) await frigørFotograf(h.id, nu);
+            await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
+          }
+        }
+      }
+      const { error: genFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
+      if (genFejl) throw new Error(genFejl.message);
+    } else if (kendt.haendelse_id) {
+      const { data: h, error: hFejl } = await db.from("haendelser").select("id,status").eq("id", kendt.haendelse_id).maybeSingle();
+      if (hFejl) throw new Error(hFejl.message);
+      if (h?.status === "afsluttet" && await datexLukkede(h.id)) {
+        const { data: åbnet, error: åbnFejl } = await db.from("haendelser").update({
+          status: "ny", afsluttet_tid: null, taget_af: null, taget_tid: null, ankommet_tid: null,
+        }).eq("id", h.id).eq("status", "afsluttet").select("id");
+        if (åbnFejl) throw new Error(åbnFejl.message);
+        if (åbnet?.length) {
+          const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", h.id).maybeSingle();
+          if (igenFejl) throw new Error(igenFejl.message);
+          if (igen?.status === "ny" && !igen.taget_af) await frigørFotograf(h.id, nu);
           await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
         }
       }
+      const { error: setFejl } = await db.from("vd_uheld").update({ set_sidst: nu }).eq("situation_id", s.id);
+      if (setFejl) throw new Error(setFejl.message);
     } else {
       const { error: setFejl } = await db.from("vd_uheld").update({ set_sidst: nu }).eq("situation_id", s.id);
       if (setFejl) throw new Error(setFejl.message);

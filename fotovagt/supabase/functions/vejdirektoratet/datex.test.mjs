@@ -83,7 +83,9 @@ tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status =
 const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
 tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
 tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørFotograf"));
-tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /in\("status", \["ny", "taget", "ankommet"\]\)/.test(lukHaendelseFn));
+tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /eq\("status", efter\.status\)/.test(lukHaendelseFn));
+tjek("lukning frigør kun den fotograf, lukningen gjaldt", /frigørFotograf\(h\.id, nu, h\.taget_af\)/.test(lukHaendelseFn));
+tjek("Datex-loggen skrives før fotografen frigøres", lukHaendelseFn.indexOf("await log(") < lukHaendelseFn.indexOf("await frigørFotograf"));
 const gendanFn = kilde.slice(kilde.indexOf("async function gendanFotograf"), kilde.indexOf("async function slipHvisUdenFotograf"));
 tjek("gendannelse tjekker hændelsen igen efter fotografen er knyttet", /slipHvisHændelsenIkkePasser/.test(gendanFn) && gendanFn.indexOf("haendelse_id !== haendelseId") < gendanFn.indexOf("slipHvisHændelsenIkkePasser"));
 tjek("optaget fotograf efterlader ikke hændelsen taget uden fotograf", /slipHvisUdenFotograf/.test(gendanFn));
@@ -101,6 +103,8 @@ tjek("grundlaget opdateres efter et fald, men ikke ved tom fil", /gemGrundlag\(a
 tjek("en filtreret situation lukkes ikke som forsvundet", /setIFilen\.has\(row\.situation_id\)/.test(kilde));
 tjek("åben Datex-kobling beskytter mod statsvej-lukning", /beskyttet\.has\(h\.id\)/.test(kilde));
 tjek("en melding der kommer igen kan genåbne", /genåbnet: Vejdirektoratet har meldingen igen/.test(opret));
+tjek("genåbning sker før koblingen åbnes", opret.indexOf("status: \"ny\"") < opret.indexOf("lukket_tid: null"));
+tjek("genåbning frigør ikke, hvis en fotograf allerede har taget den", /igen\?\.status === "ny" && !igen\.taget_af/.test(opret));
 tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
 
 // Halv fil lukker ikke. Grundlaget sænkes højst 20 %, så anden kørsel stadig ikke lukker.
