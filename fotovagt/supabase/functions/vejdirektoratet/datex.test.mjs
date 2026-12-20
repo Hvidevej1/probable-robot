@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, næsteSidstAntal, parseFil } from "./datex.js";
 
 let fejl = 0;
 const tjek = (navn, ok) => { if (!ok) { fejl++; console.error("FEJL:", navn); } else console.log("ok", navn); };
@@ -95,20 +95,35 @@ tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await
 const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
 tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
 tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
-tjek("sidst_antal gemmes kun når lukning er tilladt", /if \(harAntal && skalLukke && antal > 0\) gemt\.sidst_antal = antal;/.test(kilde));
+tjek("grundlaget opdateres efter et fald, men ikke ved tom fil", /næsteSidstAntal\(antal, status\?\.sidst_antal/.test(kilde) && /if \(harAntal && antal > 0\)/.test(kilde));
 tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
 
-// Halv fil to gange: antallet gemmes kun, når lukning var tilladt. Ellers ville anden kørsel lukke.
+// Halv fil lukker ikke. Grundlaget sænkes højst 20 %, så anden kørsel stadig ikke lukker.
 function gemtAntal(sidst, antal) {
   const skalLukke = maaLukke(antal, sidst);
-  return { skalLukke, sidst: skalLukke && antal > 0 ? antal : sidst };
+  return { skalLukke, sidst: næsteSidstAntal(antal, sidst) };
 }
 let halv = gemtAntal(100, 10);
-tjek("halv fil første gang lukker ikke", halv.skalLukke === false && halv.sidst === 100);
+tjek("halv fil første gang lukker ikke", halv.skalLukke === false && halv.sidst === 80);
 halv = gemtAntal(halv.sidst, 10);
-tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.sidst === 100);
+tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.sidst === 64);
 const hel = gemtAntal(100, 80);
 tjek("hel fil gemmer det nye antal", hel.skalLukke === true && hel.sidst === 80);
+tjek("tom fil ændrer ikke grundlaget", næsteSidstAntal(0, 100) === 100);
+
+// Vedvarende fald: 100 → 45 må ikke spærre lukning for altid.
+let fald = gemtAntal(100, 45);
+tjek("vedvarende fald lukker ikke første gang", fald.skalLukke === false && fald.sidst === 80);
+fald = gemtAntal(fald.sidst, 45);
+tjek("vedvarende fald lukker når grundlaget er sænket", fald.skalLukke === true && fald.sidst === 45);
+let lavt = 100;
+let lukketEfter = 0;
+for (let i = 1; i <= 12; i++) {
+  const trin = gemtAntal(lavt, 45);
+  lavt = trin.sidst;
+  if (trin.skalLukke) { lukketEfter = i; break; }
+}
+tjek("vedvarende fald bliver lukket inden for få kørsler", lukketEfter === 2 && lavt === 45);
 
 // Mock-db: fotografen frigøres før lukningen. Fejler lukningen, får fotografen opgaven igen.
 async function lukMedMock(db) {

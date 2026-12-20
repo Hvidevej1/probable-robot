@@ -11,7 +11,7 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, næsteSidstAntal, parseFil } from "./datex.js";
 
 // Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
 // lukkes, bare fordi den ikke står i Datex-filen endnu.
@@ -400,8 +400,12 @@ async function hent() {
     }
   }
   const gemt: Record<string, unknown> = { id: 1, sidst_ok: new Date().toISOString(), fejl: rækkeFejl || null };
-  // Gem kun antallet, når lukning var tilladt. Et fald under halvdelen må ikke blive det nye grundlag efter ét minut.
-  if (harAntal && skalLukke && antal > 0) gemt.sidst_antal = antal;
+  // Et fald under halvdelen lukker ikke. Grundlaget sænkes højst 20 %, så et vedvarende fald kan lukke senere.
+  // Tom fil ændrer ikke grundlaget.
+  if (harAntal && antal > 0) {
+    const næste = næsteSidstAntal(antal, status?.sidst_antal ?? null);
+    if (næste != null) gemt.sidst_antal = næste;
+  }
   const { error: gemFejl } = await db.from("vd_status").upsert(gemt);
   if (gemFejl) throw new Error(gemFejl.message);
   if (rækkeFejl) return { ok: false, fejl: rækkeFejl, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };

@@ -166,6 +166,15 @@ export function maaLukke(antal, sidstAntal) {
   return true;
 }
 
+// Et vedvarende fald må ikke spærre lukning for altid.
+// Når lukning ikke er tilladt, sænkes grundlaget højst 20 % pr. kørsel.
+// Tom fil ændrer ikke grundlaget. Kolonnen er et heltal.
+export function næsteSidstAntal(antal, sidstAntal) {
+  if (!antal) return sidstAntal ?? null;
+  if (sidstAntal == null || maaLukke(antal, sidstAntal)) return antal;
+  return Math.max(antal, Math.floor(sidstAntal * 0.8));
+}
+
 // Er hændelsen dækket af mindst én åben post i den gyldige Datex-fil?
 export function dækketAfDatex(h, situationer) {
   for (const s of situationer || []) {
