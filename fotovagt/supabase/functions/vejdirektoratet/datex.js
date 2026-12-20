@@ -97,11 +97,13 @@ export function parseFil(xml, nu = new Date()) {
   const tekst = String(xml || "");
   if (!/SituationPublication/.test(tekst)) return { ok: false, fejl: "Ikke en Datex II SituationPublication" };
   const situationer = [];
+  const ids = [];
   for (const s of tekst.matchAll(/<(?:[\w]+:)?situation\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:[\w]+:)?situation>/gi)) {
+    ids.push(s[1]);
     const h = læsSituation(s[1], s[2], nu);
     if (h) situationer.push(h);
   }
-  return { ok: true, situationer };
+  return { ok: true, situationer, ids };
 }
 
 function læsSituation(id, krop, nu) {
@@ -159,11 +161,21 @@ export function erStatsvej(h) {
   return /\bE\s?\d{1,3}\b|\brute\s*\d{1,3}\b|motorvej(?!svej)|\bstorebælt|\bstorebaelt|\bmtv\b/i.test(t);
 }
 
-// Tom fil, eller under halvdelen af sidste kørsel, må ikke lukke noget.
+// Tom fil, intet gemt grundlag, eller under halvdelen af sidste kørsel, må ikke lukke noget.
 export function maaLukke(antal, sidstAntal) {
   if (!antal) return false;
-  if (sidstAntal != null && antal < sidstAntal / 2) return false;
+  if (sidstAntal == null) return false;
+  if (antal < sidstAntal / 2) return false;
   return true;
+}
+
+// Et vedvarende fald må ikke spærre lukning for altid.
+// Når lukning ikke er tilladt, sænkes grundlaget højst 20 % pr. kørsel.
+// Første kørsel gemmer antallet uden at lukke. Tom fil ændrer ikke grundlaget. Kolonnen er et heltal.
+export function næsteSidstAntal(antal, sidstAntal) {
+  if (!antal) return sidstAntal ?? null;
+  if (sidstAntal == null || maaLukke(antal, sidstAntal)) return antal;
+  return Math.max(antal, Math.floor(sidstAntal * 0.8));
 }
 
 // Er hændelsen dækket af mindst én åben post i den gyldige Datex-fil?
