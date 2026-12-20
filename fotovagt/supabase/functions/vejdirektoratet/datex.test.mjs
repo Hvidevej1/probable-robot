@@ -85,9 +85,11 @@ tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.statu
 tjek("lukning kræver samme tildelingstid", /medTagetTid\(lukQuery, h\.taget_tid/.test(lukHaendelseFn) && /select\("id,status,taget_af,taget_tid"\)/.test(lukHaendelseFn));
 tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
 tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /eq\("status", efter\.status\)/.test(lukHaendelseFn) && /nyTildeling/.test(lukHaendelseFn));
-tjek("ankomst på samme tildeling lukkes igen, selv om fotografen stadig er knyttet", /kunSammeFotograf/.test(lukHaendelseFn) && /knyttet\[0\]\.id === h\.taget_af/.test(lukHaendelseFn));
+tjek("ankomst på samme tildeling lukkes igen, selv om fotografen stadig er knyttet", /kunSammeFotograf/.test(lukHaendelseFn) && /knyttet\[0\]\.id === fotoId/.test(lukHaendelseFn));
+tjek("genlukning nulstiller ikke fotografen før frigørelsen", !/taget_af: null/.test(lukHaendelseFn) && /hængende\?\.length === 1/.test(lukHaendelseFn));
+tjek("hængende fotograf på lukket hændelse lader ikke koblingen blive lukket", /efterFrigør\?\.length\) return false/.test(lukHaendelseFn));
 tjek("åben samme tildeling lader ikke Datex-koblingen blive lukket", /if \(!ny && !anden\) return false/.test(lukHaendelseFn));
-tjek("lukning frigør kun den fotograf, lukningen gjaldt", /frigørHvisLukningenStadigGælder\(h\.id, nu, h\.taget_af, h\.taget_tid/.test(lukHaendelseFn));
+tjek("lukning frigør kun den fotograf, lukningen gjaldt", /frigørHvisLukningenStadigGælder\(h\.id, nu, fotoId, h\.taget_tid/.test(lukHaendelseFn));
 tjek("samme fotografs nye tildeling frigøres ikke", /sammeTid\(før\.taget_tid, tagetTid\)/.test(kilde) && /gendanFotograf\(fotoId, haendelseId, nu\)/.test(kilde));
 tjek("Datex-loggen skrives før fotografen frigøres", lukHaendelseFn.indexOf("await log(") < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
 const gendanFn = kilde.slice(kilde.indexOf("async function gendanFotograf"), kilde.indexOf("async function slipHvisUdenFotograf"));
