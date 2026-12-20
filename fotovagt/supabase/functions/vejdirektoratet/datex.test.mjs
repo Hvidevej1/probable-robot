@@ -83,10 +83,14 @@ tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.statu
 tjek("fotograf frigøres før lukningen, så opgaven ikke kan slippes tilbage", lukHaendelseFn.indexOf("await frigørFotograf") < lukHaendelseFn.indexOf('status: "afsluttet"'));
 tjek("fejlet lukning giver fotografen opgaven igen", /gendanFotograf/.test(lukHaendelseFn));
 const gendanFn = kilde.slice(kilde.indexOf("async function gendanFotograf"), kilde.indexOf("async function slipHvisUdenFotograf"));
-tjek("gendannelse tjekker hændelsen igen efter fotografen er knyttet", gendanFn.indexOf('.is("haendelse_id", null)') < gendanFn.lastIndexOf('from("haendelser")') && /frigørFotograf/.test(gendanFn));
+tjek("gendannelse tjekker hændelsen igen efter fotografen er knyttet", /slipHvisHændelsenIkkePasser/.test(gendanFn) && gendanFn.indexOf("haendelse_id !== haendelseId") < gendanFn.indexOf("slipHvisHændelsenIkkePasser"));
 tjek("optaget fotograf efterlader ikke hændelsen taget uden fotograf", /slipHvisUdenFotograf/.test(gendanFn));
+const slipFn = kilde.slice(kilde.indexOf("async function slipHvisUdenFotograf"), kilde.indexOf("async function retHaengendeFotografer"));
+tjek("gendannet tildeling beholder taget_tid og ankommet_tid", /taget_tid: før\?\.taget_tid/.test(slipFn) && /ankommet_tid: ankommet/.test(slipFn));
+tjek("flere tilknyttede fotografer får ikke hændelsen tildelt tilfældigt", /igen\?\.length \?\? 0\) > 1/.test(slipFn) && !/limit\(1\)/.test(slipFn));
 const retFn = kilde.slice(kilde.indexOf("async function retHaengendeFotografer"), kilde.indexOf("async function lukHaendelse"));
-tjek("åben hændelse uden fotograf rettes ved hver kørsel", /taget/.test(retFn) && /ankommet/.test(retFn) && /slipHvisUdenFotograf/.test(retFn));
+tjek("åben hændelse uden fotograf sættes tilbage til ny", /slipHvisUdenFotograf/.test(retFn) && !/gendanFotograf/.test(retFn));
+tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await frigørFotograf") > lukHaendelseFn.indexOf('status: "afsluttet"'));
 const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
 tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
 tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
@@ -142,10 +146,14 @@ function gendanEfterFejl(db) {
     }
     return;
   }
-  db.fotograf.haendelse_id = h.id;
+  if (db.fotograf.haendelse_id !== h.id) db.fotograf.haendelse_id = h.id;
   if (db.lukketUnderGendan) h.status = "afsluttet";
   if (!["taget", "ankommet"].includes(h.status) || h.taget_af !== db.fotograf.id) db.fotograf.haendelse_id = null;
 }
+const allerede = { id: "f1", haendelse_id: "h1", status: "ude" };
+const lukketEfterKnyt = { id: "h1", status: "taget", taget_af: "f1" };
+gendanEfterFejl({ fotograf: allerede, haendelse: lukketEfterKnyt, lukketUnderGendan: true });
+tjek("allerede knyttet fotograf slippes, hvis hændelsen lukkes før gentjek", allerede.haendelse_id === null && lukketEfterKnyt.status === "afsluttet");
 const anden = { id: "f1", haendelse_id: "h2", status: "ude" };
 const haengende = { id: "h1", status: "taget", taget_af: "f1" };
 gendanEfterFejl({ fotograf: anden, haendelse: haengende });

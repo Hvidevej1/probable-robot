@@ -99,19 +99,27 @@ async function gendanFotograf(fotoId: string, haendelseId: string, nu: string) {
     await slipHvisUdenFotograf(haendelseId, fotoId);
     return;
   }
-  const { data: rettet, error: retFejl } = await db.from("profiles").update({
-    haendelse_id: haendelseId,
-    status: h.status === "ankommet" ? "ankommet" : "optaget",
-    status_tid: nu,
-  }).eq("id", fotoId).is("haendelse_id", null).select("id");
-  if (retFejl) throw new Error(retFejl.message);
-  if (!rettet?.length) {
-    const { data: igenFoto, error: igenFotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
-    if (igenFotoFejl) throw new Error(igenFotoFejl.message);
-    if (igenFoto?.haendelse_id !== haendelseId) await slipHvisUdenFotograf(haendelseId, fotoId);
-    return;
+  if (foto?.haendelse_id !== haendelseId) {
+    const { data: rettet, error: retFejl } = await db.from("profiles").update({
+      haendelse_id: haendelseId,
+      status: h.status === "ankommet" ? "ankommet" : "optaget",
+      status_tid: nu,
+    }).eq("id", fotoId).is("haendelse_id", null).select("id");
+    if (retFejl) throw new Error(retFejl.message);
+    if (!rettet?.length) {
+      const { data: igenFoto, error: igenFotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
+      if (igenFotoFejl) throw new Error(igenFotoFejl.message);
+      if (igenFoto?.haendelse_id !== haendelseId) {
+        await slipHvisUdenFotograf(haendelseId, fotoId);
+        return;
+      }
+    }
   }
-  // Lukningen kan være nået at ske, efter vi læste status. Så må fotografen ikke blive hængende på den lukkede hændelse.
+  // Også når fotografen allerede var knyttet: lukning eller ny tildeling kan være sket efter første læsning.
+  await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
+}
+
+async function slipHvisHændelsenIkkePasser(fotoId: string, haendelseId: string, nu: string) {
   const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
   if (igenFejl) throw new Error(igenFejl.message);
   if (!igen || igen.taget_af !== fotoId || !["taget", "ankommet"].includes(igen.status)) {
@@ -121,21 +129,30 @@ async function gendanFotograf(fotoId: string, haendelseId: string, nu: string) {
 
 // Åben hændelse uden tilknyttet fotograf sættes tilbage til ny, så en anden kan tage den.
 async function slipHvisUdenFotograf(haendelseId: string, fotoId: string) {
-  const { data: knyttet, error } = await db.from("profiles").select("id").eq("haendelse_id", haendelseId).limit(1);
+  const { data: knyttet, error } = await db.from("profiles").select("id").eq("haendelse_id", haendelseId);
   if (error) throw new Error(error.message);
   if (knyttet?.length) return;
+  const { data: før, error: førFejl } = await db.from("haendelser").select("status,taget_tid,ankommet_tid").eq("id", haendelseId).maybeSingle();
+  if (førFejl) throw new Error(førFejl.message);
   const { error: slipFejl } = await db.from("haendelser").update({
     status: "ny", taget_af: null, taget_tid: null, ankommet_tid: null,
   }).eq("id", haendelseId).eq("taget_af", fotoId).in("status", ["taget", "ankommet"]);
   if (slipFejl) throw new Error(slipFejl.message);
   // Hvis fotografen blev knyttet igen, mens vi satte hændelsen til ny, skal den ikke stå som ny.
-  const { data: igen, error: igenFejl } = await db.from("profiles").select("id,status").eq("haendelse_id", haendelseId).limit(1);
+  const { data: igen, error: igenFejl } = await db.from("profiles").select("id,status").eq("haendelse_id", haendelseId);
   if (igenFejl) throw new Error(igenFejl.message);
+  if ((igen?.length ?? 0) > 1) {
+    const nu = new Date().toISOString();
+    await frigørFotograf(haendelseId, nu);
+    return;
+  }
   if (igen?.length === 1) {
+    const ankommet = før?.status === "ankommet" || igen[0].status === "ankommet";
     const { error: tilbageFejl } = await db.from("haendelser").update({
-      status: igen[0].status === "ankommet" ? "ankommet" : "taget",
+      status: ankommet ? "ankommet" : "taget",
       taget_af: igen[0].id,
-      taget_tid: new Date().toISOString(),
+      taget_tid: før?.taget_tid ?? new Date().toISOString(),
+      ankommet_tid: ankommet ? (før?.ankommet_tid ?? new Date().toISOString()) : null,
     }).eq("id", haendelseId).eq("status", "ny");
     if (tilbageFejl) throw new Error(tilbageFejl.message);
   }
@@ -158,16 +175,14 @@ async function retHaengendeFotografer() {
   }
   const { data: åbne, error: åbneFejl } = await db.from("haendelser").select("id,status,taget_af").in("status", ["taget", "ankommet"]).not("taget_af", "is", null);
   if (åbneFejl) throw new Error(åbneFejl.message);
-  const knyttet = new Set(ids);
+  // Knyt ikke fotografen igen her. En lukning, der er i gang, har lige frigjort fotografen,
+  // og en ny tilknytning kan blive siddende, når hændelsen lukkes.
   for (const h of åbne ?? []) {
-    if (!h.taget_af || knyttet.has(h.id)) continue;
-    const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", h.taget_af).maybeSingle();
-    if (fotoFejl) throw new Error(fotoFejl.message);
-    if (!foto || foto.haendelse_id) {
-      await slipHvisUdenFotograf(h.id, h.taget_af);
-      continue;
-    }
-    await gendanFotograf(h.taget_af, h.id, nu);
+    if (!h.taget_af) continue;
+    const { data: knyttet, error: kFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
+    if (kFejl) throw new Error(kFejl.message);
+    if (knyttet?.length) continue;
+    await slipHvisUdenFotograf(h.id, h.taget_af);
   }
 }
 
@@ -194,6 +209,8 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
     if (h.taget_af) await gendanFotograf(h.taget_af, h.id, nu);
     throw e;
   }
+  // En anden kørsel kan have knyttet fotografen igen, mens lukningen var i gang.
+  await frigørFotograf(h.id, nu);
   await log(h.id, handling);
   return true;
 }
