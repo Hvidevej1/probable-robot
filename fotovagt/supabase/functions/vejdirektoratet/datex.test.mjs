@@ -79,13 +79,15 @@ tjek("luk-variablen skygger ikke funktionen luk", !/\bconst luk\b/.test(kilde) &
 const opret = kilde.slice(kilde.indexOf("async function opretEllerKnyt"), kilde.indexOf("async function hent()"));
 tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf('await log(haendelseId, "ny hændelse fra Vejdirektoratet")'));
 const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("// Efter et lykkedes Datex-kald"));
-tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
+tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørHvisLukningenStadigGælder/.test(lukFn));
 const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
 tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
-tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørFotograf"));
-tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /eq\("status", efter\.status\)/.test(lukHaendelseFn));
-tjek("lukning frigør kun den fotograf, lukningen gjaldt", /frigørFotograf\(h\.id, nu, h\.taget_af\)/.test(lukHaendelseFn));
-tjek("Datex-loggen skrives før fotografen frigøres", lukHaendelseFn.indexOf("await log(") < lukHaendelseFn.indexOf("await frigørFotograf"));
+tjek("lukning kræver samme tildelingstid", /medTagetTid\(lukQuery, h\.taget_tid/.test(lukHaendelseFn) && /select\("id,status,taget_af,taget_tid"\)/.test(lukHaendelseFn));
+tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
+tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /eq\("status", efter\.status\)/.test(lukHaendelseFn) && /nyTildeling/.test(lukHaendelseFn));
+tjek("lukning frigør kun den fotograf, lukningen gjaldt", /frigørHvisLukningenStadigGælder\(h\.id, nu, h\.taget_af, h\.taget_tid/.test(lukHaendelseFn));
+tjek("samme fotografs nye tildeling frigøres ikke", /sammeTid\(før\.taget_tid, tagetTid\)/.test(kilde) && /gendanFotograf\(fotoId, haendelseId, nu\)/.test(kilde));
+tjek("Datex-loggen skrives før fotografen frigøres", lukHaendelseFn.indexOf("await log(") < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
 const gendanFn = kilde.slice(kilde.indexOf("async function gendanFotograf"), kilde.indexOf("async function slipHvisUdenFotograf"));
 tjek("gendannelse tjekker hændelsen igen efter fotografen er knyttet", /slipHvisHændelsenIkkePasser/.test(gendanFn) && gendanFn.indexOf("haendelse_id !== haendelseId") < gendanFn.indexOf("slipHvisHændelsenIkkePasser"));
 tjek("optaget fotograf efterlader ikke hændelsen taget uden fotograf", /slipHvisUdenFotograf/.test(gendanFn));
@@ -95,7 +97,7 @@ tjek("flere tilknyttede fotografer får ikke hændelsen tildelt tilfældigt", /i
 tjek("ny fotograf slippes ikke, når flere peger på hændelsen", /p\.id !== behold/.test(slipFn) && /taget_af/.test(slipFn));
 const retFn = kilde.slice(kilde.indexOf("async function retHaengendeFotografer"), kilde.indexOf("async function lukHaendelse"));
 tjek("åben hændelse uden fotograf sættes tilbage til ny", /slipHvisUdenFotograf/.test(retFn) && !/gendanFotograf/.test(retFn));
-tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await frigørFotograf") > lukHaendelseFn.indexOf('status: "afsluttet"'));
+tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await frigørHvisLukningenStadigGælder") > lukHaendelseFn.indexOf('status: "afsluttet"'));
 const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
 tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
 tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
@@ -184,6 +186,25 @@ const lukketImens = { id: "h1", status: "taget", taget_af: "f1" };
 const ledig = { id: "f1", haendelse_id: null, status: "ledig" };
 gendanEfterFejl({ fotograf: ledig, haendelse: lukketImens, lukketUnderGendan: true });
 tjek("gendannelse slipper fotografen, hvis hændelsen blev lukket imens", ledig.haendelse_id === null && lukketImens.status === "afsluttet");
+
+// Samme fotograf kan få opgaven igen, efter Datex har lukket den. Den nye tildeling har et nyt taget_tid.
+function frigørKunSammeTildeling(db, læstTid) {
+  if (db.haendelse.status !== "afsluttet" && db.haendelse.status !== "annulleret") return;
+  if (db.haendelse.taget_tid !== læstTid) return;
+  if (db.fotograf.haendelse_id === db.haendelse.id) db.fotograf = { ...db.fotograf, haendelse_id: null, status: "ledig" };
+}
+const nyTildeling = {
+  haendelse: { id: "h1", status: "taget", taget_af: "f1", taget_tid: "t2" },
+  fotograf: { id: "f1", haendelse_id: "h1", status: "ude" },
+};
+frigørKunSammeTildeling(nyTildeling, "t1");
+tjek("samme fotograf beholder en ny tildeling efter lukningen", nyTildeling.fotograf.haendelse_id === "h1" && nyTildeling.haendelse.status === "taget");
+const stadigLukket = {
+  haendelse: { id: "h1", status: "afsluttet", taget_af: "f1", taget_tid: "t1" },
+  fotograf: { id: "f1", haendelse_id: "h1", status: "ude" },
+};
+frigørKunSammeTildeling(stadigLukket, "t1");
+tjek("den oprindelige tildeling frigøres, når lukningen stadig gælder", stadigLukket.fotograf.haendelse_id === null);
 
 const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
 if (deno.error && deno.error.code === "ENOENT") {
