@@ -1,10 +1,10 @@
 // Tester Datex-læseren. Kør: node datex.test.mjs
-// Finder den downloadede fil fra feed 1206, hvis den ligger i Downloads, på skrivebordet,
-// i projektet eller under .grok.
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { dækketAfDatex, erStatsvej, findEksisterende, muligDatex, parseFil } from "./datex.js";
+// Bruger kun den anonymiserede fil i testdata/. Ingen søgning på en lokal disk.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, næsteSidstAntal, parseFil } from "./datex.js";
 
 let fejl = 0;
 const tjek = (navn, ok) => { if (!ok) { fejl++; console.error("FEJL:", navn); } else console.log("ok", navn); };
@@ -54,61 +54,138 @@ tjek("nærmeste uheld på samme vej matches", findEksisterende(ny, [a, b])?.id =
 tjek("to lige nære uheld matches ikke", findEksisterende({ ...ny, lat: 55.455, lon: 11.695 }, [a, b])?.flertydig === true);
 tjek("E20 er statsvej", erStatsvej({ titel: "Havareret køretøj – E20 Fynske Motorvej", adresse: "Nyborg" }) === true);
 tjek("villavej er ikke statsvej", erStatsvej({ titel: "Uheld", adresse: "Byvej 12, Aarhus" }) === false);
+tjek("Motorvejsvej er ikke statsvej", erStatsvej({ titel: "Uheld", adresse: "Motorvejsvej 4, Aarhus" }) === false);
+tjek("tom fil lukker ikke", maaLukke(0, 4) === false);
+tjek("halveret fil lukker ikke", maaLukke(1, 4) === false);
+tjek("hel fil må lukke", maaLukke(3, 4) === true);
 tjek("statsvej uden Datex-dækning", dækketAfDatex({ id: "a", status: "ny", kategori: "Trafik", lat: 55.31, lon: 10.81, titel: "Havareret – E20", adresse: "Nyborg", tekst: "E20" }, []) === false);
-tjek("nær Datex-melding lukkes ikke", muligDatex(
-  { id: "a", status: "ny", kategori: "Trafik", lat: 55.45, lon: 11.69, titel: "Uheld", adresse: "E20", tekst: "E20" },
-  [{ slut: false, vej: "e20", gade: "vestmotorvejen", kategori: "Trafik", lat: 55.452, lon: 11.691 }],
-) === true);
-tjek("filtreret situation står stadig i filen", parseFil(VIND).ids?.includes("vind-1") === true);
 
-function findXml() {
-  const rødder = [
-    join(homedir(), "Downloads"),
-    join(homedir(), "Desktop"),
-    join(homedir(), "Skrivebord"),
-  ];
-  const fund = [];
-  for (const rod of rødder) {
-    if (fund.length) break;
-    if (!existsSync(rod)) continue;
-    const stak = [[rod, 0]];
-    while (stak.length && !fund.length) {
-      const [mappe, dybde] = stak.pop();
-      let navne;
-      try { navne = readdirSync(mappe); } catch { continue; }
-      for (const navn of navne) {
-        if (navn === "node_modules" || navn === ".git") continue;
-        const sti = join(mappe, navn);
-        let st;
-        try { st = statSync(sti); } catch { continue; }
-        if (st.isDirectory()) {
-          if (dybde < 4) stak.push([sti, dybde + 1]);
-          continue;
-        }
-        if (/datex|snapshot|traffic\+events/i.test(navn) && navn.endsWith(".xml")) fund.push(sti);
-      }
-    }
-  }
-  return fund;
+const filSti = join(dirname(fileURLToPath(import.meta.url)), "testdata", "snapshot.xml");
+const xml = readFileSync(filSti, "utf8");
+const fil = parseFil(xml, new Date("2026-12-15T17:43:30Z"));
+tjek("filen er Datex II", fil.ok === true);
+tjek("tre hændelser", fil.situationer.length === 3);
+tjek("havareret køretøj på Kalundborgmotorvejen", fil.situationer.some((s) => /Havareret køretøj/.test(s.titel) && /Kalundborgmotorvejen/.test(s.titel)));
+tjek("tabt gods på Køge Bugt", fil.situationer.some((s) => /Tabt gods/.test(s.titel) && /Køge Bugt/.test(s.titel)));
+tjek("køretøj i brand på Vestmotorvejen", fil.situationer.some((s) => /Køretøj i brand/.test(s.titel) && /Vestmotorvejen/.test(s.titel)));
+tjek("teksten er på dansk", fil.situationer.every((s) => /Kilde: Vejdirektoratet/.test(s.tekst) && !/&lt;|&amp;/.test(s.adresse)));
+tjek("ingen er ophørt i det snapshot", fil.situationer.every((s) => s.slut === false && s.kategori === "Trafik"));
+tjek("koordinater ligger i Danmark", fil.situationer.every((s) => s.lat > 54 && s.lat < 58 && s.lon > 8 && s.lon < 13));
+
+const kilde = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "index.ts"), "utf8");
+tjek("luk-variablen skygger ikke funktionen luk", !/\bconst luk\b/.test(kilde) && /\bawait luk\(/.test(kilde));
+const opret = kilde.slice(kilde.indexOf("async function opretEllerKnyt"), kilde.indexOf("async function hent()"));
+tjek("kobling gemmes før log", opret.indexOf('from("vd_uheld").upsert') >= 0 && opret.indexOf('from("vd_uheld").upsert') < opret.indexOf("await log("));
+const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("// Efter et lykkedes Datex-kald"));
+tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørFotograf/.test(lukFn));
+const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
+tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
+tjek("fotograf frigøres før lukningen, så opgaven ikke kan slippes tilbage", lukHaendelseFn.indexOf("await frigørFotograf") < lukHaendelseFn.indexOf('status: "afsluttet"'));
+tjek("fejlet lukning giver fotografen opgaven igen", /gendanFotograf/.test(lukHaendelseFn));
+const gendanFn = kilde.slice(kilde.indexOf("async function gendanFotograf"), kilde.indexOf("async function slipHvisUdenFotograf"));
+tjek("gendannelse tjekker hændelsen igen efter fotografen er knyttet", /slipHvisHændelsenIkkePasser/.test(gendanFn) && gendanFn.indexOf("haendelse_id !== haendelseId") < gendanFn.indexOf("slipHvisHændelsenIkkePasser"));
+tjek("optaget fotograf efterlader ikke hændelsen taget uden fotograf", /slipHvisUdenFotograf/.test(gendanFn));
+const slipFn = kilde.slice(kilde.indexOf("async function slipHvisUdenFotograf"), kilde.indexOf("async function retHaengendeFotografer"));
+tjek("gendannet tildeling beholder taget_tid og ankommet_tid", /taget_tid: før\?\.taget_tid/.test(slipFn) && /ankommet_tid: ankommet/.test(slipFn));
+tjek("flere tilknyttede fotografer får ikke hændelsen tildelt tilfældigt", /igen\?\.length \?\? 0\) > 1/.test(slipFn) && !/limit\(1\)/.test(slipFn));
+tjek("ny fotograf slippes ikke, når flere peger på hændelsen", /p\.id !== behold/.test(slipFn) && /taget_af/.test(slipFn));
+const retFn = kilde.slice(kilde.indexOf("async function retHaengendeFotografer"), kilde.indexOf("async function lukHaendelse"));
+tjek("åben hændelse uden fotograf sættes tilbage til ny", /slipHvisUdenFotograf/.test(retFn) && !/gendanFotograf/.test(retFn));
+tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await frigørFotograf") > lukHaendelseFn.indexOf('status: "afsluttet"'));
+const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
+tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
+tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
+tjek("grundlaget opdateres efter et fald, men ikke ved tom fil", /næsteSidstAntal\(antal, status\?\.sidst_antal/.test(kilde) && /if \(harAntal && antal > 0\)/.test(kilde));
+tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
+
+// Halv fil lukker ikke. Grundlaget sænkes højst 20 %, så anden kørsel stadig ikke lukker.
+function gemtAntal(sidst, antal) {
+  const skalLukke = maaLukke(antal, sidst);
+  return { skalLukke, sidst: næsteSidstAntal(antal, sidst) };
 }
+let halv = gemtAntal(100, 10);
+tjek("halv fil første gang lukker ikke", halv.skalLukke === false && halv.sidst === 80);
+halv = gemtAntal(halv.sidst, 10);
+tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.sidst === 64);
+const hel = gemtAntal(100, 80);
+tjek("hel fil gemmer det nye antal", hel.skalLukke === true && hel.sidst === 80);
+tjek("tom fil ændrer ikke grundlaget", næsteSidstAntal(0, 100) === 100);
 
-const filer = findXml();
-if (!filer.length) {
-  console.log("sprang snapshot over: ingen lokal Datex-fil");
+// Vedvarende fald: 100 → 45 må ikke spærre lukning for altid.
+let fald = gemtAntal(100, 45);
+tjek("vedvarende fald lukker ikke første gang", fald.skalLukke === false && fald.sidst === 80);
+fald = gemtAntal(fald.sidst, 45);
+tjek("vedvarende fald lukker når grundlaget er sænket", fald.skalLukke === true && fald.sidst === 45);
+let lavt = 100;
+let lukketEfter = 0;
+for (let i = 1; i <= 12; i++) {
+  const trin = gemtAntal(lavt, 45);
+  lavt = trin.sidst;
+  if (trin.skalLukke) { lukketEfter = i; break; }
+}
+tjek("vedvarende fald bliver lukket inden for få kørsler", lukketEfter === 2 && lavt === 45);
+
+// Mock-db: fotografen frigøres før lukningen. Fejler lukningen, får fotografen opgaven igen.
+async function lukMedMock(db) {
+  const h = db.haendelse;
+  if (!h || !["ny", "taget", "ankommet"].includes(h.status)) {
+    if (h?.status === "afsluttet" && db.fotograf.haendelse_id === h.id) db.fotograf = { haendelse_id: null, status: "ledig" };
+    return false;
+  }
+  db.fotograf = { haendelse_id: null, status: "ledig" };
+  if (db.fejlVedLuk) {
+    if (["taget", "ankommet"].includes(h.status) && db.fotograf.haendelse_id == null) db.fotograf = { haendelse_id: h.id, status: "ude" };
+    throw new Error("luk fejlede");
+  }
+  h.status = "afsluttet";
+  return true;
+}
+const mock = { haendelse: { id: "h1", status: "taget" }, fotograf: { haendelse_id: "h1", status: "ude" }, fejlVedLuk: true };
+let lukFejl = false;
+try { await lukMedMock(mock); } catch { lukFejl = true; }
+tjek("fejl ved lukning giver fotografen opgaven igen", lukFejl && mock.fotograf.haendelse_id === "h1" && mock.haendelse.status === "taget");
+mock.fejlVedLuk = false;
+await lukMedMock(mock);
+tjek("lykket lukning efterlader fotografen ledig", mock.haendelse.status === "afsluttet" && mock.fotograf.haendelse_id === null);
+mock.fotograf = { haendelse_id: "h1", status: "ude" };
+await lukMedMock(mock);
+tjek("næste kørsel retter en fotograf der hænger på en lukket hændelse", mock.fotograf.haendelse_id === null && mock.fotograf.status === "ledig");
+
+// Fejlet lukning, mens fotografen når at tage en anden opgave: den gamle hændelse må ikke blive hængende.
+function gendanEfterFejl(db) {
+  const h = db.haendelse;
+  if (!h || h.taget_af !== db.fotograf.id || !["taget", "ankommet"].includes(h.status)) return;
+  if (db.fotograf.haendelse_id && db.fotograf.haendelse_id !== h.id) {
+    if (h.status === "taget" || h.status === "ankommet") {
+      h.status = "ny";
+      h.taget_af = null;
+    }
+    return;
+  }
+  if (db.fotograf.haendelse_id !== h.id) db.fotograf.haendelse_id = h.id;
+  if (db.lukketUnderGendan) h.status = "afsluttet";
+  if (!["taget", "ankommet"].includes(h.status) || h.taget_af !== db.fotograf.id) db.fotograf.haendelse_id = null;
+}
+const allerede = { id: "f1", haendelse_id: "h1", status: "ude" };
+const lukketEfterKnyt = { id: "h1", status: "taget", taget_af: "f1" };
+gendanEfterFejl({ fotograf: allerede, haendelse: lukketEfterKnyt, lukketUnderGendan: true });
+tjek("allerede knyttet fotograf slippes, hvis hændelsen lukkes før gentjek", allerede.haendelse_id === null && lukketEfterKnyt.status === "afsluttet");
+const anden = { id: "f1", haendelse_id: "h2", status: "ude" };
+const haengende = { id: "h1", status: "taget", taget_af: "f1" };
+gendanEfterFejl({ fotograf: anden, haendelse: haengende });
+tjek("fotograf på anden opgave får ikke den gamle hændelse, og den bliver ny", anden.haendelse_id === "h2" && haengende.status === "ny" && haengende.taget_af === null);
+const lukketImens = { id: "h1", status: "taget", taget_af: "f1" };
+const ledig = { id: "f1", haendelse_id: null, status: "ledig" };
+gendanEfterFejl({ fotograf: ledig, haendelse: lukketImens, lukketUnderGendan: true });
+tjek("gendannelse slipper fotografen, hvis hændelsen blev lukket imens", ledig.haendelse_id === null && lukketImens.status === "afsluttet");
+
+const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
+if (deno.error && deno.error.code === "ENOENT") {
+  tjek("deno check index.ts", false);
+  console.error("deno mangler, så typetjekket kan ikke køre");
 } else {
-  const xml = readFileSync(filer[0], "utf8");
-  const fil = parseFil(xml, new Date("2026-12-15T17:43:30Z"));
-  console.log("fil", filer[0]);
-  tjek("filen er Datex II", fil.ok === true);
-  tjek("tre hændelser", fil.situationer.length === 3);
-  const titler = fil.situationer.map((s) => s.titel).join(" | ");
-  console.log("titler", titler);
-  tjek("havareret køretøj på Kalundborgmotorvejen", fil.situationer.some((s) => /Havareret køretøj/.test(s.titel) && /Kalundborgmotorvejen/.test(s.titel)));
-  tjek("tabt gods på Køge Bugt", fil.situationer.some((s) => /Tabt gods/.test(s.titel) && /Køge Bugt/.test(s.titel)));
-  tjek("køretøj i brand på Vestmotorvejen", fil.situationer.some((s) => /Køretøj i brand/.test(s.titel) && /Vestmotorvejen/.test(s.titel)));
-  tjek("teksten er på dansk", fil.situationer.every((s) => /Kilde: Vejdirektoratet/.test(s.tekst) && !/&lt;|&amp;/.test(s.adresse)));
-  tjek("ingen er ophørt i det snapshot", fil.situationer.every((s) => s.slut === false && s.kategori === "Trafik"));
-  tjek("koordinater ligger i Danmark", fil.situationer.every((s) => s.lat > 54 && s.lat < 58 && s.lon > 8 && s.lon < 13));
+  tjek("deno check index.ts", deno.status === 0);
+  if (deno.status !== 0) console.error(deno.stderr || deno.stdout);
 }
 
 console.log(fejl ? `\n${fejl} fejl` : "\nAlt OK");

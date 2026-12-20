@@ -97,13 +97,11 @@ export function parseFil(xml, nu = new Date()) {
   const tekst = String(xml || "");
   if (!/SituationPublication/.test(tekst)) return { ok: false, fejl: "Ikke en Datex II SituationPublication" };
   const situationer = [];
-  const ids = [];
   for (const s of tekst.matchAll(/<(?:[\w]+:)?situation\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:[\w]+:)?situation>/gi)) {
-    ids.push(s[1]);
     const h = læsSituation(s[1], s[2], nu);
     if (h) situationer.push(h);
   }
-  return { ok: true, situationer, ids };
+  return { ok: true, situationer };
 }
 
 function læsSituation(id, krop, nu) {
@@ -157,7 +155,24 @@ export function afstandKm(a, b) {
 // Statsvej / Storebælt: E-veje, ruter og motorveje. Kommunale veje lukkes ikke via Datex.
 export function erStatsvej(h) {
   const t = `${h?.titel || ""} ${h?.adresse || ""} ${h?.tekst || ""}`;
-  return /\bE\s?\d{1,3}\b|\brute\s*\d{1,3}\b|motorvej|\bstorebælt|\bstorebaelt|\bmtv\b/i.test(t);
+  // "motorvej" må ikke ramme et vejnavn som Motorvejsvej.
+  return /\bE\s?\d{1,3}\b|\brute\s*\d{1,3}\b|motorvej(?!svej)|\bstorebælt|\bstorebaelt|\bmtv\b/i.test(t);
+}
+
+// Tom fil, eller under halvdelen af sidste kørsel, må ikke lukke noget.
+export function maaLukke(antal, sidstAntal) {
+  if (!antal) return false;
+  if (sidstAntal != null && antal < sidstAntal / 2) return false;
+  return true;
+}
+
+// Et vedvarende fald må ikke spærre lukning for altid.
+// Når lukning ikke er tilladt, sænkes grundlaget højst 20 % pr. kørsel.
+// Tom fil ændrer ikke grundlaget. Kolonnen er et heltal.
+export function næsteSidstAntal(antal, sidstAntal) {
+  if (!antal) return sidstAntal ?? null;
+  if (sidstAntal == null || maaLukke(antal, sidstAntal)) return antal;
+  return Math.max(antal, Math.floor(sidstAntal * 0.8));
 }
 
 // Er hændelsen dækket af mindst én åben post i den gyldige Datex-fil?
@@ -166,19 +181,6 @@ export function dækketAfDatex(h, situationer) {
     if (s.slut) continue;
     const m = findEksisterende(s, [h]);
     if (m && !m.flertydig && m.id === h.id) return true;
-  }
-  return false;
-}
-
-// Et usikkert match må ikke lukke hændelsen. Tæt på, eller samme vej uden koordinater, tæller som stadig meldt.
-export function muligDatex(h, situationer) {
-  if (dækketAfDatex(h, situationer)) return true;
-  for (const s of situationer || []) {
-    if (s.slut) continue;
-    const d = afstandKm(s, h);
-    if (d != null && d < 2) return true;
-    const sammeVej = !!(s.vej && vejNøgle(`${h.titel} ${h.adresse} ${h.tekst}`) === s.vej);
-    if (d == null && sammeVej) return true;
   }
   return false;
 }
