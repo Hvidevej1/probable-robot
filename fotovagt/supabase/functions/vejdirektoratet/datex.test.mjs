@@ -88,6 +88,7 @@ tjek("optaget fotograf efterlader ikke hændelsen taget uden fotograf", /slipHvi
 const slipFn = kilde.slice(kilde.indexOf("async function slipHvisUdenFotograf"), kilde.indexOf("async function retHaengendeFotografer"));
 tjek("gendannet tildeling beholder taget_tid og ankommet_tid", /taget_tid: før\?\.taget_tid/.test(slipFn) && /ankommet_tid: ankommet/.test(slipFn));
 tjek("flere tilknyttede fotografer får ikke hændelsen tildelt tilfældigt", /igen\?\.length \?\? 0\) > 1/.test(slipFn) && !/limit\(1\)/.test(slipFn));
+tjek("ny fotograf slippes ikke, når flere peger på hændelsen", /p\.id !== behold/.test(slipFn) && /taget_af/.test(slipFn));
 const retFn = kilde.slice(kilde.indexOf("async function retHaengendeFotografer"), kilde.indexOf("async function lukHaendelse"));
 tjek("åben hændelse uden fotograf sættes tilbage til ny", /slipHvisUdenFotograf/.test(retFn) && !/gendanFotograf/.test(retFn));
 tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await frigørFotograf") > lukHaendelseFn.indexOf('status: "afsluttet"'));

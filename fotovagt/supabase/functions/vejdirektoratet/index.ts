@@ -143,7 +143,13 @@ async function slipHvisUdenFotograf(haendelseId: string, fotoId: string) {
   if (igenFejl) throw new Error(igenFejl.message);
   if ((igen?.length ?? 0) > 1) {
     const nu = new Date().toISOString();
-    await frigørFotograf(haendelseId, nu);
+    const { data: nuH, error: nuFejl } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
+    if (nuFejl) throw new Error(nuFejl.message);
+    // Behold den fotograf, hændelsen peger på. De andre må ikke blive siddende, og den nye må ikke slippes.
+    const behold = nuH && ["taget", "ankommet"].includes(nuH.status) ? nuH.taget_af : null;
+    for (const p of igen ?? []) {
+      if (p.id !== behold) await frigørFotograf(haendelseId, nu, p.id);
+    }
     return;
   }
   if (igen?.length === 1) {
