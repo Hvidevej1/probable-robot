@@ -6,6 +6,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
@@ -43,15 +44,50 @@ export function sameOrigin(req) {
   }
 }
 
+// TRUSTED_PROXIES: kommasepareret liste af IP-adresser eller net (CIDR), fx "10.0.1.5,10.0.2.0/24".
+let proxyCache = { raw: null, list: null };
+function proxyList() {
+  const raw = String(process.env.TRUSTED_PROXIES || "");
+  if (proxyCache.raw === raw) return proxyCache.list;
+  const list = new net.BlockList();
+  for (const part of raw.split(",").map((item) => item.trim().toLowerCase().replace(/^::ffff:(?=\d+\.)/, "")).filter(Boolean)) {
+    const [ip, bits, extra] = part.split("/");
+    const version = net.isIP(ip);
+    const max = version === 4 ? 32 : 128;
+    const prefix = bits === undefined ? max : /^\d{1,3}$/.test(bits) ? Number(bits) : -1;
+    // /0 ville stole på alle og er altid en fejl.
+    if (!version || extra !== undefined || prefix < 1 || prefix > max) {
+      console.error("TRUSTED_PROXIES: ugyldig værdi springes over");
+      continue;
+    }
+    list.addSubnet(ip, prefix, version === 4 ? "ipv4" : "ipv6");
+  }
+  proxyCache = { raw, list };
+  return list;
+}
+
 export function namedProxy(address) {
-  const ip = String(address || "").replace(/^::ffff:/i, "").toLowerCase();
-  if (!ip) return false;
-  const allowed = String(process.env.TRUSTED_PROXIES || "").split(",").map((part) => part.trim().toLowerCase().replace(/^::ffff:/, "")).filter(Boolean);
-  return allowed.includes(ip);
+  const ip = String(address || "").replace(/^::ffff:(?=\d+\.)/i, "").toLowerCase();
+  const version = net.isIP(ip);
+  return version > 0 && proxyList().check(ip, version === 4 ? "ipv4" : "ipv6");
+}
+
+// Uden advarslen fejler alle kald tavst, når proxyen har fået en ny adresse. Højst én linje i timen pr. adresse.
+const warned = new Map();
+function warnUnknownProxy(address) {
+  const now = Date.now();
+  if (now - (warned.get(address) ?? -Infinity) < 3_600_000) return;
+  if (warned.size >= 50) warned.clear();
+  warned.set(address, now);
+  console.error(`proxy: ${address} sender X-Forwarded-*, men står ikke i TRUSTED_PROXIES`);
 }
 
 function behindProxy(req) {
-  return process.env.TRUST_PROXY === "1" && namedProxy(req.socket?.remoteAddress);
+  if (process.env.TRUST_PROXY !== "1") return false;
+  const address = req.socket?.remoteAddress;
+  if (namedProxy(address)) return true;
+  if (req.headers["x-forwarded-proto"] || req.headers["x-forwarded-for"]) warnUnknownProxy(String(address || "ukendt"));
+  return false;
 }
 
 export function httpsRequest(req) {
@@ -77,6 +113,25 @@ export function watchPool(pool) {
 
 const LOGIN_EMAIL = /^[a-z0-9._%+-]{1,64}@[a-z0-9.-]{1,189}\.[a-z]{2,24}$/;
 const FAILURE_CAP = 200;
+const MAX_TRIES = 8;
+
+// Push kræver alle tre værdier fra miljøet. Værdierne skrives aldrig i loggen.
+export function vapid(env = process.env) {
+  const publicKey = env.VAPID_PUBLIC_KEY || "";
+  const privateKey = env.VAPID_PRIVATE_KEY || "";
+  const subject = env.VAPID_SUBJECT || "";
+  const problems = [];
+  if (!/^[A-Za-z0-9_-]{87}$/.test(publicKey)) problems.push("VAPID_PUBLIC_KEY");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(privateKey)) problems.push("VAPID_PRIVATE_KEY");
+  if (!/^(mailto:[^\s@]+@[^\s@]+|https:\/\/\S+)$/.test(subject)) problems.push("VAPID_SUBJECT");
+  return problems.length ? { ok: false, problems } : { ok: true, publicKey, privateKey, subject };
+}
+
+// Browseren skal bruge den offentlige nøgle, der hører til den private i miljøet. Er push slået fra, er den tom.
+export function publicConfig(source, env = process.env) {
+  const keys = vapid(env);
+  return source.replace(/(vapidPublicKey:\s*)'[^']*'/, (_, name) => `${name}'${keys.ok ? keys.publicKey : ""}'`);
+}
 
 export function loginEmail(value) {
   const email = String(value || "").trim().toLowerCase();
@@ -239,27 +294,29 @@ export function createApp(pool, secret) {
     return existing.rows.length > 0 || Number(count.rows[0]?.n || 0) < FAILURE_CAP;
   }
 
-  async function noteFailure(key) {
+  // Forsøget tælles i ét trin, før koden tjekkes. Ellers kan mange samtidige kald komme forbi grænsen.
+  // Afviste kald forlænger ikke spærringen.
+  async function takeTry(key) {
     if (!await roomFor(key)) return false;
-    await pool.query(
-      `insert into app.login_failures (key, n, until) values ($1, 1, now() + interval '15 minutes')
-       on conflict (key) do update set n = case when app.login_failures.until < now() then 1 else app.login_failures.n + 1 end,
-         until = now() + interval '15 minutes'`,
-      [key],
+    const { rows } = await pool.query(
+      `insert into app.login_failures as f (key, n, until) values ($1, 1, now() + interval '15 minutes')
+       on conflict (key) do update set
+         n = case when f.until < now() then 1 else least(f.n + 1, 1000) end,
+         until = case when f.until < now() or f.n < $2 then now() + interval '15 minutes' else f.until end
+       returning n`,
+      [key, MAX_TRIES],
     );
-    return true;
+    return Number(rows[0]?.n) <= MAX_TRIES;
   }
 
   async function login(req, res, body) {
     if (!httpsRequest(req)) return json(res, 400, { error: "Login kræver en krypteret forbindelse." });
-    const email = loginEmail(body.email);
-    const password = String(body.password || "");
+    const email = typeof body.email === "string" ? loginEmail(body.email) : "";
+    const password = typeof body.password === "string" ? body.password : "";
     if (!email || !password || password.length > 200) return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
     const key = clientKey(req, secret, email);
     const ipKey = clientKey(req, secret, "*");
-    const limited = await pool.query(`select key from app.login_failures where key = any($1::text[]) and until > now() and n >= 8`, [[key, ipKey]]);
-    if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
-    if (!await roomFor(key) || !await roomFor(ipKey)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+    if (!await takeTry(ipKey) || !await takeTry(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
     const found = await pool.query(
       `select u.id from auth.users u
        join public.members m on lower(m.email) = lower(u.email::text)
@@ -267,10 +324,7 @@ export function createApp(pool, secret) {
          and u.encrypted_password = extensions.crypt($2, u.encrypted_password)`,
       [email, password],
     );
-    if (!found.rows.length) {
-      if (!await noteFailure(key) || !await noteFailure(ipKey)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
-      return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
-    }
+    if (!found.rows.length) return json(res, 401, { error: "Forkert e-mail eller adgangskode." });
     await pool.query(`delete from app.login_failures where key = any($1::text[])`, [[key, ipKey]]);
     const sid = token();
     await pool.query(`insert into app.sessions (id, user_id, expires) values ($1, $2, now() + interval '24 hours')`, [sid, found.rows[0].id]);
@@ -279,7 +333,12 @@ export function createApp(pool, secret) {
 
   async function handler(req, res) {
     const url = new URL(req.url || "/", "http://lokal");
-    const pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      return json(res, 400, { error: "Ugyldig adresse." });
+    }
     if (req.method === "GET" && (pathname === "/" || pathname === "/index.html")) {
       return send(res, 200, fs.readFileSync(path.join(ROOT, "index.html")), "text/html; charset=utf-8");
     }
@@ -299,6 +358,7 @@ export function createApp(pool, secret) {
         : name.endsWith(".css") ? "text/css; charset=utf-8"
         : name.endsWith(".webmanifest") ? "application/manifest+json"
         : name.endsWith(".png") ? "image/png" : "text/plain; charset=utf-8";
+      if (name === "config.js") return send(res, 200, publicConfig(fs.readFileSync(full, "utf8")), type);
       return send(res, 200, fs.readFileSync(full), type);
     }
     if (!pathname.startsWith("/api/")) return send(res, 404, "Ikke fundet.\n", "text/plain; charset=utf-8");
@@ -333,28 +393,34 @@ export function createApp(pool, secret) {
       });
     }
     if (req.method === "POST" && pathname === "/api/password") {
-      const current = String(body.current_password || "");
-      const password = String(body.password || "");
+      for (const value of [body.current_password, body.password]) {
+        if (value !== undefined && value !== null && typeof value !== "string") return json(res, 400, { error: "Ugyldig adgangskode." });
+      }
+      const current = body.current_password || "";
+      const password = body.password || "";
       const key = clientKey(req, secret, me.email);
-      const limited = await pool.query(`select n from app.login_failures where key = $1 and until > now() and n >= 8`, [key]);
-      if (limited.rows.length) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
-      if (!await roomFor(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
-      const fail = async () => {
-        if (!await noteFailure(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
-        return json(res, 403, { error: "Den nuværende adgangskode er forkert." });
-      };
-      if (!current || current.length > 200) return fail();
-      const ok = await pool.query(
+      if (!await takeTry(key)) return json(res, 429, { error: "For mange forsøg. Vent et kvarter." });
+      const ok = current && current.length <= 200 && (await pool.query(
         `select 1 from auth.users where id = $1 and encrypted_password = extensions.crypt($2, encrypted_password)`,
         [me.id, current],
-      );
-      if (!ok.rows.length) return fail();
+      )).rows.length > 0;
+      if (!ok) return json(res, 403, { error: "Den nuværende adgangskode er forkert." });
+      await pool.query(`delete from app.login_failures where key = $1`, [key]);
       if (password.length < 10 || password.length > 200) return json(res, 400, { error: "Adgangskoden skal være mindst 10 tegn." });
       if (current === password) return json(res, 400, { error: "Den nye adgangskode skal være forskellig fra den gamle." });
-      await pool.query(`delete from app.login_failures where key = $1`, [key]);
-      await pool.query(`update auth.users set encrypted_password = extensions.crypt($2, extensions.gen_salt('bf', 10)), updated_at = now() where id = $1`, [me.id, password]);
-      await pool.query(`delete from app.sessions where user_id = $1 and id <> $2`, [me.id, cookie(req, "sid")]);
-      return json(res, 200, { ok: true });
+      // Ét kald: koden skiftes, alle gamle sessioner lukkes, og denne browser får et nyt session-id.
+      const sid = token();
+      await pool.query(
+        `with skift as (
+           update auth.users set encrypted_password = extensions.crypt($2, extensions.gen_salt('bf', 10)), updated_at = now()
+           where id = $1 returning id
+         ), lukket as (
+           delete from app.sessions where user_id in (select id from skift)
+         )
+         insert into app.sessions (id, user_id, expires) select $3, id, now() + interval '24 hours' from skift`,
+        [me.id, password, sid],
+      );
+      return json(res, 200, { ok: true }, { "set-cookie": sessionCookie(sid, true) });
     }
     if (req.method === "POST" && pathname === "/api/meds") {
       const row = pick(body, MED_COLS);
@@ -500,10 +566,9 @@ export function createApp(pool, secret) {
   }
 
   async function sendTo(users, text, tag) {
-    const pub = process.env.VAPID_PUBLIC_KEY || "";
-    const priv = process.env.VAPID_PRIVATE_KEY || "";
-    if (!pub || !priv) return 0;
-    webpush.setVapidDetails("https://medicin.hrc-fotos.dk", pub, priv);
+    const keys = vapid();
+    if (!keys.ok) return 0;
+    webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
     const { rows } = await pool.query(`select endpoint, p256dh, auth from public.push_subscriptions where user_id = any($1::uuid[])`, [users]);
     let sent = 0;
     for (const row of rows) {
@@ -524,9 +589,9 @@ export function createApp(pool, secret) {
   }
 
   async function jobs() {
-    const pub = process.env.VAPID_PUBLIC_KEY || "";
-    const priv = process.env.VAPID_PRIVATE_KEY || "";
-    if (!pub || !priv) return;
+    await pool.query(`delete from app.login_failures where until <= now()`);
+    await pool.query(`delete from app.sessions where expires <= now()`);
+    if (!vapid().ok) return;
     const due = await pool.query(`select * from public.paamindelser_nu()`);
     for (const row of due.rows) {
       const names = [];
@@ -546,7 +611,8 @@ export function createApp(pool, secret) {
       }
       const text = reminderBody(row, names);
       const claimed = await pool.query(
-        `update public.paamindelser set sendt = now() where id = $1 and sendt is not distinct from $2 returning id`,
+        // pg læser tiden i hele millisekunder, men databasen gemmer mikrosekunder. Uden afrunding matcher den aldrig igen.
+        `update public.paamindelser set sendt = now() where id = $1 and date_trunc('milliseconds', sendt) is not distinct from $2 returning id`,
         [row.id, row.sendt],
       );
       if (!claimed.rows.length) continue;
@@ -572,6 +638,30 @@ async function selfTest() {
   if (sameOrigin({ headers: { origin: "https://ond.example", host: "app.example" } })) throw new Error("fremmed-origin");
   if (sameOrigin({ headers: { host: "app.example" } })) throw new Error("uden-origin");
   if (namedProxy("10.0.0.2")) throw new Error("proxy-uden-liste");
+  const log = console.error;
+  const lines = [];
+  console.error = (...args) => lines.push(args.join(" "));
+  try {
+    process.env.TRUSTED_PROXIES = "10.0.5.0/24, 100.64.0.0/10, fd00::/8, 0.0.0.0/0, vrøvl, 10.0.0.1/33";
+    if (!namedProxy("10.0.5.9") || !namedProxy("::ffff:100.100.1.1") || !namedProxy("fd00::12")) throw new Error("cidr");
+    if (namedProxy("10.0.6.1") || namedProxy("8.8.8.8") || namedProxy("10.0.0.1") || namedProxy("")) throw new Error("cidr-nej");
+    if (lines.length !== 3) throw new Error("cidr-log");
+    process.env.TRUST_PROXY = "1";
+    const stranger = { headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "192.168.9.9" } };
+    httpsRequest(stranger);
+    httpsRequest(stranger);
+    if (lines.filter((line) => line.includes("192.168.9.9")).length !== 1) throw new Error("proxy-advarsel");
+  } finally {
+    console.error = log;
+    delete process.env.TRUST_PROXY;
+  }
+  const noKeys = vapid({ VAPID_PUBLIC_KEY: "B".repeat(87), VAPID_PRIVATE_KEY: "a".repeat(43) });
+  if (noKeys.ok || noKeys.problems.join() !== "VAPID_SUBJECT") throw new Error("vapid-mangler");
+  const testEnv = { VAPID_PUBLIC_KEY: "B".repeat(87), VAPID_PRIVATE_KEY: "a".repeat(43), VAPID_SUBJECT: "mailto:a@b.dk" };
+  if (!vapid(testEnv).ok) throw new Error("vapid");
+  const configFile = fs.readFileSync(path.join(ROOT, "config.js"), "utf8");
+  if (!publicConfig(configFile, testEnv).includes(`vapidPublicKey: '${"B".repeat(87)}'`)) throw new Error("config-nøgle");
+  if (!publicConfig(configFile, {}).includes("vapidPublicKey: ''")) throw new Error("config-uden-nøgle");
   process.env.TRUSTED_PROXIES = "10.0.0.2,172.17.0.2,10.0.0.1";
   if (!namedProxy("::ffff:10.0.0.2") || namedProxy("172.18.0.1") || namedProxy("8.8.8.8")) throw new Error("proxy-liste");
   if (httpsRequest({ headers: { "x-forwarded-proto": "https" }, socket: { remoteAddress: "10.0.0.2" } })) throw new Error("https-uden-proxy");
@@ -619,7 +709,7 @@ async function selfTest() {
     headers: { "x-forwarded-for": "" },
     socket: { remoteAddress: "10.0.0.2" },
   }, secret, "a@b.dk");
-  async function passwordCall(body, match) {
+  async function passwordCall(body, match, tries = 1) {
     const writes = [];
     const pool = {
       async query(sql, params) {
@@ -628,9 +718,8 @@ async function selfTest() {
         if (sql.includes("count(*)")) return { rows: [{ n: 0 }] };
         if (sql.includes("select 1 from app.login_failures")) return { rows: [] };
         if (sql.includes("where until")) return { rows: [] };
-        if (sql.includes("from app.login_failures") && sql.startsWith("select")) return { rows: [] };
+        if (sql.includes("insert into app.login_failures")) { writes.push(params[0]); return { rows: [{ n: tries }] }; }
         if (sql.includes("extensions.crypt")) return { rows: match ? [{ ok: 1 }] : [] };
-        if (sql.includes("insert into app.login_failures")) { writes.push(params[0]); return { rows: [] }; }
         return { rows: [] };
       },
     };
@@ -645,14 +734,24 @@ async function selfTest() {
       socket: { remoteAddress: "10.0.0.2" },
       async *[Symbol.asyncIterator]() { yield payload; },
     };
-    const res = { status: 0, body: "", writeHead(status) { this.status = status; }, end(value) { this.body = value; } };
+    const res = { status: 0, body: "", writeHead(status, headers) { this.status = status; this.headers = headers; }, end(value) { this.body = value; } };
     await createApp(pool, secret).handler(req, res);
-    return { status: res.status, body: JSON.parse(res.body || "{}"), writes };
+    return { status: res.status, body: JSON.parse(res.body || "{}"), writes, cookie: res.headers["set-cookie"] || "" };
   }
   const missing = await passwordCall({ password: "ny-kode-1234" }, true);
   if (missing.status !== 403 || missing.writes[0] !== loginKey) throw new Error("uden-kode");
   const wrong = await passwordCall({ current_password: "forkert", password: "ny-kode-1234" }, false);
   if (wrong.status !== 403 || wrong.writes[0] !== loginKey) throw new Error("forkert-kode");
+  const array = await passwordCall({ current_password: ["rigtig"], password: "ny-kode-1234" }, true);
+  if (array.status !== 400 || array.writes.length) throw new Error("kode-som-liste");
+  if ((await passwordCall({ current_password: "rigtig", password: "ny-kode-1234" }, true, 9)).status !== 429) throw new Error("grænse");
+  if ((await passwordCall({ current_password: "rigtig", password: "kort" }, true)).status !== 400) throw new Error("kort-kode");
+  if ((await passwordCall({ current_password: "samme-kode-1", password: "samme-kode-1" }, true)).status !== 400) throw new Error("samme-kode");
+  const changed = await passwordCall({ current_password: "rigtig", password: "ny-kode-1234" }, true);
+  if (changed.status !== 200 || !/^sid=[\w-]{40,}/.test(changed.cookie) || changed.cookie.includes(sid)) throw new Error("nyt-session-id");
+  const badRes = { status: 0, writeHead(status) { this.status = status; }, end() {} };
+  await createApp({}, secret).handler({ method: "GET", url: "/api/%E0", headers: {}, socket: {} }, badRes);
+  if (badRes.status !== 400) throw new Error("ugyldig-adresse");
   const inserts = [];
   const loginPool = {
     async query(sql, params) {
@@ -699,7 +798,7 @@ async function selfTest() {
 }
 
 if (process.argv[2] === "--test") {
-  selfTest();
+  selfTest().catch((error) => { console.error(error); process.exit(1); });
 } else if (process.argv[1] && process.argv[1].endsWith("server.mjs")) {
   const secret = process.env.SESSION_SECRET || "";
   const dbUrl = process.env.DATABASE_URL || "";
@@ -710,6 +809,8 @@ if (process.argv[2] === "--test") {
   const pool = new pg.Pool({ connectionString: dbUrl, max: 5, statement_timeout: 10000 });
   watchPool(pool);
   const app = createApp(pool, secret);
+  const push = vapid();
+  console.log(push.ok ? "push: slået til" : `push: slået fra (mangler eller ugyldig: ${push.problems.join(", ")})`);
   app.setup().then(() => {
     const port = Number(process.env.PORT || 3000);
     http.createServer((req, res) => {
