@@ -11,11 +11,13 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, næsteSidstAntal, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, parseFil, vurderAntal } from "./datex.js";
 
 // Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
 // lukkes, bare fordi den ikke står i Datex-filen endnu.
 const STATSVEJ_GRACE_MS = 20 * 60e3;
+// Har der ikke været en vellykket kørsel så længe, tæller et tidligere fald ikke med.
+const HUL_MS = 10 * 60e3;
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const DOWNLOAD = "https://distribution.dataudveksler.app.vd.dk/api/dataset/1206/latest/DatexII";
@@ -405,6 +407,11 @@ async function lukHaendelse(haendelseId: string | null, handling: string) {
   return true;
 }
 
+async function lukKobling(situationId: string) {
+  const { error } = await db.from("vd_uheld").update({ lukket_tid: new Date().toISOString() }).eq("situation_id", situationId);
+  if (error) throw new Error(error.message);
+}
+
 async function luk(haendelseId: string | null, situationId: string) {
   const nu = new Date().toISOString();
   let lukketNu = false;
@@ -427,8 +434,7 @@ async function luk(haendelseId: string | null, situationId: string) {
       }
     }
   }
-  const { error: koblingFejl } = await db.from("vd_uheld").update({ lukket_tid: nu }).eq("situation_id", situationId);
-  if (koblingFejl) throw new Error(koblingFejl.message);
+  await lukKobling(situationId);
   return lukketNu;
 }
 
@@ -464,6 +470,23 @@ async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>, b
   return lukket;
 }
 
+// Genåbn en hændelse, som Datex selv har lukket, når meldingen er i filen igen.
+async function genåbnHvisDatexLukkede(haendelseId: string, nu: string) {
+  const { data: h, error: hFejl } = await db.from("haendelser").select("id,status").eq("id", haendelseId).maybeSingle();
+  if (hFejl) throw new Error(hFejl.message);
+  if (h?.status !== "afsluttet" || !(await datexLukkede(h.id))) return;
+  const { data: åbnet, error: åbnFejl } = await db.from("haendelser").update({
+    status: "ny", afsluttet_tid: null, taget_af: null, taget_tid: null, ankommet_tid: null,
+  }).eq("id", h.id).eq("status", "afsluttet").select("id");
+  if (åbnFejl) throw new Error(åbnFejl.message);
+  if (!åbnet?.length) return;
+  // Slip kun de fotografer, der hænger fra før. En, der når at tage hændelsen nu, bliver siddende.
+  const { data: hænger, error: hængerFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
+  if (hængerFejl) throw new Error(hængerFejl.message);
+  for (const p of hænger ?? []) await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
+  await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
+}
+
 async function opretEllerKnyt(s: {
   id: string; titel: string; tekst: string; adresse: string; kategori: string; prioritet: number;
   lat: number | null; lon: number | null; kommentar: string; vej: string; gade: string;
@@ -472,47 +495,10 @@ async function opretEllerKnyt(s: {
   if (kendtFejl) throw new Error(kendtFejl.message);
   if (kendt) {
     const nu = new Date().toISOString();
-    if (kendt.lukket_tid) {
-      if (kendt.haendelse_id) {
-        const { data: h, error: hFejl } = await db.from("haendelser").select("id,status,taget_af").eq("id", kendt.haendelse_id).maybeSingle();
-        if (hFejl) throw new Error(hFejl.message);
-        if (h?.status === "afsluttet" && await datexLukkede(h.id)) {
-          // Genåbn før koblingen åbnes. Fejler det, står lukket_tid stadig, og næste kørsel prøver igen.
-          const { data: åbnet, error: åbnFejl } = await db.from("haendelser").update({
-            status: "ny", afsluttet_tid: null, taget_af: null, taget_tid: null, ankommet_tid: null,
-          }).eq("id", h.id).eq("status", "afsluttet").select("id");
-          if (åbnFejl) throw new Error(åbnFejl.message);
-          if (åbnet?.length) {
-            const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", h.id).maybeSingle();
-            if (igenFejl) throw new Error(igenFejl.message);
-            if (igen?.status === "ny" && !igen.taget_af) await frigørFotograf(h.id, nu);
-            await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
-          }
-        }
-      }
-      const { error: genFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
-      if (genFejl) throw new Error(genFejl.message);
-    } else if (kendt.haendelse_id) {
-      const { data: h, error: hFejl } = await db.from("haendelser").select("id,status").eq("id", kendt.haendelse_id).maybeSingle();
-      if (hFejl) throw new Error(hFejl.message);
-      if (h?.status === "afsluttet" && await datexLukkede(h.id)) {
-        const { data: åbnet, error: åbnFejl } = await db.from("haendelser").update({
-          status: "ny", afsluttet_tid: null, taget_af: null, taget_tid: null, ankommet_tid: null,
-        }).eq("id", h.id).eq("status", "afsluttet").select("id");
-        if (åbnFejl) throw new Error(åbnFejl.message);
-        if (åbnet?.length) {
-          const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", h.id).maybeSingle();
-          if (igenFejl) throw new Error(igenFejl.message);
-          if (igen?.status === "ny" && !igen.taget_af) await frigørFotograf(h.id, nu);
-          await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
-        }
-      }
-      const { error: setFejl } = await db.from("vd_uheld").update({ set_sidst: nu }).eq("situation_id", s.id);
-      if (setFejl) throw new Error(setFejl.message);
-    } else {
-      const { error: setFejl } = await db.from("vd_uheld").update({ set_sidst: nu }).eq("situation_id", s.id);
-      if (setFejl) throw new Error(setFejl.message);
-    }
+    // Genåbn før koblingen åbnes. Fejler det, står lukket_tid stadig, og næste kørsel prøver igen.
+    if (kendt.haendelse_id) await genåbnHvisDatexLukkede(kendt.haendelse_id, nu);
+    const { error: setFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
+    if (setFejl) throw new Error(setFejl.message);
     return "kendt";
   }
   const siden = new Date(Date.now() - 6 * 3600e3).toISOString();
@@ -561,29 +547,30 @@ async function opretEllerKnyt(s: {
   return match ? "knyttet" : "ny";
 }
 
+type VdStatus = { sidst_ok?: string | null; sidst_antal?: number | null; lavt_siden?: string | null };
+
 async function hent() {
   // Ret hængende fotografer, før feedet hentes. En nede eller ugyldig fil må ikke lade dem stå.
   await retHaengendeFotografer();
-  let status: { sidst_ok?: string | null; sidst_antal?: number | null } | null = null;
-  let harAntal = true;
-  const medAntal = await db.from("vd_status").select("sidst_ok,sidst_antal").eq("id", 1).maybeSingle();
-  if (medAntal.error) {
-    // Kun den manglende kolonne må springe lukning over. Andre læsefejl stopper kørslen.
-    const manglerKolonne = medAntal.error.code === "42703" || /sidst_antal/i.test(medAntal.error.message || "");
-    if (!manglerKolonne) {
-      await db.from("vd_status").upsert({ id: 1, fejl: medAntal.error.message.slice(0, 500) });
-      return { ok: false, fejl: medAntal.error.message };
+  // Kolonnerne sidst_antal og lavt_siden mangler, indtil datex.sql er kørt.
+  // Uden sidst_antal lukkes intet. Uden lavt_siden lukkes intet, så længe antallet er faldet.
+  let status: VdStatus | null = null;
+  let harAntal = false;
+  let harLavt = false;
+  for (const kolonner of ["sidst_ok,sidst_antal,lavt_siden", "sidst_ok,sidst_antal", "sidst_ok"]) {
+    const { data, error } = await db.from("vd_status").select(kolonner).eq("id", 1).maybeSingle();
+    if (!error) {
+      status = data as unknown as VdStatus | null;
+      harAntal = kolonner.includes("sidst_antal");
+      harLavt = kolonner.includes("lavt_siden");
+      break;
     }
-    // Kolonnen sidst_antal mangler, indtil datex.sql er kørt. Hent og opret stadig. Luk ikke.
-    harAntal = false;
-    const udenAntal = await db.from("vd_status").select("sidst_ok").eq("id", 1).maybeSingle();
-    if (udenAntal.error) {
-      await db.from("vd_status").upsert({ id: 1, fejl: udenAntal.error.message.slice(0, 500) });
-      return { ok: false, fejl: udenAntal.error.message };
+    // Kun en manglende kolonne må springes over. Andre læsefejl stopper kørslen.
+    const manglerKolonne = error.code === "42703" || /column .*(sidst_antal|lavt_siden)/i.test(error.message || "");
+    if (!manglerKolonne || kolonner === "sidst_ok") {
+      await db.from("vd_status").upsert({ id: 1, fejl: error.message.slice(0, 500) });
+      return { ok: false, fejl: error.message };
     }
-    status = udenAntal.data;
-  } else {
-    status = medAntal.data;
   }
   if (status?.sidst_ok && Date.now() - new Date(status.sidst_ok).getTime() < 50_000) {
     return { ok: true, sprunget_over: true };
@@ -611,28 +598,30 @@ async function hent() {
   }
   const antal = situationer.length;
   // Uden kolonnen kan sidste antal ikke læses. Så lukkes intet, men nye hændelser oprettes.
-  const skalLukke = harAntal && maaLukke(antal, status?.sidst_antal ?? null);
+  const nuMs = Date.now();
+  const hul = !status?.sidst_ok || nuMs - new Date(status.sidst_ok).getTime() > HUL_MS;
+  const vurdering = vurderAntal(antal, status?.sidst_antal ?? null, hul ? null : status?.lavt_siden ?? null, nuMs);
+  const skalLukke = harAntal && vurdering.luk;
   let rækkeFejl = "";
   if (skalLukke) {
     const åbne = await alleVdUheld(true);
+    // Først: hvilke hændelser har stadig mindst én situation i filen? De må ikke lukkes,
+    // selv om en anden situation på samme hændelse er forsvundet.
     const beskyttet = new Set<string>();
+    const forsvundne: typeof åbne = [];
     for (const row of åbne) {
       const iFilen = situationer.find((s) => s.id === row.situation_id);
-      if (iFilen && !iFilen.slut) {
-        if (row.haendelse_id) beskyttet.add(row.haendelse_id);
-        continue;
-      }
-      // Stadig i filen, men filtreret fra. Det er ikke det samme som at meldingen er væk.
-      if (!iFilen && setIFilen.has(row.situation_id)) {
-        if (row.haendelse_id) beskyttet.add(row.haendelse_id);
-        continue;
-      }
-      if (!iFilen || iFilen.slut) {
-        try {
-          if (await luk(row.haendelse_id, row.situation_id)) lukket++;
-        } catch (e) {
-          rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
-        }
+      // Stadig i filen, men filtreret fra, er ikke det samme som at meldingen er væk.
+      const stadigÅben = iFilen ? !iFilen.slut : setIFilen.has(row.situation_id);
+      if (!stadigÅben) forsvundne.push(row);
+      else if (row.haendelse_id) beskyttet.add(row.haendelse_id);
+    }
+    for (const row of forsvundne) {
+      try {
+        if (row.haendelse_id && beskyttet.has(row.haendelse_id)) await lukKobling(row.situation_id);
+        else if (await luk(row.haendelse_id, row.situation_id)) lukket++;
+      } catch (e) {
+        rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
       }
     }
     try {
@@ -645,25 +634,22 @@ async function hent() {
   const { error: gemFejl } = await db.from("vd_status").upsert(gemt);
   if (gemFejl) throw new Error(gemFejl.message);
   // Gem grundlaget kun, hvis ingen anden kørsel har nået at skrive et nyere tal.
-  if (harAntal && antal > 0) await gemGrundlag(antal, status?.sidst_antal ?? null);
+  if (harAntal) await gemGrundlag(status, vurdering, harLavt);
   if (rækkeFejl) return { ok: false, fejl: rækkeFejl, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };
   return { ok: true, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };
 }
 
-async function gemGrundlag(antal: number, læst: number | null) {
-  const skriv = async (fra: number | null) => {
-    const næste = næsteSidstAntal(antal, fra);
-    if (næste == null) return true;
-    let q = db.from("vd_status").update({ sidst_antal: næste }).eq("id", 1);
-    q = fra == null ? q.is("sidst_antal", null) : q.eq("sidst_antal", fra);
-    const { data, error } = await q.select("id");
-    if (error) throw new Error(error.message);
-    return !!data?.length;
-  };
-  if (await skriv(læst)) return;
-  const igen = await db.from("vd_status").select("sidst_antal").eq("id", 1).maybeSingle();
-  if (igen.error) throw new Error(igen.error.message);
-  await skriv(igen.data?.sidst_antal ?? null);
+async function gemGrundlag(læst: VdStatus | null, ny: { grundlag: number | null; lavtSiden: string | null }, harLavt: boolean) {
+  const fra = læst?.sidst_antal ?? null;
+  const felter: Record<string, unknown> = {};
+  if (ny.grundlag !== fra) felter.sidst_antal = ny.grundlag;
+  if (harLavt && ny.lavtSiden !== (læst?.lavt_siden ?? null)) felter.lavt_siden = ny.lavtSiden;
+  if (!Object.keys(felter).length) return;
+  // Har en anden kørsel nået at skrive et andet grundlag, står dens tal. Næste kørsel vurderer igen.
+  let q = db.from("vd_status").update(felter).eq("id", 1);
+  q = fra == null ? q.is("sidst_antal", null) : q.eq("sidst_antal", fra);
+  const { error } = await q;
+  if (error) throw new Error(error.message);
 }
 
 async function hemmeligOk(req: Request) {

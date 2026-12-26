@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, næsteSidstAntal, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, parseFil, vurderAntal } from "./datex.js";
 
 let fejl = 0;
 const tjek = (navn, ok) => { if (!ok) { fejl++; console.error("FEJL:", navn); } else console.log("ok", navn); };
@@ -115,40 +115,33 @@ tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await
 const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
 tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));
 tjek("hængende fotograf rettes før feedet hentes", kilde.indexOf("await retHaengendeFotografer()") < kilde.indexOf("await hentXml()"));
-tjek("grundlaget opdateres efter et fald, men ikke ved tom fil", /gemGrundlag\(antal, status\?\.sidst_antal/.test(kilde) && /if \(harAntal && antal > 0\)/.test(kilde));
+tjek("grundlaget gemmes efter kørslen", /gemGrundlag\(status, vurdering, harLavt\)/.test(kilde));
 tjek("en filtreret situation lukkes ikke som forsvundet", /setIFilen\.has\(row\.situation_id\)/.test(kilde));
 tjek("åben Datex-kobling beskytter mod statsvej-lukning", /beskyttet\.has\(h\.id\)/.test(kilde));
-tjek("en melding der kommer igen kan genåbne", /genåbnet: Vejdirektoratet har meldingen igen/.test(opret));
-tjek("genåbning sker før koblingen åbnes", opret.indexOf("status: \"ny\"") < opret.indexOf("lukket_tid: null"));
-tjek("genåbning frigør ikke, hvis en fotograf allerede har taget den", /igen\?\.status === "ny" && !igen\.taget_af/.test(opret));
+const genFn = kilde.slice(kilde.indexOf("async function genåbnHvisDatexLukkede"), kilde.indexOf("async function opretEllerKnyt"));
+tjek("en melding der kommer igen kan genåbne", /genåbnet: Vejdirektoratet har meldingen igen/.test(genFn));
+tjek("genåbning sker før koblingen åbnes", opret.indexOf("genåbnHvisDatexLukkede(") >= 0 && opret.indexOf("genåbnHvisDatexLukkede(") < opret.indexOf("lukket_tid: null"));
+tjek("genåbning frigør ikke, hvis en fotograf allerede har taget den", /slipHvisHændelsenIkkePasser\(p\.id, h\.id, nu\)/.test(genFn) && !/frigørFotograf/.test(genFn));
 tjek("læsefejl i opretEllerKnyt stopper før ny hændelse", /kendtFejl/.test(opret) && /aktiveFejl/.test(opret) && opret.indexOf("aktiveFejl") < opret.indexOf(".insert("));
 
-// Halv fil lukker ikke. Grundlaget sænkes højst 20 %, så anden kørsel stadig ikke lukker.
-function gemtAntal(sidst, antal) {
-  const skalLukke = maaLukke(antal, sidst);
-  return { skalLukke, sidst: næsteSidstAntal(antal, sidst) };
+// Et fald skal holde i 30 minutter i træk, før der lukkes. Er næsten alt væk, 6 timer.
+function kør(antalPrKørsel, grundlag = 100) {
+  let lavt = null;
+  for (const [i, antal] of antalPrKørsel.entries()) {
+    const v = vurderAntal(antal, grundlag, lavt, i * 60e3);
+    if (v.luk && antal < 50) return { minut: i, grundlag: v.grundlag };
+    grundlag = v.grundlag; lavt = v.lavtSiden;
+  }
+  return { minut: null, grundlag };
 }
-let halv = gemtAntal(100, 10);
-tjek("halv fil første gang lukker ikke", halv.skalLukke === false && halv.sidst === 80);
-halv = gemtAntal(halv.sidst, 10);
-tjek("halv fil anden gang lukker stadig ikke", halv.skalLukke === false && halv.sidst === 64);
-const hel = gemtAntal(100, 80);
-tjek("hel fil gemmer det nye antal", hel.skalLukke === true && hel.sidst === 80);
-tjek("tom fil ændrer ikke grundlaget", næsteSidstAntal(0, 100) === 100);
-
-// Vedvarende fald: 100 → 45 må ikke spærre lukning for altid.
-let fald = gemtAntal(100, 45);
-tjek("vedvarende fald lukker ikke første gang", fald.skalLukke === false && fald.sidst === 80);
-fald = gemtAntal(fald.sidst, 45);
-tjek("vedvarende fald lukker når grundlaget er sænket", fald.skalLukke === true && fald.sidst === 45);
-let lavt = 100;
-let lukketEfter = 0;
-for (let i = 1; i <= 12; i++) {
-  const trin = gemtAntal(lavt, 45);
-  lavt = trin.sidst;
-  if (trin.skalLukke) { lukketEfter = i; break; }
-}
-tjek("vedvarende fald bliver lukket inden for få kørsler", lukketEfter === 2 && lavt === 45);
+const gentag = (n, antal) => Array(n).fill(antal);
+tjek("fald til 45 af 100 lukker først efter 30 minutter", kør(gentag(60, 45)).minut === 30);
+tjek("afkortet fil i 29 minutter ændrer ikke grundlaget", kør(gentag(29, 10)).grundlag === 100);
+tjek("1 af 100 lukker ikke før 6 timer", kør(gentag(359, 1)).minut === null && kør(gentag(400, 1)).minut === 360);
+tjek("en normal fil nulstiller uret", kør([...gentag(20, 30), 100, ...gentag(20, 30)]).minut === null);
+tjek("en tom fil nulstiller uret og beholder grundlaget", kør([...gentag(20, 30), 0, ...gentag(20, 30)]).minut === null && vurderAntal(0, 100, null).grundlag === 100);
+tjek("få hændelser: 1 af 4 venter 30 minutter", kør(gentag(60, 1), 4).minut === 30);
+tjek("første kørsel gemmer kun antallet", vurderAntal(3, null, null).luk === false && vurderAntal(3, null, null).grundlag === 3);
 
 // Mock-db: hændelsen lukkes først. Fejler lukningen, bliver fotografen siddende.
 async function lukMedMock(db) {
@@ -238,6 +231,12 @@ const ankomst = {
   fotograf: { id: "f1", haendelse_id: "h1", status: "ankommet" },
 };
 tjek("ankomst efter lukning lukker hændelsen igen og frigør fotografen", lukIgenEfterAnkomst(ankomst) && ankomst.haendelse.status === "afsluttet" && ankomst.fotograf.haendelse_id === null);
+
+// Adfærdstest: den rigtige index.ts mod en falsk database.
+const adfærd = spawnSync(process.execPath, ["--no-warnings", join(dirname(fileURLToPath(import.meta.url)), "adfaerd.test.mjs")], { encoding: "utf8" });
+process.stdout.write(adfærd.stdout || "");
+tjek("adfærdstest af index.ts", adfærd.status === 0);
+if (adfærd.status !== 0) console.error(adfærd.stderr);
 
 const deno = spawnSync("deno", ["check", join(dirname(fileURLToPath(import.meta.url)), "index.ts")], { encoding: "utf8" });
 if (deno.error && deno.error.code === "ENOENT") {

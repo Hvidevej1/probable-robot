@@ -169,13 +169,24 @@ export function maaLukke(antal, sidstAntal) {
   return true;
 }
 
-// Et vedvarende fald må ikke spærre lukning for altid.
-// Når lukning ikke er tilladt, sænkes grundlaget højst 20 % pr. kørsel.
-// Første kørsel gemmer antallet uden at lukke. Tom fil ændrer ikke grundlaget. Kolonnen er et heltal.
-export function næsteSidstAntal(antal, sidstAntal) {
-  if (!antal) return sidstAntal ?? null;
-  if (sidstAntal == null || maaLukke(antal, sidstAntal)) return antal;
-  return Math.max(antal, Math.floor(sidstAntal * 0.8));
+// Så længe skal et lavt antal holde, før det bliver det nye grundlag, og der må lukkes igen.
+export const FALD_VENT_MS = 30 * 60e3;
+// Nedre grænse: er under en tiendedel tilbage af en stor fil, er den næsten sikkert afkortet.
+export const STORT_FALD_VENT_MS = 6 * 3600e3;
+const STOR_FIL = 20;
+
+// Må denne kørsel lukke noget, og hvad skal gemmes til næste gang?
+// Under halvdelen af grundlaget: luk ikke, behold grundlaget, og husk hvornår faldet begyndte.
+// En tom fil eller et normalt antal nulstiller uret, så faldet skal være sammenhængende.
+export function vurderAntal(antal, grundlag, lavtSiden, nu = Date.now()) {
+  if (!antal) return { luk: false, grundlag: grundlag ?? null, lavtSiden: null };
+  if (grundlag == null) return { luk: false, grundlag: antal, lavtSiden: null };
+  if (maaLukke(antal, grundlag)) return { luk: true, grundlag: antal, lavtSiden: null };
+  const start = lavtSiden ? new Date(lavtSiden).getTime() : NaN;
+  if (!Number.isFinite(start) || start > nu) return { luk: false, grundlag, lavtSiden: new Date(nu).toISOString() };
+  const vent = grundlag >= STOR_FIL && antal < grundlag / 10 ? STORT_FALD_VENT_MS : FALD_VENT_MS;
+  if (nu - start >= vent) return { luk: true, grundlag: antal, lavtSiden: null };
+  return { luk: false, grundlag, lavtSiden };
 }
 
 // Er hændelsen dækket af mindst én åben post i den gyldige Datex-fil?
