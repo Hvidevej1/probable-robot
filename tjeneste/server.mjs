@@ -611,7 +611,8 @@ export function createApp(pool, secret) {
       }
       const text = reminderBody(row, names);
       const claimed = await pool.query(
-        `update public.paamindelser set sendt = now() where id = $1 and sendt is not distinct from $2 returning id`,
+        // pg læser tiden i hele millisekunder, men databasen gemmer mikrosekunder. Uden afrunding matcher den aldrig igen.
+        `update public.paamindelser set sendt = now() where id = $1 and date_trunc('milliseconds', sendt) is not distinct from $2 returning id`,
         [row.id, row.sendt],
       );
       if (!claimed.rows.length) continue;

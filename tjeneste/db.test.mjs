@@ -1,7 +1,9 @@
 // Integrationstest mod en rigtig Postgres. Databasen skal have "test" i navnet, for skemaerne nulstilles.
 // Kør: TEST_DATABASE_URL=postgres://…/medicin_test node tjeneste/db.test.mjs
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import pg from "pg";
+import webpush from "web-push";
 import { createApp } from "./server.mjs";
 
 const url = process.env.TEST_DATABASE_URL || "";
@@ -12,7 +14,7 @@ process.env.TRUSTED_PROXIES = "10.0.0.2";
 
 await pool.query(`
   drop schema if exists app, auth, extensions cascade;
-  drop table if exists public.members, public.fuldmagt cascade;
+  drop table if exists public.members, public.fuldmagt, public.push_subscriptions, public.paamindelser cascade;
   create schema auth; create schema extensions;
   create extension if not exists pgcrypto schema extensions;
   create table auth.users (id uuid primary key default gen_random_uuid(), email text, encrypted_password text, raw_user_meta_data jsonb, updated_at timestamptz);
@@ -67,5 +69,28 @@ assert.equal((await me(one.sid)).status, 401);
 assert.equal((await me(two.sid)).status, 401);
 assert.equal((await login("gammel-kode-1", { ip: "4.4.4.4" })).status, 401);
 assert.equal((await login("ny-kode-1234", { ip: "4.4.4.4" })).status, 200);
+// En påmindelse sendes én gang om dagen, også dagen efter (sendt gemmes med mikrosekunder).
+const sql = fs.readFileSync(new URL("../supabase/paamindelser-medicin.sql", import.meta.url), "utf8");
+const start = sql.indexOf("create function paamindelser_nu");
+await pool.query(`
+  create table public.push_subscriptions (endpoint text primary key, p256dh text, auth text, email text, user_id uuid);
+  create table public.paamindelser (id uuid primary key default gen_random_uuid(), user_id uuid, slags text default 'medicin', tekst text, tid time,
+    start_dato date, hver int default 1, aktiv boolean default true, sendt timestamptz, med_ids text[] default '{}', produkt_ids text[] default '{}');
+  ${sql.slice(start, sql.indexOf("$$;", start) + 3)}
+  insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', 'p', 'a', email, id from auth.users;
+  -- Tidspunktet er altid mindst et minut gammelt i dag, medmindre testen køres i døgnets første minut.
+  insert into public.paamindelser (user_id, tid, start_dato)
+    select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10 from auth.users;`);
+const keys = webpush.generateVAPIDKeys(); // engangsnøgler kun til testen
+Object.assign(process.env, { VAPID_PUBLIC_KEY: keys.publicKey, VAPID_PRIVATE_KEY: keys.privateKey, VAPID_SUBJECT: "mailto:a@b.dk" });
+let pushed = 0;
+webpush.sendNotification = async () => { pushed++; };
+for (let day = 1; day <= 3; day++) {
+  await pool.query("update public.paamindelser set sendt = date_trunc('milliseconds', sendt) - interval '1 day' + interval '123 microseconds'");
+  await app.jobs();
+  await app.jobs();
+  assert.equal(pushed, day, `dag ${day}: præcis én påmindelse`);
+}
+
 await pool.end();
 console.log("db ok");
