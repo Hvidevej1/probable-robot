@@ -1,0 +1,187 @@
+// Adfærdstest: kører den rigtige index.ts mod en falsk database og et falsk Datex-feed.
+// Kør: node adfaerd.test.mjs (Node 22.18 eller nyere). Ingen netværk og ingen rigtige data.
+import { registerHooks } from "node:module";
+
+registerHooks({
+  resolve(spec, ctx, next) {
+    if (!spec.startsWith("npm:@supabase/supabase-js")) return next(spec, ctx);
+    return { url: "data:text/javascript,export const createClient = () => globalThis.falskDb;", shortCircuit: true };
+  },
+});
+
+let ur = Date.parse("2026-12-20T10:00:00Z");
+const RigtigDate = Date;
+globalThis.Date = class extends RigtigDate {
+  constructor(...a) { super(...(a.length ? a : [ur])); }
+  static now() { return ur; }
+};
+
+let tabeller;
+let manglerKolonner = [];
+class Forespørgsel {
+  constructor(navn) { this.navn = navn; this.filtre = []; this.art = "select"; }
+  select(kol) {
+    if (this.art === "select") this.kol = kol;
+    this.vis = true;
+    return this;
+  }
+  update(v) { this.art = "update"; this.værdi = v; return this; }
+  insert(v) { this.art = "insert"; this.værdi = v; return this; }
+  upsert(v) { this.art = "upsert"; this.værdi = v; return this; }
+  eq(k, v) { this.filtre.push((r) => r[k] === v); return this; }
+  is(k, v) { this.filtre.push((r) => (r[k] ?? null) === v); return this; }
+  in(k, v) { this.filtre.push((r) => v.includes(r[k])); return this; }
+  gt(k, v) { this.filtre.push((r) => r[k] > v); return this; }
+  not(k, op, v) { this.filtre.push((r) => (r[k] ?? null) !== v); return this; }
+  order(k, o) { this.sorter = [k, o?.ascending === false ? -1 : 1]; return this; }
+  limit(n) { this.til = n; return this; }
+  range(a, b) { this.fra = a; this.til = b + 1; return this; }
+  maybeSingle() { this.én = true; return this; }
+  single() { this.én = true; return this; }
+  udfør() {
+    const t = tabeller[this.navn];
+    const ukendt = manglerKolonner.find((k) => (this.kol || "").includes(k) || (this.værdi && k in this.værdi));
+    if (this.navn === "vd_status" && ukendt) return { data: null, error: { code: "42703", message: `column vd_status.${ukendt} does not exist` } };
+    let rækker;
+    if (this.art === "insert") {
+      rækker = [{ id: `${this.navn}-${t.length + 1}`, oprettet: new Date().toISOString(), tid: new Date().toISOString(), status: "ny", nr: t.length, ...this.værdi }];
+      t.push(...rækker);
+    } else if (this.art === "upsert") {
+      const nøgle = this.navn === "vd_uheld" ? "situation_id" : "id";
+      const findes = t.find((r) => r[nøgle] === this.værdi[nøgle]);
+      if (findes) Object.assign(findes, this.værdi); else t.push({ ...this.værdi });
+      rækker = [];
+    } else {
+      rækker = t.filter((r) => this.filtre.every((f) => f(r)));
+      if (this.art === "update") rækker.forEach((r) => Object.assign(r, this.værdi));
+    }
+    if (this.sorter) {
+      const [k, retning] = this.sorter;
+      rækker = [...rækker].sort((a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : a.nr - b.nr) * retning);
+    }
+    rækker = rækker.slice(this.fra ?? 0, this.til).map((r) => ({ ...r }));
+    return { data: this.én ? rækker[0] ?? null : rækker, error: null };
+  }
+  then(ok, fejl) { return Promise.resolve().then(() => this.udfør()).then(ok, fejl); }
+}
+globalThis.falskDb = { from: (navn) => new Forespørgsel(navn) };
+
+let handler;
+globalThis.Deno = {
+  env: { get: (k) => ({ SUPABASE_URL: "http://falsk", SUPABASE_SERVICE_ROLE_KEY: "falsk", FOTOVAGT_SECRET: "test", VD_CLIENT_ID: "a", VD_CLIENT_SECRET: "b", VD_TENANT_ID: "c" })[k] },
+  serve: (h) => { handler = h; },
+};
+
+let iFilen = [];
+const situation = (id, n) => `<sit:situation id="${id}"><sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
+  <sit:situationRecord xsi:type="sit:Accident" id="${id}.1"><sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+  <sit:accidentType>accident</sit:accidentType>
+  <loc:roadInformation><loc:roadNumber>E${n}</loc:roadNumber><loc:roadName>Testvejen ${n}</loc:roadName></loc:roadInformation>
+  <loc:coordinatesForDisplay><loc:latitude>${(54.6 + n * 0.03).toFixed(3)}</loc:latitude><loc:longitude>10.5</loc:longitude></loc:coordinatesForDisplay>
+  </sit:situationRecord></sit:situation>`;
+globalThis.fetch = async (url) => {
+  if (String(url).includes("oauth2")) return new Response(JSON.stringify({ access_token: "x", expires_in: 1e9 }));
+  if (iFilen === "nede") return new Response("", { status: 503 });
+  return new Response(`<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication">${iFilen.map(([id, n]) => situation(id, n)).join("")}</d2:payload>`);
+};
+
+await import("./index.ts");
+
+let fejl = 0;
+const tjek = (navn, ok) => { if (ok) console.log("ok", navn); else { fejl++; console.error("FEJL:", navn); } };
+async function kør(minutter = 1) {
+  let svar;
+  for (let i = 0; i < minutter; i++) {
+    ur += 60e3;
+    const r = await handler(new Request("http://x", { method: "POST", headers: { "x-fotovagt-secret": "test" }, body: JSON.stringify({ hent: true }) }));
+    svar = await r.json();
+  }
+  return svar;
+}
+const nulstil = () => {
+  tabeller = { haendelser: [], profiles: [], vd_uheld: [], vd_status: [{ id: 1, sidst_ok: null, sidst_antal: null, lavt_siden: null }], logbog: [] };
+  manglerKolonner = [];
+};
+const fil = (n) => Array.from({ length: n }, (_, i) => [`s${i}`, i + 1]);
+const tag = (h, foto) => {
+  Object.assign(h, { status: "taget", taget_af: foto, taget_tid: new Date().toISOString() });
+  tabeller.profiles.push({ id: foto, haendelse_id: h.id, status: "optaget" });
+};
+const åbne = () => tabeller.haendelser.filter((h) => h.status !== "afsluttet").length;
+
+// 1. To situationer på samme hændelse.
+nulstil();
+iFilen = [["A", 5], ["C", 9], ["D", 14]];
+await kør();
+const h = tabeller.haendelser.find((x) => x.ekstern_id === "vd:A");
+iFilen = [["A", 5], ["B", 5], ["C", 9], ["D", 14]];
+await kør();
+tjek("B knyttes til samme hændelse som A", tabeller.vd_uheld.find((r) => r.situation_id === "B")?.haendelse_id === h.id && tabeller.haendelser.length === 3);
+tag(h, "f1");
+iFilen = [["B", 5], ["C", 9], ["D", 14]];
+await kør(3);
+tjek("A forsvinder: hændelsen bliver åben hos fotografen", h.status === "taget" && h.taget_af === "f1" && tabeller.profiles[0].haendelse_id === h.id);
+tjek("A forsvinder: kun A's kobling lukkes", !!tabeller.vd_uheld.find((r) => r.situation_id === "A").lukket_tid && !tabeller.vd_uheld.find((r) => r.situation_id === "B").lukket_tid);
+iFilen = [["C", 9], ["D", 14]];
+await kør();
+tjek("B forsvinder også: hændelsen lukkes, og fotografen er ledig", h.status === "afsluttet" && tabeller.profiles[0].haendelse_id === null);
+iFilen = [["B", 5], ["C", 9], ["D", 14]];
+await kør();
+tjek("B kommer igen: hændelsen genåbnes", h.status === "ny" && h.taget_af === null);
+
+// 2. Afkortet fil i 10 minutter og derefter en normal fil.
+nulstil();
+iFilen = fil(40);
+await kør(2);
+tag(tabeller.haendelser[30], "f1");
+const før = JSON.stringify(tabeller.haendelser);
+iFilen = fil(5);
+await kør(10);
+tjek("afkortet fil i 10 minutter lukker intet", JSON.stringify(tabeller.haendelser) === før && tabeller.vd_status[0].sidst_antal === 40);
+iFilen = fil(40);
+await kør();
+tjek("normal fil bagefter ændrer intet og nulstiller uret", JSON.stringify(tabeller.haendelser) === før && tabeller.profiles[0].haendelse_id && tabeller.vd_status[0].lavt_siden === null);
+
+// 3. Et ægte fald lukker efter 30 minutter, men et hul i driften tæller ikke med.
+iFilen = fil(15);
+await kør(29);
+tjek("fald i 29 minutter lukker intet", åbne() === 40);
+await kør(2);
+tjek("fald i 30 minutter lukker de forsvundne", åbne() === 15 && tabeller.vd_status[0].sidst_antal === 15);
+nulstil();
+iFilen = fil(40);
+await kør(2);
+iFilen = fil(15);
+await kør(5);
+iFilen = "nede";
+await kør(60);
+iFilen = fil(15);
+await kør(2);
+tjek("feed nede i en time tæller ikke som et vedvarende fald", åbne() === 40);
+
+// 4. Næsten alt væk: 6 timer.
+nulstil();
+iFilen = fil(40);
+await kør(2);
+iFilen = fil(1);
+await kør(120);
+tjek("1 af 40 lukker intet i 2 timer", åbne() === 40);
+
+// 5. Databasen mangler de nye kolonner.
+nulstil();
+manglerKolonner = ["lavt_siden"];
+iFilen = fil(10);
+await kør(2);
+iFilen = fil(8);
+await kør();
+tjek("uden lavt_siden virker almindelig lukning", åbne() === 8);
+iFilen = fil(2);
+await kør(60);
+tjek("uden lavt_siden lukkes intet efter et fald", åbne() === 8);
+manglerKolonner = ["lavt_siden", "sidst_antal"];
+iFilen = fil(7);
+const svar = await kør();
+tjek("uden sidst_antal lukkes intet, men kørslen lykkes", svar.ok === true && svar.luk_sprunget === true && åbne() === 8);
+
+console.log(fejl ? `\n${fejl} fejl` : "\nAdfærd OK");
+process.exit(fejl ? 1 : 0);

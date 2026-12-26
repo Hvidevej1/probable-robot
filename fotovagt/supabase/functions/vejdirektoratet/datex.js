@@ -97,11 +97,13 @@ export function parseFil(xml, nu = new Date()) {
   const tekst = String(xml || "");
   if (!/SituationPublication/.test(tekst)) return { ok: false, fejl: "Ikke en Datex II SituationPublication" };
   const situationer = [];
+  const ids = [];
   for (const s of tekst.matchAll(/<(?:[\w]+:)?situation\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:[\w]+:)?situation>/gi)) {
+    ids.push(s[1]);
     const h = læsSituation(s[1], s[2], nu);
     if (h) situationer.push(h);
   }
-  return { ok: true, situationer };
+  return { ok: true, situationer, ids };
 }
 
 function læsSituation(id, krop, nu) {
@@ -159,11 +161,32 @@ export function erStatsvej(h) {
   return /\bE\s?\d{1,3}\b|\brute\s*\d{1,3}\b|motorvej(?!svej)|\bstorebælt|\bstorebaelt|\bmtv\b/i.test(t);
 }
 
-// Tom fil, eller under halvdelen af sidste kørsel, må ikke lukke noget.
+// Tom fil, intet gemt grundlag, eller under halvdelen af sidste kørsel, må ikke lukke noget.
 export function maaLukke(antal, sidstAntal) {
   if (!antal) return false;
-  if (sidstAntal != null && antal < sidstAntal / 2) return false;
+  if (sidstAntal == null) return false;
+  if (antal < sidstAntal / 2) return false;
   return true;
+}
+
+// Så længe skal et lavt antal holde, før det bliver det nye grundlag, og der må lukkes igen.
+export const FALD_VENT_MS = 30 * 60e3;
+// Nedre grænse: er under en tiendedel tilbage af en stor fil, er den næsten sikkert afkortet.
+export const STORT_FALD_VENT_MS = 6 * 3600e3;
+const STOR_FIL = 20;
+
+// Må denne kørsel lukke noget, og hvad skal gemmes til næste gang?
+// Under halvdelen af grundlaget: luk ikke, behold grundlaget, og husk hvornår faldet begyndte.
+// En tom fil eller et normalt antal nulstiller uret, så faldet skal være sammenhængende.
+export function vurderAntal(antal, grundlag, lavtSiden, nu = Date.now()) {
+  if (!antal) return { luk: false, grundlag: grundlag ?? null, lavtSiden: null };
+  if (grundlag == null) return { luk: false, grundlag: antal, lavtSiden: null };
+  if (maaLukke(antal, grundlag)) return { luk: true, grundlag: antal, lavtSiden: null };
+  const start = lavtSiden ? new Date(lavtSiden).getTime() : NaN;
+  if (!Number.isFinite(start) || start > nu) return { luk: false, grundlag, lavtSiden: new Date(nu).toISOString() };
+  const vent = grundlag >= STOR_FIL && antal < grundlag / 10 ? STORT_FALD_VENT_MS : FALD_VENT_MS;
+  if (nu - start >= vent) return { luk: true, grundlag: antal, lavtSiden: null };
+  return { luk: false, grundlag, lavtSiden };
 }
 
 // Er hændelsen dækket af mindst én åben post i den gyldige Datex-fil?
