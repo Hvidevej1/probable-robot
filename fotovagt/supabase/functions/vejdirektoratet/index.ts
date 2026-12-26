@@ -329,6 +329,14 @@ async function datexLukkede(haendelseId: string) {
   return !!seneste && /^(lukket: Vejdirektoratet meldte uheldet ophørt|lukket: ingen melding hos Vejdirektoratet \(statsvej\))$/.test(seneste.handling || "");
 }
 
+// Har kontoret genåbnet hændelsen efter den seneste lukning? Så bestemmer kontoret, og Datex lukker den ikke igen.
+async function kontoretGenåbnede(haendelseId: string) {
+  const { data: logs, error } = await db.from("logbog").select("handling").eq("haendelse_id", haendelseId).order("tid", { ascending: false }).limit(30);
+  if (error) throw new Error(error.message);
+  const seneste = (logs ?? []).find((l) => /^(genåbne|lukket|afsluttede opgaven|satte hændelsen til)/i.test(l.handling || ""));
+  return /^genåbnede hændelsen$/i.test(seneste?.handling || "");
+}
+
 async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!haendelseId) return false;
   const nu = new Date().toISOString();
@@ -459,6 +467,7 @@ async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>, b
     if (nu - new Date(h.oprettet).getTime() < STATSVEJ_GRACE_MS) continue;
     if (beskyttet.has(h.id)) continue;
     if (dækketAfDatex(h, situationer)) continue;
+    if (await kontoretGenåbnede(h.id)) continue;
     // Luk kun, mens hændelsen stadig er ny. Er den taget imens, må fotografen ikke frigøres.
     const { data: ændret, error } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: lukketTid }).eq("id", h.id).eq("status", "ny").select("id");
     if (error) throw new Error(error.message);
@@ -600,7 +609,7 @@ async function hent() {
   // Uden kolonnen kan sidste antal ikke læses. Så lukkes intet, men nye hændelser oprettes.
   const nuMs = Date.now();
   const hul = !status?.sidst_ok || nuMs - new Date(status.sidst_ok).getTime() > HUL_MS;
-  const vurdering = vurderAntal(antal, status?.sidst_antal ?? null, hul ? null : status?.lavt_siden ?? null, nuMs);
+  const vurdering = vurderAntal(antal, status?.sidst_antal ?? null, hul ? null : status?.lavt_siden ?? null, nuMs, setIFilen.size);
   const skalLukke = harAntal && vurdering.luk;
   let rækkeFejl = "";
   if (skalLukke) {

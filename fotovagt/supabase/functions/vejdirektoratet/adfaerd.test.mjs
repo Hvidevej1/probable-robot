@@ -73,6 +73,8 @@ globalThis.Deno = {
 };
 
 let iFilen = [];
+let vind = false; // en melding, vi ikke bruger
+const VIND = `<sit:situation id="vind"><sit:situationRecord xsi:type="sit:PoorEnvironmentConditions" id="vind.1"></sit:situationRecord></sit:situation>`;
 const situation = (id, n) => `<sit:situation id="${id}"><sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
   <sit:situationRecord xsi:type="sit:Accident" id="${id}.1"><sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
   <sit:accidentType>accident</sit:accidentType>
@@ -82,7 +84,7 @@ const situation = (id, n) => `<sit:situation id="${id}"><sit:headerInformation><
 globalThis.fetch = async (url) => {
   if (String(url).includes("oauth2")) return new Response(JSON.stringify({ access_token: "x", expires_in: 1e9 }));
   if (iFilen === "nede") return new Response("", { status: 503 });
-  return new Response(`<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication">${iFilen.map(([id, n]) => situation(id, n)).join("")}</d2:payload>`);
+  return new Response(`<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication">${iFilen.map(([id, n]) => situation(id, n)).join("")}${vind ? VIND : ""}</d2:payload>`);
 };
 
 await import("./index.ts");
@@ -182,6 +184,47 @@ manglerKolonner = ["lavt_siden", "sidst_antal"];
 iFilen = fil(7);
 const svar = await kør();
 tjek("uden sidst_antal lukkes intet, men kørslen lykkes", svar.ok === true && svar.luk_sprunget === true && åbne() === 8);
+
+// 6. Kontoret genåbner en hændelse, Datex har lukket.
+nulstil();
+iFilen = fil(10);
+await kør(25);
+iFilen = fil(9);
+await kør();
+const genåbnet = tabeller.haendelser[9];
+tjek("Datex lukker den forsvundne", genåbnet.status === "afsluttet");
+Object.assign(genåbnet, { status: "ny", afsluttet_tid: null, taget_af: null });
+tabeller.logbog.push({ haendelse_id: genåbnet.id, handling: "genåbnede hændelsen", tid: new Date().toISOString(), nr: 999 });
+await kør(30);
+tjek("kontorets genåbning står ved magt", genåbnet.status === "ny");
+iFilen = fil(10);
+await kør();
+iFilen = fil(9);
+await kør();
+tjek("kommer meldingen igen og forsvinder, lukkes hændelsen", genåbnet.status === "afsluttet");
+
+// 7. Det sidste uheld forsvinder, men filen har stadig andre meldinger.
+nulstil();
+vind = true;
+iFilen = fil(1);
+await kør(2);
+const sidste = tabeller.haendelser[0];
+tag(sidste, "f1");
+iFilen = [];
+await kør(29);
+tjek("sidste uheld væk i 29 minutter lukker intet", sidste.status === "taget");
+await kør(3);
+tjek("sidste uheld væk i 30 minutter lukkes, og fotografen er ledig", sidste.status === "afsluttet" && tabeller.profiles[0].haendelse_id === null);
+iFilen = fil(3);
+await kør(2);
+tjek("nye uheld bagefter oprettes og bliver åbne", åbne() === 3);
+nulstil();
+vind = false;
+iFilen = fil(1);
+await kør(2);
+iFilen = [];
+await kør(120);
+tjek("en helt tom fil lukker stadig intet", åbne() === 1);
 
 console.log(fejl ? `\n${fejl} fejl` : "\nAdfærd OK");
 process.exit(fejl ? 1 : 0);

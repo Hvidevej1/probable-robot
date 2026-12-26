@@ -178,8 +178,10 @@ const STOR_FIL = 20;
 // Må denne kørsel lukke noget, og hvad skal gemmes til næste gang?
 // Under halvdelen af grundlaget: luk ikke, behold grundlaget, og husk hvornår faldet begyndte.
 // En tom fil eller et normalt antal nulstiller uret, så faldet skal være sammenhængende.
-export function vurderAntal(antal, grundlag, lavtSiden, nu = Date.now()) {
-  if (!antal) return { luk: false, grundlag: grundlag ?? null, lavtSiden: null };
+// iFilen er alle meldinger, også dem vi ikke bruger (fx vind). Er der meldinger, men ingen uheld,
+// er filen ikke tom: det sidste uheld kan være væk, og så gælder samme ventetid som ved andre fald.
+export function vurderAntal(antal, grundlag, lavtSiden, nu = Date.now(), iFilen = antal) {
+  if (!iFilen || (!antal && !grundlag)) return { luk: false, grundlag: grundlag ?? null, lavtSiden: null };
   if (grundlag == null) return { luk: false, grundlag: antal, lavtSiden: null };
   if (maaLukke(antal, grundlag)) return { luk: true, grundlag: antal, lavtSiden: null };
   const start = lavtSiden ? new Date(lavtSiden).getTime() : NaN;
