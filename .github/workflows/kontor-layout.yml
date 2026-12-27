@@ -9,7 +9,14 @@ on:
       - "fotovagt/style.css"
       - "fotovagt/kontor-layout.test.mjs"
       - "fotovagt/version.json"
+      - "fotovagt/.vercelignore"
+      - "fotovagt/faelles.js"
+      - "fotovagt/store.js"
+      - "fotovagt/config.js"
       - ".github/workflows/kontor-layout.yml"
+
+permissions:
+  contents: read
 
 jobs:
   layout:
@@ -19,6 +26,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - run: npm install --no-save playwright
+      - run: npm install --no-save playwright@1.66.1
       - run: npx playwright install --with-deps chromium
       - run: node fotovagt/kontor-layout.test.mjs

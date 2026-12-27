@@ -332,7 +332,7 @@ body.kontor #app { display: flex; flex-direction: column; height: 100vh; height:
 .kontor-grid {
   flex: 1; min-height: 0; display: grid; gap: 12px; padding: 12px;
   grid-template-columns: 440px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "haend kort foto";
-  /* Tab følger den synlige placering, også når kortet står øverst under 900 px */
+  /* reading-flow: grid-order sætter læserækkefølgen til gitterets rækkefølge, hvor browseren understøtter det */
   reading-flow: grid-order;
   /* Samme regel som Marken: Hændelser altid i venstre kolonne, kortet i midten; Fotografer (kun kontor) yderst til højre */
 }
@@ -343,9 +343,9 @@ body.kontor #app { display: flex; flex-direction: column; height: 100vh; height:
 .panel h2 { margin-bottom: 10px; }
 .panel-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
 .panel-top h2 { margin: 0; }
-/* Én linje, også når kolonnen er 440 px: ellers hopper listen, når en hændelse vælges og kolonnen bliver bredere */
+/* Ved normal skrift er linjen én linje, også når kolonnen er 440 px. Ved større skrift må den gå om, så «Seneste døgn» ikke stikker ud. */
 .panel.haendelser { padding-left: 10px; padding-right: 10px; }
-.panel.haendelser .panel-top { flex-wrap: nowrap; align-items: center; gap: 4px; min-height: 38px; }
+.panel.haendelser .panel-top { flex-wrap: wrap; align-items: center; gap: 4px; min-height: 38px; }
 .panel.haendelser .panel-top h2 { flex: none; font-size: 1rem; }
 .panel.haendelser .panel-top #btn-nyheder { margin-left: auto; margin-right: 0; padding-left: 7px; padding-right: 7px; }
 .panel.haendelser .filter { flex: none; padding: 2px; }
