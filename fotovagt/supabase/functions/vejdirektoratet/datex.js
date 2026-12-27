@@ -228,22 +228,29 @@ function tekstHarVej(h, vejNavn) {
 }
 
 // En Datex-melding må kun kobles til trafik. Ellers kan en bygningsbrand ved vejen blive lukket sammen med et havari.
-// Brand og redning tæller med, når titlen selv handler om et køretøj eller et færdselsuheld.
-const KØRETØJ = /(?<!\p{L})(?:(?:last|person|vare)?bil(?:en|er|brand|uheld)?|lastvogn\p{L}*|køretøj\p{L}*|motorcykel\p{L}*|bus(?:brand|uheld)?|færdsel\p{L}*|trafik\p{L}*|fuh)(?!\p{L})/iu;
+// Brand og redning tæller med, når titlen selv handler om et køretøj eller et færdselsuheld,
+// eller når Datex melder et køretøj i brand, og branden ikke er i en bygning.
+const KØRETØJ = /(?<!\p{L})(?:\p{L}*bil(?:en|er|erne|brand|uheld)?|\p{L}*vogn(?:en|e|brand|uheld)?|vogntog\p{L}*|køretøj\p{L}*|motorcykel\p{L}*|mc|knallert\p{L}*|scooter\p{L}*|\p{L}*camper\p{L}*|traktor\p{L}*|trailer\p{L}*|\p{L}*bus(?:sen|ser|brand|uheld)?|færdsel\p{L}*|trafik\p{L}*|fuh)(?!\p{L})/iu;
+const BYGNING = /byg(?:ning|n)|hus|villa|lejlighed|etage|lade|gård|stald|skur|garage|carport|industri|butik|skole|værksted|institution|kælder|tag(?:brand|et)/i;
 function kanVæreTrafik(h, ny) {
-  return !h.kategori || h.kategori === "Trafik" || h.kategori === ny.kategori || KØRETØJ.test(h.titel || "");
+  const titel = h.titel || "";
+  if (!h.kategori || h.kategori === "Trafik" || h.kategori === ny.kategori || KØRETØJ.test(titel)) return true;
+  return h.kategori === "Brand" && /^Køretøj i brand/.test(ny.titel || "") && !BYGNING.test(titel);
 }
 
+// Hvad der er sket, uden stedet. Titlerne er "Kø – 30 Brandevej", og et vejnavn må ikke ligne en brand.
+const hvadSker = (h) => String(h.titel || "").split(/\s[–-]\s/)[0];
+const ULYKKE = /uheld|ulykke|fastklemt|kollision|påkør|brand(?!e)|væltet|fuh/i;
+
 // En kø eller et havari ved et uheld er ikke selve uheldet. Kobles de, lukkes uheldet, når køen er væk.
-const ULYKKE = /uheld|ulykke|fastklemt|kollision|påkør|brand|fuh/i;
 function kunFølgeAf(ny, h) {
-  return ULYKKE.test(h.titel || "") && !ULYKKE.test(ny.titel || "");
+  return ULYKKE.test(hvadSker(h)) && !ULYKKE.test(hvadSker(ny));
 }
 
 // Er en kø eller et havari blevet til et uheld? Kun titler, Datex selv bruger, så kontorets egne titler bliver stående.
-const MINDRE = /^(?:kø|havareret køretøj|tabt gods|genstand på vejen|dyr på vejen|trafikhændelse)(?!\p{L})/iu;
+const MINDRE = /^(?:kø|havareret køretøj|tabt gods|genstand på vejen|dyr på vejen|trafikhændelse)$/i;
 export function blevAlvorligere(ny, h) {
-  return MINDRE.test(h.titel || "") && ULYKKE.test(ny.titel || "");
+  return ny.titel !== h.titel && MINDRE.test(hvadSker(h).trim()) && ULYKKE.test(hvadSker(ny));
 }
 
 // Find en hændelse, Pushover allerede har oprettet, så den samme ulykke ikke kommer to gange.

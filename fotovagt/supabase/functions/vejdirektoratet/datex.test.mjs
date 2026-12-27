@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, muligDatex, parseFil, vurderAntal } from "./datex.js";
+import { blevAlvorligere, dækketAfDatex, erStatsvej, findEksisterende, maaLukke, muligDatex, parseFil, vurderAntal } from "./datex.js";
 
 let fejl = 0;
 const tjek = (navn, ok) => { if (!ok) { fejl++; console.error("FEJL:", navn); } else console.log("ok", navn); };
@@ -50,6 +50,14 @@ tjek("fejlfil lukker ingenting", parseFil("<html>login</html>").ok === false);
 const a = { id: "a", status: "ny", kategori: "Trafik", lat: 55.45, lon: 11.69, titel: "Uheld", adresse: "E20 Vestmotorvejen", tekst: "E20" };
 const b = { id: "b", status: "ny", kategori: "Trafik", lat: 55.46, lon: 11.70, titel: "Uheld", adresse: "E20 Vestmotorvejen", tekst: "E20" };
 const ny = { titel: "Uheld", vej: "e20", gade: "vestmotorvejen", kategori: "Trafik", lat: 55.449, lon: 11.689 };
+for (const titel of ["Brand i elbil", "Brand i tankbil", "Brand i varevogn", "Brand i autocamper", "Brand i campingvogn", "Brand i sættevogn", "Traktorbrand", "Brand", "Brand i bil"]) {
+  tjek(`"${titel}" kobles til Køretøj i brand`, findEksisterende({ ...ny, titel: "Køretøj i brand – E20" }, [{ ...a, kategori: "Brand", titel }])?.id === "a");
+}
+for (const titel of ["Bygningsbrand", "Brand i hus", "Brand i bilværksted"]) {
+  tjek(`"${titel}" kobles ikke til Køretøj i brand`, findEksisterende({ ...ny, titel: "Køretøj i brand – E20" }, [{ ...a, kategori: "Brand", titel }]) === null);
+}
+tjek("vejnavn med brand er ikke et uheld", !blevAlvorligere({ titel: "Kø – 30 Brandevej" }, { titel: "Kø – 30 Brandevej" }) && !blevAlvorligere({ titel: "Havareret køretøj – Brandevej" }, { titel: "Kø – Brandevej" }));
+tjek("kø på Brandevej der bliver til et uheld opgraderes", blevAlvorligere({ titel: "Uheld – 30 Brandevej" }, { titel: "Kø – 30 Brandevej" }));
 tjek("nærmeste uheld på samme vej matches", findEksisterende(ny, [a, b])?.id === "a");
 tjek("to lige nære uheld matches ikke", findEksisterende({ ...ny, lat: 55.455, lon: 11.695 }, [a, b])?.flertydig === true);
 tjek("E20 er statsvej", erStatsvej({ titel: "Havareret køretøj – E20 Fynske Motorvej", adresse: "Nyborg" }) === true);
