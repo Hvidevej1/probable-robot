@@ -157,7 +157,38 @@ export function afstandKm(a, b) {
 // Statsvej / Storebælt: E-veje, ruter og motorveje. Kommunale veje lukkes ikke via Datex.
 export function erStatsvej(h) {
   const t = `${h?.titel || ""} ${h?.adresse || ""} ${h?.tekst || ""}`;
-  return /\bE\s?\d{1,3}\b|\brute\s*\d{1,3}\b|motorvej|\bstorebælt|\bstorebaelt|\bmtv\b/i.test(t);
+  // "motorvej" må ikke ramme et vejnavn som Motorvejsvej.
+  return /\bE\s?\d{1,3}\b|\brute\s*\d{1,3}\b|motorvej(?!svej)|\bstorebælt|\bstorebaelt|\bmtv\b/i.test(t);
+}
+
+// Tom fil, intet gemt grundlag, eller under halvdelen af sidste kørsel, må ikke lukke noget.
+export function maaLukke(antal, sidstAntal) {
+  if (!antal) return false;
+  if (sidstAntal == null) return false;
+  if (antal < sidstAntal / 2) return false;
+  return true;
+}
+
+// Så længe skal et lavt antal holde, før det bliver det nye grundlag, og der må lukkes igen.
+export const FALD_VENT_MS = 30 * 60e3;
+// Nedre grænse: er under en tiendedel tilbage af en stor fil, er den næsten sikkert afkortet.
+export const STORT_FALD_VENT_MS = 6 * 3600e3;
+const STOR_FIL = 20;
+
+// Må denne kørsel lukke noget, og hvad skal gemmes til næste gang?
+// Under halvdelen af grundlaget: luk ikke, behold grundlaget, og husk hvornår faldet begyndte.
+// En tom fil eller et normalt antal nulstiller uret, så faldet skal være sammenhængende.
+// iFilen er alle meldinger, også dem vi ikke bruger (fx vind). Er der meldinger, men ingen uheld,
+// er filen ikke tom: det sidste uheld kan være væk, og så gælder samme ventetid som ved andre fald.
+export function vurderAntal(antal, grundlag, lavtSiden, nu = Date.now(), iFilen = antal) {
+  if (!iFilen || (!antal && !grundlag)) return { luk: false, grundlag: grundlag ?? null, lavtSiden: null };
+  if (grundlag == null) return { luk: false, grundlag: antal, lavtSiden: null };
+  if (maaLukke(antal, grundlag)) return { luk: true, grundlag: antal, lavtSiden: null };
+  const start = lavtSiden ? new Date(lavtSiden).getTime() : NaN;
+  if (!Number.isFinite(start) || start > nu) return { luk: false, grundlag, lavtSiden: new Date(nu).toISOString() };
+  const vent = grundlag >= STOR_FIL && antal < grundlag / 10 ? STORT_FALD_VENT_MS : FALD_VENT_MS;
+  if (nu - start >= vent) return { luk: true, grundlag: antal, lavtSiden: null };
+  return { luk: false, grundlag, lavtSiden };
 }
 
 // Er hændelsen dækket af mindst én åben post i den gyldige Datex-fil?
