@@ -780,11 +780,12 @@ export function createApp(pool, secret) {
            and (now() at time zone 'Europe/Copenhagen')::date >= p.start_dato
            and p.hver > 0
            and ((now() at time zone 'Europe/Copenhagen')::date - p.start_dato) % p.hver = 0
-           and l.aendret <= now() - $2::interval
            and (
-             l.status = 'igen'
-             or l.status = 'klar'
-             or l.status = 'sender'
+             l.status = 'klar'
+             or (
+               l.aendret <= now() - $2::interval
+               and l.status in ('igen', 'sender')
+             )
            )`,
         [PUSH_MAX_FORSOEG, PUSH_MELLEM],
       );
@@ -801,8 +802,10 @@ export function createApp(pool, secret) {
              where paamindelse_id = $1 and endpoint = $2
                and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
                and forsoeg = $4 and forsoeg < $5
-               and aendret <= now() - $6::interval
-               and status in ('igen', 'klar', 'sender')
+               and (
+                 status = 'klar'
+                 or (status in ('igen', 'sender') and aendret <= now() - $6::interval)
+               )
              returning forsoeg`,
             [row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, PUSH_MAX_FORSOEG, PUSH_MELLEM],
           );

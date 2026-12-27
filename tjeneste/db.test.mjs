@@ -379,6 +379,19 @@ assert.equal(kald.length, 1, "sender efter genstart prøves igen efter 6 minutte
 await app.jobs();
 assert.equal(kald.length, 1, "lykket genforsøg sendes ikke igen");
 
+// Telefon der aldrig blev taget, sendes ved næste kørsel. Den skal ikke vente 6 minutter.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await pool.query(`update public.paamindelser set sendt = now()`);
+await pool.query(`insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status, aendret)
+  select p.id, s.endpoint, p.sendt, 0, 'klar', now()
+  from public.paamindelser p, public.push_subscriptions s`);
+await Promise.all([app.jobs(), app.jobs()]);
+assert.equal(kald.length, 1, "klar telefon sendes med det samme og kun én gang");
+await app.jobs();
+assert.equal(kald.length, 1, "sendt klar-telefon sendes ikke igen");
+
 // Timeout og 429 prøves igen.
 for (const lav of [
   () => Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }),
