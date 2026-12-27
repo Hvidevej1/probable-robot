@@ -236,6 +236,16 @@ for (const bredde of [1280, 390]) {
   tjek("ved 800 px flyttes kortet først", smal.dom === "kort-panel,haendelser,fotografer", smal.dom);
   tjek("flytningen sender resize", resizeKald > 0, resizeKald);
   await side.setViewportSize({ width: 1100, height: 700 });
+  await side.evaluate(() => {
+    const haend = document.querySelector(".panel.haendelser");
+    const foto = document.querySelector(".panel.fotografer");
+    window.dispatchEvent(new Event("resize"));
+    haend.scrollTop = 0;
+    foto.scrollTop = 0;
+    haend.dispatchEvent(new Event("scroll"));
+    foto.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("resize"));
+  });
   await side.waitForTimeout(300);
   const bred = await side.evaluate(() => ({
     dom: [...document.querySelectorAll(".kontor-grid > .panel")].map((p) => p.classList[1]).join(),

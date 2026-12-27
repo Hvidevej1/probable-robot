@@ -16,7 +16,8 @@ const grid = document.querySelector(".kontor-grid");
 const smal = matchMedia("(max-width: 899px)");
 // Under 900 px ruller panelerne ikke selv. Gem positionen, mens de kan, og sæt den tilbage, når de kan igen.
 const rul = { haend: 0, foto: 0 };
-let gendanner = false;
+// Flere resize og flytninger kan overlappe. Låsen slippes først, når den sidste gendannelse er færdig.
+let laas = 0;
 function paneler() {
   if (!grid) return null;
   const haend = grid.querySelector(".panel.haendelser");
@@ -26,7 +27,7 @@ function paneler() {
 function huskRul() {
   const p = paneler();
   // Under 900 px er overflow synlig, og scrollTop falder til 0. Den gemte position må ikke overskrives.
-  if (!p || smal.matches || gendanner) return;
+  if (!p || smal.matches || laas) return;
   if (p.haend.scrollHeight > p.haend.clientHeight + 1) rul.haend = p.haend.scrollTop;
   if (p.foto.scrollHeight > p.foto.clientHeight + 1) rul.foto = p.foto.scrollTop;
 }
@@ -43,10 +44,10 @@ function raekkefoelge() {
   const foto = grid.querySelector(".panel.fotografer");
   if (!haend || !kortPanel || !foto) return;
   const ønsket = smal.matches ? [kortPanel, haend, foto] : [haend, kortPanel, foto];
-  gendanner = true;
+  laas++;
   if (ønsket.every((el, i) => grid.children[i] === el)) {
     gendanRul();
-    requestAnimationFrame(() => { gendanRul(); gendanner = false; });
+    requestAnimationFrame(() => { gendanRul(); laas--; });
     return;
   }
   const aktiv = document.activeElement;
@@ -54,7 +55,7 @@ function raekkefoelge() {
   gendanRul();
   if (aktiv && aktiv !== document.body && document.contains(aktiv)) aktiv.focus({ preventScroll: true });
   window.dispatchEvent(new Event("resize"));
-  requestAnimationFrame(() => { gendanRul(); requestAnimationFrame(() => { gendanRul(); gendanner = false; }); });
+  requestAnimationFrame(() => { gendanRul(); requestAnimationFrame(() => { gendanRul(); laas--; }); });
 }
 raekkefoelge();
 smal.addEventListener("change", raekkefoelge);
@@ -64,8 +65,8 @@ smal.addEventListener("change", raekkefoelge);
     p.haend.addEventListener("scroll", huskRul, { passive: true });
     p.foto.addEventListener("scroll", huskRul, { passive: true });
     window.addEventListener("resize", () => {
-      gendanner = true;
-      requestAnimationFrame(() => { gendanRul(); requestAnimationFrame(() => { gendanRul(); gendanner = false; }); });
+      laas++;
+      requestAnimationFrame(() => { gendanRul(); requestAnimationFrame(() => { gendanRul(); laas--; }); });
     });
   }
 }
