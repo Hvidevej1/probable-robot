@@ -61,6 +61,10 @@ begin
   where id = a.id;
   update profiles set haendelse_id = a.id where haendelse_id = b.id;
   update kommentarer set haendelse_id = a.id where haendelse_id = b.id;
+  -- Datex-koblingen følger med, så hændelsen ikke lukkes, mens den ene melding stadig er aktiv.
+  if to_regclass('public.vd_uheld') is not null then
+    execute 'update public.vd_uheld set haendelse_id = $1 where haendelse_id = $2' using a.id, b.id;
+  end if;
   delete from tilbud where haendelse_id = b.id and svar is null;
   update haendelser set status = 'annulleret', offentlig = false, taget_af = null,
     note = trim(coalesce(note || ' · ', '') || 'Lagt sammen med "' || a.titel || '"')
