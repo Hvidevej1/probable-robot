@@ -210,18 +210,14 @@ async function gendanFotograf(fotoId: string, haendelseId: string, nu: string) {
   await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
 }
 
-async function slipHvisHændelsenIkkePasser(fotoId: string, haendelseId: string, nu: string) {
-  const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af,taget_tid,ankommet_tid").eq("id", haendelseId).maybeSingle();
-  if (igenFejl) throw new Error(igenFejl.message);
-  if (igen && igen.taget_af === fotoId && ["taget", "ankommet"].includes(igen.status)) return;
-  await frigørFotograf(haendelseId, nu, fotoId);
-  // Fotografen kan nå at tage hændelsen, efter den blev læst som ny. Så skal profilen sættes tilbage.
+// Fotografen kan nå at tage hændelsen, mens profilen ryddes. Så skal profilen sættes tilbage.
+async function knytHvisFotografenHarTaget(fotoId: string, haendelseId: string, nu: string) {
   const { data: efter, error: efterFejl } = await db.from("haendelser").select("status,taget_af,ankommet_tid").eq("id", haendelseId).maybeSingle();
   if (efterFejl) throw new Error(efterFejl.message);
-  if (!efter || efter.taget_af !== fotoId || !["taget", "ankommet"].includes(efter.status)) return;
+  if (!efter || efter.taget_af !== fotoId || !["taget", "ankommet"].includes(efter.status)) return false;
   const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
   if (fotoFejl) throw new Error(fotoFejl.message);
-  if (foto?.haendelse_id && foto.haendelse_id !== haendelseId) return;
+  if (foto?.haendelse_id && foto.haendelse_id !== haendelseId) return false;
   if (foto?.haendelse_id !== haendelseId) {
     const { error: retFejl } = await db.from("profiles").update({
       haendelse_id: haendelseId,
@@ -230,11 +226,22 @@ async function slipHvisHændelsenIkkePasser(fotoId: string, haendelseId: string,
     }).eq("id", fotoId).is("haendelse_id", null);
     if (retFejl) throw new Error(retFejl.message);
   }
+  return true;
+}
+
+async function slipHvisHændelsenIkkePasser(fotoId: string, haendelseId: string, nu: string) {
+  const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af,taget_tid,ankommet_tid").eq("id", haendelseId).maybeSingle();
+  if (igenFejl) throw new Error(igenFejl.message);
+  if (igen && igen.taget_af === fotoId && ["taget", "ankommet"].includes(igen.status)) return;
+  await frigørFotograf(haendelseId, nu, fotoId);
+  if (!await knytHvisFotografenHarTaget(fotoId, haendelseId, nu)) return;
   const { data: slut, error: slutFejl } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
   if (slutFejl) throw new Error(slutFejl.message);
-  if (!slut || slut.taget_af !== fotoId || !["taget", "ankommet"].includes(slut.status)) {
-    await frigørFotograf(haendelseId, nu, fotoId);
-  }
+  if (slut && slut.taget_af === fotoId && ["taget", "ankommet"].includes(slut.status)) return;
+  await frigørFotograf(haendelseId, nu, fotoId);
+  // Den anden frigørelse kan også ramme en ny tagning. Læs igen, og sæt profilen tilbage.
+  // Frigør ikke en tredje gang her. Næste kørsel rydder en profil, der ikke passer.
+  await knytHvisFotografenHarTaget(fotoId, haendelseId, nu);
 }
 
 // Åben hændelse uden tilknyttet fotograf sættes tilbage til ny, så en anden kan tage den.
@@ -296,25 +303,40 @@ async function retHaengendeFotografer() {
       }
     }
   }
-  const { data: åbne, error: åbneFejl } = await db.from("haendelser").select("id,status,taget_af").in("status", ["taget", "ankommet"]).not("taget_af", "is", null);
+  const { data: åbne, error: åbneFejl } = await db.from("haendelser").select("id,status,taget_af,taget_tid").in("status", ["taget", "ankommet"]).not("taget_af", "is", null);
   if (åbneFejl) throw new Error(åbneFejl.message);
   // Knyt ikke fotografen igen her. En lukning, der er i gang, har lige frigjort fotografen,
   // og en ny tilknytning kan blive siddende, når hændelsen lukkes.
   for (const h of åbne ?? []) {
     if (!h.taget_af) continue;
-    const { data: nuH, error: nuFejl } = await db.from("haendelser").select("status,taget_af").eq("id", h.id).maybeSingle();
+    const { data: nuH, error: nuFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", h.id).maybeSingle();
     if (nuFejl) throw new Error(nuFejl.message);
     if (!nuH?.taget_af || !["taget", "ankommet"].includes(nuH.status)) continue;
     const { data: knyttet, error: kFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
     if (kFejl) throw new Error(kFejl.message);
     // En gammel fotograf må ikke blive siddende, når en anden har fået hændelsen.
+    let frigjort = false;
     for (const p of knyttet ?? []) {
-      if (p.id !== nuH.taget_af) await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
+      if (p.id !== nuH.taget_af) {
+        await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
+        frigjort = true;
+      }
     }
     const { data: efter, error: efterFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
     if (efterFejl) throw new Error(efterFejl.message);
     if (efter?.some((p) => p.id === nuH.taget_af)) continue;
     if (efter?.length) continue;
+    // Den rigtige fotograf kan være ved at blive knyttet, mens den gamle lige er frigjort.
+    // Sæt ikke hændelsen til ny i samme kørsel. Næste kørsel retter den, hvis ingen peger.
+    if (frigjort) continue;
+    const { data: igenH, error: igenFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", h.id).maybeSingle();
+    if (igenFejl) throw new Error(igenFejl.message);
+    if (!igenH || igenH.taget_af !== nuH.taget_af || !["taget", "ankommet"].includes(igenH.status)) continue;
+    // tag_haendelse skriver hændelsen før profilen. En helt ny tildeling må ikke sættes til ny.
+    if (igenH.taget_tid && Date.now() - new Date(igenH.taget_tid).getTime() < 2 * 60 * 1000) continue;
+    const { data: sent, error: sentFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
+    if (sentFejl) throw new Error(sentFejl.message);
+    if (sent?.length) continue;
     await slipHvisUdenFotograf(h.id, nuH.taget_af);
   }
 }
