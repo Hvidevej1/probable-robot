@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { blevAlvorligere, dækketAfDatex, erStatsvej, findEksisterende, maaLukke, muligDatex, parseFil, vurderAntal } from "./datex.js";
+import { blevAlvorligere, datexMaaLukke, dækketAfDatex, erStatsvej, findEksisterende, maaLukke, muligDatex, parseFil, vurderAntal } from "./datex.js";
 
 let fejl = 0;
 const tjek = (navn, ok) => { if (!ok) { fejl++; console.error("FEJL:", navn); } else console.log("ok", navn); };
@@ -50,10 +50,10 @@ tjek("fejlfil lukker ingenting", parseFil("<html>login</html>").ok === false);
 const a = { id: "a", status: "ny", kategori: "Trafik", lat: 55.45, lon: 11.69, titel: "Uheld", adresse: "E20 Vestmotorvejen", tekst: "E20" };
 const b = { id: "b", status: "ny", kategori: "Trafik", lat: 55.46, lon: 11.70, titel: "Uheld", adresse: "E20 Vestmotorvejen", tekst: "E20" };
 const ny = { titel: "Uheld", vej: "e20", gade: "vestmotorvejen", kategori: "Trafik", lat: 55.449, lon: 11.689 };
-for (const titel of ["Brand i elbil", "Brand i tankbil", "Brand i varevogn", "Brand i autocamper", "Brand i campingvogn", "Brand i sættevogn", "Traktorbrand", "Brand", "Brand i bil"]) {
+for (const titel of ["Brand i elbil", "Brand i tankbil", "Brand i varevogn", "Brand i autocamper", "Brand i campingvogn", "Brand i sættevogn", "Traktorbrand", "Brand", "Brand i bil", "Bil i brand på E20 ved Aarhus", "Brand i husbil", "Brand i skolebus", "Brand i husvogn ved Nygård"]) {
   tjek(`"${titel}" kobles til Køretøj i brand`, findEksisterende({ ...ny, titel: "Køretøj i brand – E20" }, [{ ...a, kategori: "Brand", titel }])?.id === "a");
 }
-for (const titel of ["Bygningsbrand", "Brand i hus", "Brand i bilværksted", "Bygn.brand-Garage med bil"]) {
+for (const titel of ["Naturbrand-Mindre brand", "ABA12 – automatisk brandalarm", "Skorstensbrand", "Eftersyn", "Brand i barnevogn i rækkehus", "Bygningsbrand", "Brand i hus", "Brand i bilværksted", "Bygn.brand-Garage med bil"]) {
   tjek(`"${titel}" kobles ikke til Køretøj i brand`, findEksisterende({ ...ny, titel: "Køretøj i brand – E20" }, [{ ...a, kategori: "Brand", titel }]) === null);
 }
 const FLERE = (underType) => `<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication"><sit:situation id="m">
@@ -62,6 +62,17 @@ const FLERE = (underType) => `<?xml version="1.0"?><d2:payload xsi:type="sit:Sit
 for (const t of ["accident", "rearCollision", "multivehicleAccident"]) {
   tjek(`uheld (${t}) med kø i samme melding hedder Uheld`, /^Uheld/.test(parseFil(FLERE(t)).situationer[0]?.titel));
 }
+for (const titel of ["Redn.-Fastklemt person E20", "Uheld med fastklemte", "Redn.-Frigørelse-Bil"]) {
+  tjek(`"${titel}" kobles til uheldet`, findEksisterende({ ...ny, titel: "Uheld – E20" }, [{ ...a, kategori: "Redning", titel }])?.id === "a");
+}
+for (const titel of ["BTBF - Brand-Bil i det fri (112 VB)", "Redn.-Frigørelse-Bil", "Branden i bilen", "Væltet lastbil"]) {
+  const m = findEksisterende({ ...ny, titel: "Kø – E20" }, [{ ...a, titel }]);
+  tjek(`kø kobles ikke til "${titel}"`, !m?.id);
+}
+tjek("et havari tættere på vinder over et uheld i nærheden", findEksisterende({ ...ny, titel: "Havareret køretøj – E20" }, [{ ...a, titel: "Uheld" }, { ...b, titel: "Havareret køretøj" }])?.id === "b");
+tjek("Datex lukker sine egne og ny trafik, men ikke brand eller tagne opgaver",
+  datexMaaLukke({ kilde: "Vejdirektoratet", status: "taget", kategori: "Trafik" }) && datexMaaLukke({ kilde: "1-1-2", status: "ny", kategori: "Trafik" })
+  && !datexMaaLukke({ kilde: "1-1-2", status: "ny", kategori: "Brand" }) && !datexMaaLukke({ kilde: "1-1-2", status: "taget", kategori: "Trafik" }));
 tjek("vejnavn med brand er ikke et uheld", !blevAlvorligere({ titel: "Kø – 30 Brandevej" }, { titel: "Kø – 30 Brandevej" }) && !blevAlvorligere({ titel: "Havareret køretøj – Brandevej" }, { titel: "Kø – Brandevej" }));
 tjek("kø på Brandevej der bliver til et uheld opgraderes", blevAlvorligere({ titel: "Uheld – 30 Brandevej" }, { titel: "Kø – 30 Brandevej" }));
 tjek("nærmeste uheld på samme vej matches", findEksisterende(ny, [a, b])?.id === "a");
@@ -100,7 +111,7 @@ const lukFn = kilde.slice(kilde.indexOf("async function luk("), kilde.indexOf("/
 tjek("fotograf frigøres også når hændelsen allerede er afsluttet", /status === "afsluttet"/.test(lukFn) && /frigørHvisLukningenStadigGælder/.test(lukFn));
 const lukHaendelseFn = kilde.slice(kilde.indexOf("async function lukHaendelse"), kilde.indexOf("async function luk("));
 tjek("lukning kræver samme status og samme fotograf", /\.eq\("status", h\.status\)/.test(lukHaendelseFn) && /taget_af/.test(lukHaendelseFn));
-tjek("lukning kræver samme tildelingstid", /medTagetTid\(lukQuery, h\.taget_tid/.test(lukHaendelseFn) && /select\("id,status,taget_af,taget_tid"\)/.test(lukHaendelseFn));
+tjek("lukning kræver samme tildelingstid", /medTagetTid\(lukQuery, h\.taget_tid/.test(lukHaendelseFn) && /select\("id,status,kilde,kategori,taget_af,taget_tid"\)/.test(lukHaendelseFn));
 tjek("hændelsen lukkes før fotografen frigøres", lukHaendelseFn.indexOf('status: "afsluttet"') < lukHaendelseFn.indexOf("await frigørHvisLukningenStadigGælder"));
 tjek("lukning der bliver åbnet igen lukkes på ny, hvis ingen fotograf har taget den", /samme/.test(lukHaendelseFn) && /eq\("status", efter\.status\)/.test(lukHaendelseFn) && /nyTildeling/.test(lukHaendelseFn));
 tjek("ankomst på samme tildeling lukkes igen, selv om fotografen stadig er knyttet", /kunSammeFotograf/.test(lukHaendelseFn) && /knyttet\[0\]\.id === fotoId/.test(lukHaendelseFn));

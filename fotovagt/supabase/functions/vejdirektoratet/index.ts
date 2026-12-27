@@ -11,7 +11,7 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { blevAlvorligere, erStatsvej, findEksisterende, muligDatex, parseFil, vurderAntal } from "./datex.js";
+import { blevAlvorligere, datexMaaLukke, erStatsvej, findEksisterende, muligDatex, parseFil, vurderAntal } from "./datex.js";
 
 // Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
 // lukkes, bare fordi den ikke står i Datex-filen endnu.
@@ -34,6 +34,7 @@ async function adgangstoken() {
   const tokenUrl = Deno.env.get("VD_TOKEN_URL") || (tenant ? `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token` : "");
   if (!id || !secret || !tokenUrl) throw new Error("Mangler VD_CLIENT_ID, VD_CLIENT_SECRET eller VD_TENANT_ID");
   const r = await fetch(tokenUrl, {
+    signal: AbortSignal.timeout(8000),
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -52,6 +53,7 @@ async function adgangstoken() {
 async function hentXml() {
   const url = Deno.env.get("VD_DOWNLOAD_URL") || DOWNLOAD;
   const r = await fetch(url, {
+    signal: AbortSignal.timeout(15000),
     headers: { Authorization: `Bearer ${await adgangstoken()}`, Accept: "application/xml", "User-Agent": "Fotovagt/1.0" },
   });
   if (!r.ok) throw new Error(`Feed 1206 svarede ${r.status}`);
@@ -350,9 +352,10 @@ async function kontoretGenåbnede(haendelseId: string) {
 async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!haendelseId) return false;
   const nu = new Date().toISOString();
-  const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
+  const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status,kilde,kategori,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
   if (læsFejl) throw new Error(læsFejl.message);
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) return false;
+  if (!datexMaaLukke(h)) return false;
   // En tidligere genlukning kan have nulstillet taget_af, mens fotografen stadig peger på hændelsen.
   let fotoId = h.taget_af;
   if (!fotoId) {
@@ -434,18 +437,15 @@ async function luk(haendelseId: string | null, situationId: string) {
   const nu = new Date().toISOString();
   let lukketNu = false;
   if (haendelseId) {
-    // En opgave fra Pushover eller kontoret, som en fotograf har taget, afsluttes af fotografen. Kun koblingen lukkes.
-    const { data: egen, error: egenFejl } = await db.from("haendelser").select("status,kilde").eq("id", haendelseId).maybeSingle();
-    if (egenFejl) throw new Error(egenFejl.message);
-    if (egen && egen.kilde !== "Vejdirektoratet" && ["taget", "ankommet"].includes(egen.status)) {
-      await lukKobling(situationId);
-      return false;
-    }
     lukketNu = await lukHaendelse(haendelseId, "lukket: Vejdirektoratet meldte uheldet ophørt");
     if (!lukketNu) {
-      const { data: h, error } = await db.from("haendelser").select("status").eq("id", haendelseId).maybeSingle();
+      const { data: h, error } = await db.from("haendelser").select("status,kilde,kategori").eq("id", haendelseId).maybeSingle();
       if (error) throw new Error(error.message);
-      if (h && ["ny", "taget", "ankommet"].includes(h.status)) return false;
+      if (h && ["ny", "taget", "ankommet"].includes(h.status)) {
+        // Hændelsen er ikke Datex' at lukke, fx et uheld fra Pushover, som en fotograf har taget. Kun koblingen lukkes.
+        if (!datexMaaLukke(h)) await lukKobling(situationId);
+        return false;
+      }
       // En tidligere kørsel kan have lukket hændelsen og derefter fejlet, før fotografen blev frigjort.
       // Frigør ikke, hvis hændelsen er åben igen og en fotograf har taget den.
       if (h?.status === "afsluttet") {
@@ -513,7 +513,7 @@ async function genåbnHvisDatexLukkede(haendelseId: string, nu: string) {
   await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
 }
 
-// Bliver en kø til et uheld, skal hændelsen vise uheldet. Feltet opgraderet udløser push til fotograferne.
+// Bliver en kø til et uheld, mens hændelsen er åben, skal den vise uheldet. Feltet opgraderet udløser push til fotograferne.
 async function opgraderHvisAlvorligere(haendelseId: string, s: { titel: string; prioritet: number }) {
   const { data: h, error } = await db.from("haendelser").select("titel,status").eq("id", haendelseId).maybeSingle();
   if (error) throw new Error(error.message);
@@ -525,9 +525,18 @@ async function opgraderHvisAlvorligere(haendelseId: string, s: { titel: string; 
   if (ændret?.length) await log(haendelseId, `opgraderet: Vejdirektoratet melder nu "${s.titel}"`);
 }
 
+// En kø uden egen hændelse, eller hvis hændelse er lukket, kan blive til et uheld. Så skal uheldet frem som nyt.
+async function skalHaveNyHændelse(haendelseId: string | null, s: { titel: string; alvorlig: boolean }) {
+  if (!s.alvorlig) return false;
+  if (!haendelseId) return true;
+  const { data: h, error } = await db.from("haendelser").select("titel,status").eq("id", haendelseId).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!h && ["afsluttet", "annulleret"].includes(h.status) && blevAlvorligere(s, h);
+}
+
 async function opretEllerKnyt(s: {
   id: string; titel: string; tekst: string; adresse: string; kategori: string; prioritet: number;
-  lat: number | null; lon: number | null; kommentar: string; vej: string; gade: string;
+  lat: number | null; lon: number | null; kommentar: string; vej: string; gade: string; alvorlig: boolean;
 }) {
   const { data: kendt, error: kendtFejl } = await db.from("vd_uheld").select("situation_id,haendelse_id,lukket_tid").eq("situation_id", s.id).maybeSingle();
   if (kendtFejl) throw new Error(kendtFejl.message);
@@ -535,10 +544,12 @@ async function opretEllerKnyt(s: {
     const nu = new Date().toISOString();
     // Genåbn før koblingen åbnes. Fejler det, står lukket_tid stadig, og næste kørsel prøver igen.
     if (kendt.haendelse_id) await genåbnHvisDatexLukkede(kendt.haendelse_id, nu);
-    const { error: setFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
-    if (setFejl) throw new Error(setFejl.message);
-    if (kendt.haendelse_id) await opgraderHvisAlvorligere(kendt.haendelse_id, s);
-    return "kendt";
+    if (!(await skalHaveNyHændelse(kendt.haendelse_id, s))) {
+      const { error: setFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
+      if (setFejl) throw new Error(setFejl.message);
+      if (kendt.haendelse_id) await opgraderHvisAlvorligere(kendt.haendelse_id, s);
+      return "kendt";
+    }
   }
   const siden = new Date(Date.now() - 6 * 3600e3).toISOString();
   const { data: aktive, error: aktiveFejl } = await db.from("haendelser").select("id,status,kategori,titel,adresse,tekst,lat,lon")
@@ -546,6 +557,14 @@ async function opretEllerKnyt(s: {
   if (aktiveFejl) throw new Error(aktiveFejl.message);
   const match = findEksisterende(s, aktive ?? []);
   if (match?.flertydig) return "flertydig";
+  if (match?.følge) {
+    // Gem køen som kendt uden hændelse. Ellers dukker den op som ny, når uheldet bliver afsluttet.
+    const { error: følgeFejl } = await db.from("vd_uheld").upsert({
+      situation_id: s.id, haendelse_id: null, set_sidst: new Date().toISOString(), lukket_tid: null,
+    });
+    if (følgeFejl) throw new Error(følgeFejl.message);
+    return "følge";
+  }
   let haendelseId = match?.id ?? null;
   let oprettet = false;
   if (match) {
@@ -562,7 +581,8 @@ async function opretEllerKnyt(s: {
     const række = {
       titel: s.titel, tekst: s.tekst, adresse: s.adresse, kategori: s.kategori, prioritet: s.prioritet,
       lat: s.lat, lon: s.lon, cirka: false, kilde: "Vejdirektoratet", app: "Vejdirektoratet",
-      ekstern_id: `vd:${s.id}`,
+      // Var meldingen en kø, er vd:<id> brugt af den lukkede hændelse.
+      ekstern_id: kendt ? `vd:${s.id}:uheld` : `vd:${s.id}`,
     };
     const { data, error } = await db.from("haendelser").insert(række).select("id").single();
     if (error) {
@@ -588,6 +608,14 @@ async function opretEllerKnyt(s: {
 }
 
 type VdStatus = { sidst_ok?: string | null; sidst_antal?: number | null; lavt_siden?: string | null };
+
+// Kunne en melding ikke gemmes i denne kørsel, må en hændelse lige ved den ikke lukkes. Næste kørsel afgør det.
+async function måskeStadigMeldt(haendelseId: string | null, fejlede: Array<{ id: string; slut: boolean }>) {
+  if (!haendelseId || !fejlede.length) return false;
+  const { data: h, error } = await db.from("haendelser").select("id,status,kategori,titel,adresse,tekst,lat,lon").eq("id", haendelseId).maybeSingle();
+  if (error) throw new Error(error.message);
+  return !!h && muligDatex(h, fejlede);
+}
 
 async function hent() {
   // Ret hængende fotografer, før feedet hentes. En nede eller ugyldig fil må ikke lade dem stå.
@@ -637,6 +665,7 @@ async function hent() {
   const situationer = fil.situationer ?? [];
   const setIFilen = new Set(fil.ids ?? situationer.map((s) => s.id));
   let nye = 0, knyttet = 0, lukket = 0;
+  const fejlede: typeof situationer = [];
   for (const s of situationer.filter((x) => !x.slut)) {
     // Én melding, der fejler, må ikke stoppe resten. Den prøves igen ved næste kørsel.
     try {
@@ -645,6 +674,7 @@ async function hent() {
       if (resultat === "knyttet") knyttet++;
     } catch (e) {
       rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
+      fejlede.push(s);
     }
   }
   const antal = situationer.length;
@@ -670,6 +700,7 @@ async function hent() {
     for (const row of forsvundne) {
       try {
         if (row.haendelse_id && beskyttet.has(row.haendelse_id)) await lukKobling(row.situation_id);
+        else if (await måskeStadigMeldt(row.haendelse_id, fejlede)) continue;
         else if (await luk(row.haendelse_id, row.situation_id)) lukket++;
       } catch (e) {
         lukkeFejl = String((e as Error).message ?? e).slice(0, 500);

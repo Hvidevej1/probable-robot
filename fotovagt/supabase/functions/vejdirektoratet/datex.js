@@ -154,6 +154,7 @@ function læsSituation(id, krop, nu) {
     gade: vejNavn.toLowerCase(),
     vej: vejNøgle(`${vejNr} ${vejNavn} ${sted}`),
     kommentar: kommentarer[0] || "",
+    alvorlig,
     slut: åbne.length === 0,
   };
 }
@@ -205,7 +206,7 @@ export function dækketAfDatex(h, situationer) {
   for (const s of situationer || []) {
     if (s.slut) continue;
     const m = findEksisterende(s, [h]);
-    if (m && !m.flertydig && m.id === h.id) return true;
+    if (m && m.id === h.id) return true;
   }
   return false;
 }
@@ -228,50 +229,54 @@ function tekstHarVej(h, vejNavn) {
   return `${h.titel || ""} ${h.adresse || ""} ${h.tekst || ""}`.toLowerCase().includes(vejNavn.toLowerCase());
 }
 
-// En Datex-melding må kun kobles til trafik. Ellers kan en bygningsbrand ved vejen blive lukket sammen med et havari.
-// Brand og redning tæller med, når titlen selv handler om et køretøj eller et færdselsuheld,
-// eller når Datex melder et køretøj i brand, og branden ikke er i en bygning.
-const KØRETØJ = /(?<!\p{L})(?:\p{L}*bil(?:en|er|erne|brand|uheld)?|\p{L}*vogn(?:en|e|brand|uheld)?|vogntog\p{L}*|køretøj\p{L}*|motorcykel\p{L}*|mc|knallert\p{L}*|scooter\p{L}*|\p{L}*camper\p{L}*|traktor\p{L}*|trailer\p{L}*|\p{L}*bus(?:sen|ser|brand|uheld)?|færdsel\p{L}*|trafik\p{L}*|fuh)(?!\p{L})/iu;
-const BYGNING = /byg(?:ning|n)|hus|villa|lejlighed|etage|lade|gård|stald|skur|garage|carport|industri|butik|skole|værksted|institution|kælder|tag(?:brand|et)/i;
+// Er det noget alvorligt (uheld eller køretøj i brand)? Datex-meldinger ved det selv fra posttypen.
+// I titler fra Datex tæller kun delen før " – ", så et vejnavn ikke ligner en brand.
+const ULYKKE = /uheld|ulykke|fastklemt|frigørelse|kollision|sammenstød|påkør|væltet|(?<!\p{L})fuh|brand(?:en|e)?(?!\p{L})/iu;
+const hvadSker = (h) => String(h.titel || "").split(/\s–\s/)[0].trim();
+const erUlykke = (h) => ULYKKE.test(hvadSker(h));
+const erAlvorlig = (s) => s.alvorlig ?? erUlykke(s);
+
+const KØRETØJ = /(?<!\p{L})(?!mobil|barnevogn|indkøbsvogn|klapvogn)(?:\p{L}*bil(?:en|er|erne|brand|uheld)?|\p{L}*vogn(?:en|e|brand|uheld)?|vogntog\p{L}*|køretøj\p{L}*|motorcykel\p{L}*|mc|knallert\p{L}*|scooter\p{L}*|\p{L}*camper\p{L}*|traktor\p{L}*|trailer\p{L}*|\p{L}*bus(?:sen|ser|brand|uheld)?|færdsel\p{L}*|trafik\p{L}*|fuh|fastklemt\p{L}*|frigørelse)(?!\p{L})/iu;
+// Hele ord, så Aarhus, Nygård, husbil og skolebus ikke tæller som en bygning.
+const IKKE_TRAFIK = /(?<!\p{L})(?:bygn\p{L}*|villa\p{L}*|\p{L}*hus(?:et|brand)|(?:række|sommer|parcel|kolonihave|bolig|plejehjem)?hus|lejlighed\p{L}*|etage\p{L}*|lade(?:n|brand)?|gård(?:en|brand)?|stald\p{L}*|skur\p{L}*|garage\p{L}*|carport\p{L}*|industri\p{L}*|butik\p{L}*|skole(?:n|brand)?|\p{L}*værksted\p{L}*|institution\p{L}*|kælder\p{L}*|tagbrand|skorsten\p{L}*|natur\p{L}*|mark(?:en|brand)?|skov\p{L}*|hede\p{L}*|container\p{L}*|skrald(?:e|ebrand)?|aba|automatisk|brandalarm|eftersyn)(?!\p{L})/iu;
+
+// Kan hændelsen være det samme, som Datex melder? Brand og redning kun ved et uheld eller et køretøj i brand.
 function kanVæreTrafik(h, ny) {
-  const titel = h.titel || "";
   if (!h.kategori || h.kategori === "Trafik" || h.kategori === ny.kategori) return true;
-  if (BYGNING.test(titel)) return false; // også "Bygn.brand-Garage med bil"
-  return KØRETØJ.test(titel) || (h.kategori === "Brand" && /^Køretøj i brand/.test(ny.titel || ""));
-}
-
-// Hvad der er sket, uden stedet. Titlerne er "Kø – 30 Brandevej", og et vejnavn må ikke ligne en brand.
-const hvadSker = (h) => String(h.titel || "").split(/\s[–-]\s/)[0];
-const ULYKKE = /uheld|ulykke|fastklemt|kollision|påkør|brand(?!e)|væltet|fuh/i;
-
-// En kø eller et havari ved et uheld er ikke selve uheldet. Kobles de, lukkes uheldet, når køen er væk.
-function kunFølgeAf(ny, h) {
-  return ULYKKE.test(hvadSker(h)) && !ULYKKE.test(hvadSker(ny));
+  const titel = h.titel || "";
+  if (!erAlvorlig(ny) || IKKE_TRAFIK.test(titel)) return false;
+  return KØRETØJ.test(titel) || (h.kategori === "Brand" && /i brand/i.test(hvadSker(ny)));
 }
 
 // Er en kø eller et havari blevet til et uheld? Kun titler, Datex selv bruger, så kontorets egne titler bliver stående.
 const MINDRE = /^(?:kø|havareret køretøj|tabt gods|genstand på vejen|dyr på vejen|trafikhændelse)$/i;
 export function blevAlvorligere(ny, h) {
-  return ny.titel !== h.titel && MINDRE.test(hvadSker(h).trim()) && ULYKKE.test(hvadSker(ny));
+  return ny.titel !== h.titel && MINDRE.test(hvadSker(h)) && erAlvorlig(ny);
+}
+
+// Må Datex lukke hændelsen? Sine egne altid. Andres kun, når det er trafik, som ingen har taget.
+// Så kan en forkert kobling højst skjule en dublet. Den kan ikke lukke en brand eller tage en opgave fra en fotograf.
+export function datexMaaLukke(h) {
+  return h.kilde === "Vejdirektoratet" || (h.status === "ny" && h.kategori === "Trafik");
 }
 
 // Find en hændelse, Pushover allerede har oprettet, så den samme ulykke ikke kommer to gange.
-// To lige gode kandidater, eller en kø ved et uheld, giver { flertydig: true }: så oprettes ingen ny, og ingen lukkes ved en fejl.
+// { flertydig: true }: to lige gode kandidater. Så oprettes ingen ny, og ingen lukkes ved en fejl.
+// { følge: true }: en kø eller et havari ved et uheld. Den får ikke sin egen hændelse og kobles ikke til uheldet.
 export function findEksisterende(ny, aktive) {
   const kandidater = [];
+  let følge = false;
   for (const h of aktive || []) {
     if (!["ny", "taget", "ankommet"].includes(h.status)) continue;
-    if (!kanVæreTrafik(h, ny)) continue;
     const d = afstandKm(ny, h);
     const sammeVej = !!(ny.vej && vejNøgle(`${h.titel} ${h.adresse} ${h.tekst}`) === ny.vej);
-    if (d != null && sammeVej && d < 2) kandidater.push({ h, d });
-    else if (d != null && d < 0.4) kandidater.push({ h, d });
-    else if (d == null && sammeVej && tekstHarVej(h, ny.gade)) kandidater.push({ h, d: 1.9 });
+    const nær = d != null ? d < 0.4 || (sammeVej && d < 2) : sammeVej && tekstHarVej(h, ny.gade);
+    if (!nær || !kanVæreTrafik(h, ny)) continue;
+    if (erUlykke(h) && !erAlvorlig(ny)) { følge = true; continue; }
+    kandidater.push({ h, d: d ?? 1.9 });
   }
-  // En følge af et uheld må ikke kobles til det, men skal heller ikke have sin egen hændelse.
-  if (kandidater.some((k) => kunFølgeAf(ny, k.h))) return { flertydig: true };
   kandidater.sort((a, b) => a.d - b.d);
-  if (!kandidater.length) return null;
+  if (!kandidater.length) return følge ? { følge: true } : null;
   if (kandidater.length > 1 && kandidater[1].d - kandidater[0].d < 0.4) return { flertydig: true };
   return kandidater[0].h;
 }

@@ -218,13 +218,11 @@ $$;
 -- Giv en hændelse til en bestemt fotograf (eller tag den fra, med foto = null).
 create or replace function tildel_haendelse(h uuid, foto uuid) returns void
 language plpgsql security definer set search_path = public as $$
-declare gammel uuid; navn_ text;
+declare navn_ text;
 begin
   if not er_kontor() then raise exception 'Kun kontoret kan tildele.'; end if;
-  select taget_af into gammel from haendelser where id = h;
-  if gammel is not null then
-    update profiles set haendelse_id = null, status = 'ledig', status_tid = now() where id = gammel and haendelse_id = h;
-  end if;
+  -- Efter en sammenlægning kan to fotografer dele hændelsen. Slip alle, så ingen bliver hængende.
+  update profiles set haendelse_id = null, status = 'ledig', status_tid = now() where haendelse_id = h;
   if foto is null then
     update haendelser set status = 'ny', taget_af = null, taget_tid = null, ankommet_tid = null where id = h;
     perform skriv_log(h, 'fjernede fotografen fra opgaven');

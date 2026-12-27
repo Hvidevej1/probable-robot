@@ -293,7 +293,7 @@ tabeller.haendelser.push(uheld);
 tabeller.profiles.push({ id: "f1", haendelse_id: "uheld", status: "ankommet" });
 iFilen = [["K", 9, true], ["C", 5], ["D", 14]];
 await kør(2);
-tjek("kø ved et uheld kobles ikke og oprettes ikke", !tabeller.vd_uheld.some((r) => r.situation_id === "K") && tabeller.haendelser.length === 3);
+tjek("kø ved et uheld får ingen hændelse", tabeller.vd_uheld.find((r) => r.situation_id === "K").haendelse_id === null && tabeller.haendelser.length === 3);
 iFilen = [["U", 9], ["C", 5], ["D", 14]];
 await kør(2);
 tjek("uheldet selv kobles til Pushover-hændelsen", tabeller.vd_uheld.find((r) => r.situation_id === "U").haendelse_id === "uheld");
@@ -313,6 +313,31 @@ for (const [navn, id] of [["samme melding", "K"], ["ny melding samme sted", "U"]
   tjek(`kø bliver til uheld (${navn}): titel, prioritet og push`, køFørst && /^Uheld/.test(kø.titel) && kø.prioritet === 1 && !!kø.opgraderet && tabeller.haendelser.length === 2);
   tjek(`kun én opgradering (${navn})`, tabeller.logbog.filter((l) => /^opgraderet/.test(l.handling)).length === 1);
 }
+
+// Køen ligger der stadig, når uheldet er afsluttet, og bliver senere selv til et uheld.
+nulstil();
+tabeller.haendelser.push({ ...uheld, status: "ny", taget_af: null });
+iFilen = [["K", 9, true], ["C", 5]];
+await kør(2);
+tabeller.haendelser[0].status = "afsluttet";
+await kør(2);
+tjek("køen bliver ikke til en ny hændelse, når uheldet afsluttes", tabeller.haendelser.length === 2);
+iFilen = [["K", 9], ["C", 5]];
+await kør(3);
+tjek("bliver køen til et uheld, oprettes det én gang", tabeller.haendelser.filter((x) => /^Uheld/.test(x.titel) && x.status === "ny").length === 2);
+
+// En kø er lukket automatisk efter 90 minutter og bliver så til et uheld.
+nulstil();
+iFilen = [["K", 9, true], ["C", 5]];
+await kør(2);
+const gammelKø = tabeller.haendelser.find((x) => x.ekstern_id === "vd:K");
+gammelKø.status = "afsluttet";
+tabeller.logbog.push({ haendelse_id: gammelKø.id, handling: "lukket automatisk", tid: new Date().toISOString(), nr: 999 });
+await kør(2);
+tjek("en automatisk lukket kø forbliver lukket", gammelKø.status === "afsluttet" && tabeller.haendelser.length === 2);
+iFilen = [["K", 9], ["C", 5]];
+await kør(3);
+tjek("et uheld efter en lukket kø bliver én ny hændelse", tabeller.haendelser.length === 3 && tabeller.haendelser[2].ekstern_id === "vd:K:uheld" && /^Uheld/.test(tabeller.haendelser[2].titel));
 
 // 10. En fil, der er klippet over, afvises helt.
 nulstil();
@@ -350,6 +375,17 @@ førKald = null;
 await kør(2);
 tjek("lukningen af det sidste uheld prøves igen", åbne() === 0);
 vind = false;
+
+nulstil();
+iFilen = [["A", 5], ["C", 9]];
+await kør(2);
+iFilen = [["A2", 5], ["C", 9]];
+førKald = (q) => { if (q.navn === "vd_uheld" && q.art === "upsert") throw new Error("prøvefejl"); };
+await kør();
+førKald = null;
+tjek("kan den nye melding ikke gemmes, lukkes hændelsen ikke", tabeller.haendelser[0].status === "ny");
+await kør(2);
+tjek("næste kørsel kobler den nye melding til samme hændelse", tabeller.haendelser[0].status === "ny" && tabeller.haendelser.length === 2);
 
 console.log(fejl ? `\n${fejl} fejl` : "\nAdfærd OK");
 process.exit(fejl ? 1 : 0);
