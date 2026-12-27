@@ -256,7 +256,7 @@ export function createApp(pool, secret) {
       n int not null,
       until timestamptz not null
     )`);
-    // Én række pr. påmindelse, telefon og dag. Findes rækken, er forsøget allerede taget.
+    // Én række pr. påmindelse, telefon og afsendelse. Findes rækken, er forsøget allerede taget.
     await pool.query(`create table if not exists app.push_levering (
       paamindelse_id uuid not null,
       endpoint text not null,
@@ -265,6 +265,7 @@ export function createApp(pool, secret) {
       status text not null,
       primary key (paamindelse_id, endpoint, sendt)
     )`);
+    await pool.query(`alter table app.push_levering add column if not exists aendret timestamptz not null default now()`);
   }
 
   async function userBySession(req) {
@@ -591,11 +592,13 @@ export function createApp(pool, secret) {
     return status === 408 || status === 429 || (status >= 500 && status <= 599);
   }
 
-  async function sendBesked(row, text, tag) {
+  async function sendBesked(row, text, tag, ttl) {
+    const options = { timeout: PUSH_TIMEOUT_MS };
+    if (ttl != null) options.TTL = ttl;
     await webpush.sendNotification(
       { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
       JSON.stringify({ title: "Vores medicin", body: text, tag }),
-      { timeout: PUSH_TIMEOUT_MS },
+      options,
     );
   }
 
@@ -654,9 +657,25 @@ export function createApp(pool, secret) {
     return Boolean(rows[0] && rows[0].ok);
   }
 
+  // Sekunder tilbage af de 30 minutter. 0 betyder, at vinduet er lukket.
+  async function restVindue(tid) {
+    const { rows } = await pool.query(
+      `select case
+         when (now() at time zone 'Europe/Copenhagen')::time - $1::time >= interval '0'
+          and (now() at time zone 'Europe/Copenhagen')::time - $1::time < interval '30 minutes'
+         then greatest(0, floor(extract(epoch from (
+           ($1::time + interval '30 minutes') - (now() at time zone 'Europe/Copenhagen')::time
+         ))))::int
+         else 0
+       end as sekunder`,
+      [tid],
+    );
+    return rows[0] ? rows[0].sekunder : 0;
+  }
+
   async function gemLevering(id, endpoint, sendt, forsoeg, status) {
     await pool.query(
-      `update app.push_levering set forsoeg = $4, status = $5
+      `update app.push_levering set forsoeg = $4, status = $5, aendret = now()
        where paamindelse_id = $1 and endpoint = $2 and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)`,
       [id, endpoint, sendt, forsoeg, status],
     );
@@ -679,7 +698,12 @@ export function createApp(pool, secret) {
         return;
       }
       try {
-        await sendBesked(telefon, text, "paamindelse-" + paamindelse.id);
+        const ttl = await restVindue(paamindelse.tid);
+        if (ttl <= 0) {
+          await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
+          return;
+        }
+        await sendBesked(telefon, text, "paamindelse-" + paamindelse.id, ttl);
         afsendt = true;
         await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
       } catch (error) {
@@ -716,93 +740,145 @@ export function createApp(pool, secret) {
     const keys = vapid();
     webpush.setVapidDetails(keys.subject, keys.publicKey, keys.privateKey);
 
-    // Kun rækker fra tidligere kørsler. En fejl i denne kørsel venter til næste.
-    const igen = await pool.query(
-      `select l.paamindelse_id, l.endpoint, l.sendt, l.forsoeg, p.user_id, p.tid, p.slags, p.tekst, p.med_ids, p.produkt_ids,
-              s.p256dh, s.auth
-       from app.push_levering l
-       join public.paamindelser p on p.id = l.paamindelse_id
-         and date_trunc('milliseconds', p.sendt) is not distinct from date_trunc('milliseconds', l.sendt)
-       join public.push_subscriptions s on s.endpoint = l.endpoint and s.user_id = p.user_id
-       where l.status = 'igen' and l.forsoeg < $1
-         and (l.sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date`,
-      [PUSH_MAX_FORSOEG],
-    );
-    for (const row of igen.rows) {
-      let tagetForsoeg = 0;
-      try {
-        if (!await indenforVindue(row.tid)) {
-          await gemLevering(row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, "stop");
-          continue;
+    // Kun rækker fra tidligere kørsler. En fejl her må ikke stoppe nye påmindelser.
+    try {
+      await pool.query(`delete from app.push_levering l
+        where l.sendt < now() - interval '7 days'
+           or not exists (select 1 from public.push_subscriptions s where s.endpoint = l.endpoint)
+           or not exists (select 1 from public.paamindelser p where p.id = l.paamindelse_id)`);
+      await pool.query(
+        `update app.push_levering set status = 'stop', aendret = now()
+         where status = 'sender' and forsoeg >= $1 and aendret <= now() - interval '2 minutes'`,
+        [PUSH_MAX_FORSOEG],
+      );
+      const igen = await pool.query(
+        `select l.paamindelse_id, l.endpoint, l.sendt, l.forsoeg, l.status, p.user_id, p.tid, p.slags, p.tekst, p.med_ids, p.produkt_ids,
+                s.p256dh, s.auth
+         from app.push_levering l
+         join public.paamindelser p on p.id = l.paamindelse_id
+           and date_trunc('milliseconds', p.sendt) is not distinct from date_trunc('milliseconds', l.sendt)
+         join public.push_subscriptions s on s.endpoint = l.endpoint and s.user_id = p.user_id
+         where l.forsoeg < $1
+           and (l.sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date
+           and p.aktiv
+           and (now() at time zone 'Europe/Copenhagen')::date >= p.start_dato
+           and p.hver > 0
+           and ((now() at time zone 'Europe/Copenhagen')::date - p.start_dato) % p.hver = 0
+           and (
+             l.status = 'igen'
+             or (l.status = 'sender' and l.aendret <= now() - interval '2 minutes')
+           )`,
+        [PUSH_MAX_FORSOEG],
+      );
+      for (const row of igen.rows) {
+        let tagetForsoeg = 0;
+        try {
+          if (!await indenforVindue(row.tid)) {
+            await gemLevering(row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, "stop");
+            continue;
+          }
+          const text = await tekstFor({ ...row, id: row.paamindelse_id });
+          const taget = await pool.query(
+            `update app.push_levering set forsoeg = forsoeg + 1, status = 'sender', aendret = now()
+             where paamindelse_id = $1 and endpoint = $2
+               and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
+               and forsoeg = $4 and forsoeg < $5
+               and (
+                 status = 'igen'
+                 or (status = 'sender' and aendret <= now() - interval '2 minutes')
+               )
+             returning forsoeg`,
+            [row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, PUSH_MAX_FORSOEG],
+          );
+          if (!taget.rows.length) continue;
+          tagetForsoeg = taget.rows[0].forsoeg;
+          await leverTilTelefon(
+            { id: row.paamindelse_id, tid: row.tid },
+            { endpoint: row.endpoint, p256dh: row.p256dh, auth: row.auth },
+            text,
+            row.sendt,
+            tagetForsoeg,
+          );
+        } catch {
+          console.error("push", "db");
+          if (tagetForsoeg) {
+            try {
+              await pool.query(
+                `update app.push_levering set status = $4, aendret = now()
+                 where paamindelse_id = $1 and endpoint = $2
+                   and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
+                   and status = 'sender'`,
+                [row.paamindelse_id, row.endpoint, row.sendt, tagetForsoeg < PUSH_MAX_FORSOEG ? "igen" : "stop"],
+              );
+            } catch {
+              console.error("push", "db");
+            }
+          }
         }
-        const text = await tekstFor({ ...row, id: row.paamindelse_id });
-        const taget = await pool.query(
-          `update app.push_levering set forsoeg = forsoeg + 1, status = 'sender'
-           where paamindelse_id = $1 and endpoint = $2
-             and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
-             and status = 'igen' and forsoeg = $4 and forsoeg < $5
-           returning forsoeg`,
-          [row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, PUSH_MAX_FORSOEG],
-        );
-        if (!taget.rows.length) continue;
-        tagetForsoeg = taget.rows[0].forsoeg;
-        await leverTilTelefon(
-          { id: row.paamindelse_id, tid: row.tid },
-          { endpoint: row.endpoint, p256dh: row.p256dh, auth: row.auth },
-          text,
-          row.sendt,
-          tagetForsoeg,
-        );
-      } catch {
-        console.error("push", "db");
-        if (tagetForsoeg) {
-          try {
-            await pool.query(
-              `update app.push_levering set status = $4
-               where paamindelse_id = $1 and endpoint = $2
-                 and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
-                 and status = 'sender'`,
-              [row.paamindelse_id, row.endpoint, row.sendt, tagetForsoeg < PUSH_MAX_FORSOEG ? "igen" : "stop"],
+      }
+    } catch {
+      console.error("push", "db");
+    }
+
+    let due;
+    try {
+      due = await pool.query(`select * from public.paamindelser_nu()`);
+    } catch {
+      console.error("push", "db");
+      return;
+    }
+    for (const row of due.rows) {
+      try {
+        const text = await tekstFor(row);
+        const client = await pool.connect();
+        let sendt = null;
+        const egne = [];
+        try {
+          await client.query("begin");
+          const claimed = await client.query(
+            // pg læser tiden i hele millisekunder, men databasen gemmer mikrosekunder. Uden afrunding matcher den aldrig igen.
+            `update public.paamindelser set sendt = now() where id = $1 and date_trunc('milliseconds', sendt) is not distinct from $2 returning sendt`,
+            [row.id, row.sendt],
+          );
+          if (!claimed.rows.length) {
+            await client.query("rollback");
+          } else {
+            sendt = claimed.rows[0].sendt;
+            const telefoner = await client.query(
+              `select endpoint, p256dh, auth from public.push_subscriptions where user_id = $1`,
+              [row.user_id],
             );
+            // Alle telefoner registreres i samme transaktion som markeringen, så en fejl ikke taber dagen.
+            for (const telefon of telefoner.rows) {
+              const start = await client.query(
+                `insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status, aendret)
+                 values ($1, $2, $3, 1, 'sender', now())
+                 on conflict do nothing
+                 returning endpoint`,
+                [row.id, telefon.endpoint, sendt],
+              );
+              if (start.rows.length) egne.push(telefon);
+            }
+            await client.query("commit");
+          }
+        } catch {
+          sendt = null;
+          egne.length = 0;
+          try { await client.query("rollback"); } catch { console.error("push", "db"); }
+          console.error("push", "db");
+        } finally {
+          client.release();
+        }
+        if (!sendt) continue;
+        for (const telefon of egne) {
+          try {
+            await leverTilTelefon(row, telefon, text, sendt, 1);
           } catch {
             console.error("push", "db");
           }
         }
-      }
-    }
-
-    const due = await pool.query(`select * from public.paamindelser_nu()`);
-    for (const row of due.rows) {
-      const text = await tekstFor(row);
-      const claimed = await pool.query(
-        // pg læser tiden i hele millisekunder, men databasen gemmer mikrosekunder. Uden afrunding matcher den aldrig igen.
-        `update public.paamindelser set sendt = now() where id = $1 and date_trunc('milliseconds', sendt) is not distinct from $2 returning sendt`,
-        [row.id, row.sendt],
-      );
-      if (!claimed.rows.length) continue;
-      const sendt = claimed.rows[0].sendt;
-      const telefoner = await pool.query(
-        `select endpoint, p256dh, auth from public.push_subscriptions where user_id = $1`,
-        [row.user_id],
-      );
-      // Alle telefoner registreres først, så en fejl på én ikke springer de næste over.
-      const egne = [];
-      for (const telefon of telefoner.rows) {
-        try {
-          const start = await pool.query(
-            `insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status)
-             values ($1, $2, $3, 1, 'sender')
-             on conflict do nothing
-             returning endpoint`,
-            [row.id, telefon.endpoint, sendt],
-          );
-          if (start.rows.length) egne.push(telefon);
-        } catch {
-          console.error("push", "db");
-        }
-      }
-      for (const telefon of egne) {
-        await leverTilTelefon(row, telefon, text, sendt, 1);
+      } catch {
+        console.error("push", "db");
       }
     }
   }

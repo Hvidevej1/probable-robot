@@ -171,5 +171,255 @@ await pool.query("update public.paamindelser set sendt = date_trunc('millisecond
 await app.jobs();
 assert.equal(kald.length, 2, "dag 2 sendes stadig");
 
+async function medFejl(match, fn) {
+  const origQuery = pool.query.bind(pool);
+  const origConnect = pool.connect.bind(pool);
+  let brugt = false;
+  const ramt = (sql) => {
+    if (brugt || !match.test(String(sql))) return false;
+    brugt = true;
+    return true;
+  };
+  pool.connect = (cb) => {
+    const run = async () => {
+      const client = await origConnect();
+      const query = client.query.bind(client);
+      client.query = (sql, params, done) => {
+        const fail = ramt(sql);
+        if (typeof done === "function") {
+          if (fail) {
+            done(Object.assign(new Error("db"), { code: "XX000" }));
+            return;
+          }
+          return query(sql, params, done);
+        }
+        if (fail) return Promise.reject(Object.assign(new Error("db"), { code: "XX000" }));
+        return query(sql, params);
+      };
+      return client;
+    };
+    if (typeof cb === "function") {
+      run().then((client) => cb(null, client, (err) => client.release(err)), (error) => cb(error));
+      return;
+    }
+    return run();
+  };
+  try {
+    await fn();
+  } finally {
+    pool.query = origQuery;
+    pool.connect = origConnect;
+  }
+}
+
+async function udenforVindue() {
+  await pool.query(`update public.paamindelser set tid = case
+    when (now() at time zone 'Europe/Copenhagen')::time < time '21:00'
+      then ((now() at time zone 'Europe/Copenhagen')::time + interval '2 hours')
+    else time '00:00' end`);
+}
+
+// Slået fra mellem forsøg: ingen ny besked, før den slås til igen.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) throw fejl(500);
+};
+await app.jobs();
+await pool.query("update public.paamindelser set aktiv = false");
+await app.jobs();
+assert.equal(kald.length, 1, "slået fra sender ikke igen");
+await pool.query("update public.paamindelser set aktiv = true");
+await app.jobs();
+assert.equal(kald.length, 2, "slået til igen prøver den fejlede telefon");
+
+// Startdato flyttet, så i dag ikke er en påmindelsesdag.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) throw fejl(500);
+};
+await app.jobs();
+await pool.query("update public.paamindelser set start_dato = (now() at time zone 'Europe/Copenhagen')::date + 1");
+await app.jobs();
+assert.equal(kald.length, 1, "flyttet startdato sender ikke igen");
+
+// hver ændret, så i dag ikke passer.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) throw fejl(500);
+};
+await app.jobs();
+await pool.query("update public.paamindelser set start_dato = (now() at time zone 'Europe/Copenhagen')::date - 1, hver = 2");
+await app.jobs();
+assert.equal(kald.length, 1, "hver der ikke passer sender ikke igen");
+
+// Databasefejl ved markering, telefonopslag og registrering ruller tilbage. Næste kørsel sender én gang.
+for (const [navn, match] of [
+  ["markering", /update public\.paamindelser set sendt/],
+  ["telefoner", /from public\.push_subscriptions where user_id/],
+  ["registrering", /insert into app\.push_levering/],
+]) {
+  await nyPaamindelse();
+  kald = [];
+  webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+  await medFejl(match, () => app.jobs());
+  assert.equal(kald.length, 0, `${navn}: intet sendt efter fejlen`);
+  assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, null, `${navn}: påmindelsen er ikke markeret`);
+  await app.jobs();
+  assert.equal(kald.length, 1, `${navn}: næste kørsel sender`);
+}
+
+// Fejl i gentagelsen stopper ikke en ny påmindelse.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) throw fejl(500);
+};
+await app.jobs();
+await pool.query(`insert into public.paamindelser (user_id, tid, start_dato)
+  select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10 from auth.users`);
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await medFejl(/select l\.paamindelse_id/, () => app.jobs());
+assert.equal(kald.length, 2, "ny påmindelse sendes, selv om gentagelsen fejler");
+
+// Fejl på én påmindelse stopper ikke den næste.
+await nyPaamindelse();
+await pool.query(`insert into public.paamindelser (user_id, tid, start_dato, tekst)
+  select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10, 'anden' from auth.users`);
+const fejlId = (await pool.query("select id from public.paamindelser order by id limit 1")).rows[0].id;
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+const origConnect = pool.connect.bind(pool);
+let fejletEn = false;
+pool.connect = (cb) => {
+  const run = async () => {
+    const client = await origConnect();
+    const query = client.query.bind(client);
+    client.query = (sql, params, done) => {
+      const fail = !fejletEn && /update public\.paamindelser set sendt/.test(String(sql)) && params && params[0] === fejlId;
+      if (fail) fejletEn = true;
+      const error = Object.assign(new Error("db"), { code: "XX000" });
+      if (typeof done === "function") {
+        if (fail) {
+          done(error);
+          return;
+        }
+        return query(sql, params, done);
+      }
+      if (fail) return Promise.reject(error);
+      return query(sql, params);
+    };
+    return client;
+  };
+  if (typeof cb === "function") {
+    run().then((client) => cb(null, client, (err) => client.release(err)), (error) => cb(error));
+    return;
+  }
+  return run();
+};
+try {
+  await app.jobs();
+} finally {
+  pool.connect = origConnect;
+}
+assert.equal(kald.length, 1, "den anden påmindelse sendes, selv om den første fejler");
+await app.jobs();
+assert.equal(kald.length, 2, "den fejlede påmindelse sendes i næste kørsel");
+
+// Genstart under afsendelse: frisk sender røres ikke, gammel sender prøves igen.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await pool.query(`update public.paamindelser set sendt = now()`);
+await pool.query(`insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status, aendret)
+  select p.id, s.endpoint, p.sendt, 1, 'sender', now()
+  from public.paamindelser p, public.push_subscriptions s`);
+await app.jobs();
+assert.equal(kald.length, 0, "sender der lige er sat, prøves ikke med det samme");
+await pool.query(`update app.push_levering set aendret = now() - interval '3 minutes'`);
+await app.jobs();
+assert.equal(kald.length, 1, "sender efter genstart prøves igen efter 2 minutter");
+await app.jobs();
+assert.equal(kald.length, 1, "lykket genforsøg sendes ikke igen");
+
+// Timeout og 429 prøves igen.
+for (const lav of [
+  () => Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }),
+  () => fejl(429),
+]) {
+  await nyPaamindelse();
+  kald = [];
+  webpush.sendNotification = async (sub) => {
+    kald.push(sub.endpoint);
+    if (kald.length === 1) throw lav();
+  };
+  await app.jobs();
+  await app.jobs();
+  assert.equal(kald.length, 2, "midlertidig fejl prøves igen");
+}
+
+// To samtidige gentagelser sender én gang.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) throw fejl(500);
+};
+await app.jobs();
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await Promise.all([app.jobs(), app.jobs()]);
+assert.equal(kald.length, 2, "samtidige gentagelser sender ikke dobbelt");
+
+// Udløbet vindue sender ikke igen.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) throw fejl(500);
+};
+await app.jobs();
+await udenforVindue();
+await app.jobs();
+assert.equal(kald.length, 1, "udløbet vindue prøver ikke igen");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "stop");
+
+// Oprydning sletter kun i push_levering.
+await nyPaamindelse();
+webpush.sendNotification = async () => {};
+await app.jobs();
+await pool.query(`insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status)
+  select p.id, s.endpoint, now() - interval '8 days', 1, 'ok' from public.paamindelser p, public.push_subscriptions s`);
+await pool.query(`insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status)
+  select id, 'https://fcm.googleapis.com/væk', now(), 1, 'ok' from public.paamindelser`);
+await pool.query(`insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status)
+  values ('11111111-1111-1111-1111-111111111111', 'https://fcm.googleapis.com/test', now(), 1, 'ok')`);
+const foerTelefoner = (await pool.query("select count(*)::int as n from public.push_subscriptions")).rows[0].n;
+const foerPaamindelser = (await pool.query("select count(*)::int as n from public.paamindelser")).rows[0].n;
+await app.jobs();
+assert.equal((await pool.query("select count(*)::int as n from app.push_levering where sendt < now() - interval '7 days' or endpoint like '%væk' or paamindelse_id = '11111111-1111-1111-1111-111111111111'")).rows[0].n, 0, "gamle og forældreløse rækker ryddes");
+assert.equal((await pool.query("select count(*)::int as n from public.push_subscriptions")).rows[0].n, foerTelefoner, "telefoner slettes ikke");
+assert.equal((await pool.query("select count(*)::int as n from public.paamindelser")).rows[0].n, foerPaamindelser, "påmindelser slettes ikke");
+assert.equal((await pool.query("select count(*)::int as n from app.push_levering")).rows[0].n, 1, "den aktuelle række bliver");
+
+// TTL er højst resten af de 30 minutter.
+await nyPaamindelse();
+let ttl = null;
+let restVedSend = null;
+webpush.sendNotification = async (_sub, _payload, options) => {
+  ttl = options && options.TTL;
+  restVedSend = (await pool.query(`select greatest(0, floor(extract(epoch from (
+    ((select tid from public.paamindelser) + interval '30 minutes') - (now() at time zone 'Europe/Copenhagen')::time
+  ))))::int as sekunder`)).rows[0].sekunder;
+};
+await app.jobs();
+assert.equal(typeof ttl, "number", "TTL er sat");
+assert.ok(ttl >= 0 && ttl <= restVedSend && ttl <= 30 * 60, "TTL er højst resten af vinduet");
+
 await pool.end();
 console.log("db ok");
