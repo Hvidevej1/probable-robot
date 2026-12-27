@@ -37,3 +37,22 @@ Der må aldrig lægges medicinlister, sikkerhedskopier eller andre personlige op
 - `store.js`: gemmer data lokalt eller i Supabase
 - `csv.js`: indlæsning af håndkøbsprodukter fra CSV
 - `vendor/`: Supabase-klient (2.119.0) og stregkodelæser til iPhone (barcode-detector 3.2.2)
+
+## Tjenesten på Coolify: proxy og push
+
+Alle værdier sættes som miljøvariabler i Coolify, aldrig i koden.
+
+- `TRUST_PROXY=1` og `TRUSTED_PROXIES`: IP-adresse eller net (CIDR) for Coolifys proxy, fx `10.0.1.5` eller `10.0.1.0/24`. Vælg så smalt et net som muligt, for alle adresser i det kan opgive en anden IP. Står proxyen ikke på listen, afvises login, og loggen viser adressen.
+- Push kræver alle tre: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` og `VAPID_SUBJECT` (fx `mailto:dig@eksempel.dk`). Mangler én, er push slået fra, og loggen viser navnet på den, der mangler.
+
+Sådan laves nøglerne:
+
+1. Kør `npx web-push generate-vapid-keys` på din egen computer.
+2. Læg de to nøgler og `VAPID_SUBJECT` i Coolify under appens Environment Variables, og genstart appen.
+3. Loggen skal vise `push: slået til`. Tjenesten giver selv browseren den offentlige nøgle, så `config.js` skal ikke rettes.
+4. Er nøglerne nye, skal hver telefon slå push fra og til igen i appen.
+
+## Test af tjenesten
+
+- `node tjeneste/server.mjs --test`: hurtig selvtest uden database.
+- `TEST_DATABASE_URL=postgres://…/medicin_test node tjeneste/db.test.mjs`: login og kodeskift mod en rigtig Postgres. Databasen skal have "test" i navnet, for skemaerne nulstilles.
