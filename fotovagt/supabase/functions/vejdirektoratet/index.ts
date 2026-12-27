@@ -11,11 +11,13 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { dækketAfDatex, erStatsvej, findEksisterende, maaLukke, parseFil } from "./datex.js";
+import { dækketAfDatex, erStatsvej, findEksisterende, parseFil, vurderAntal } from "./datex.js";
 
 // Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
 // lukkes, bare fordi den ikke står i Datex-filen endnu.
 const STATSVEJ_GRACE_MS = 20 * 60e3;
+// Har der ikke været en vellykket kørsel så længe, tæller et tidligere fald ikke med.
+const HUL_MS = 10 * 60e3;
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const DOWNLOAD = "https://distribution.dataudveksler.app.vd.dk/api/dataset/1206/latest/DatexII";
@@ -86,6 +88,97 @@ async function frigørFotograf(haendelseId: string, nu: string, fotoId?: string 
   if (error) throw new Error(error.message);
 }
 
+function sammeTid(a: string | null | undefined, b: string | null | undefined) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return new Date(a).getTime() === new Date(b).getTime();
+}
+
+function medTagetTid<T extends { eq: (kolonne: string, værdi: string) => T; is: (kolonne: string, værdi: null) => T }>(q: T, tagetTid: string | null) {
+  return tagetTid ? q.eq("taget_tid", tagetTid) : q.is("taget_tid", null);
+}
+
+// Frigør kun, hvis hændelsen stadig er lukket med den tildeling, lukningen læste.
+// Samme fotograf kan nå at få opgaven igen. Den nye tildeling har et nyt taget_tid.
+async function frigørHvisLukningenStadigGælder(haendelseId: string, nu: string, fotoId: string, tagetTid: string | null) {
+  const { data: før, error } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!før || (før.status !== "afsluttet" && før.status !== "annulleret")) return;
+  if (!sammeTid(før.taget_tid, tagetTid)) return;
+  await frigørFotograf(haendelseId, nu, fotoId);
+  await gendanHvisNyTildeling(fotoId, haendelseId, nu, tagetTid);
+}
+
+// Frigørelsen kan ramme en ny tildeling, hvis samme fotograf fik opgaven igen.
+// En log er ikke nok: opgaven kan være sluppet, eller kontoret kan have givet den til en anden.
+// En hændelse, der står som ny, sættes ikke tilbage. Samme tilstand opstår, mens opgaven slippes.
+async function gendanHvisNyTildeling(fotoId: string, haendelseId: string, nu: string, tagetTid: string | null) {
+  const { data: efter, error: efterFejl } = await db.from("haendelser").select("status,taget_af,taget_tid,ankommet_tid").eq("id", haendelseId).maybeSingle();
+  if (efterFejl) throw new Error(efterFejl.message);
+  if (efter && ["taget", "ankommet"].includes(efter.status) && efter.taget_af === fotoId && !sammeTid(efter.taget_tid, tagetTid)) {
+    await gendanGemtTildeling(fotoId, haendelseId, nu, efter);
+    return;
+  }
+  await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
+}
+
+// Den gamle fotograf må ikke blive siddende, når hændelsen er givet til en anden.
+// En hændelse, der står som ny, kan være en tagning, fejningen lige har sat tilbage.
+// Den frigøres ikke her. En levende tildeling har status taget eller ankommet.
+async function frigørHvisOpgavenErGivetVidere(fotoId: string, haendelseId: string, nu: string) {
+  const { data: h, error } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!h || h.status === "ny") return;
+  if (h.taget_af === fotoId && ["taget", "ankommet"].includes(h.status)) return;
+  const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
+  if (fotoFejl) throw new Error(fotoFejl.message);
+  if (foto?.haendelse_id !== haendelseId) return;
+  // Læs igen. Samme fotograf kan nå at få opgaven, efter første læsning.
+  const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
+  if (igenFejl) throw new Error(igenFejl.message);
+  if (!igen || igen.status === "ny") return;
+  if (igen.taget_af === fotoId && ["taget", "ankommet"].includes(igen.status)) return;
+  await frigørFotograf(haendelseId, nu, fotoId);
+}
+
+async function gendanGemtTildeling(fotoId: string, haendelseId: string, nu: string, gemt: { status: string; taget_tid: string | null; ankommet_tid: string | null }) {
+  // Knyt ikke fotografen igen, før hændelsen stadig viser den tildeling, vi så.
+  // Er opgaven sluppet, står hændelsen som ny, og en ledig fotograf må ikke sættes på.
+  const { data: før, error: førFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
+  if (førFejl) throw new Error(førFejl.message);
+  if (!før || !["taget", "ankommet"].includes(før.status) || før.taget_af !== fotoId || !sammeTid(før.taget_tid, gemt.taget_tid)) {
+    await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
+    return;
+  }
+  const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
+  if (fotoFejl) throw new Error(fotoFejl.message);
+  // Fotografen har en anden opgave. Den nye tildeling må ikke blive stående uden fotograf.
+  if (foto?.haendelse_id && foto.haendelse_id !== haendelseId) {
+    await slipHvisUdenFotograf(haendelseId, fotoId);
+    return;
+  }
+  if (foto?.haendelse_id !== haendelseId) {
+    const { data: rettet, error: retFejl } = await db.from("profiles").update({
+      haendelse_id: haendelseId,
+      status: gemt.status === "ankommet" ? "ankommet" : "optaget",
+      status_tid: nu,
+    }).eq("id", fotoId).is("haendelse_id", null).select("id");
+    if (retFejl) throw new Error(retFejl.message);
+    if (!rettet?.length) {
+      const { data: igenFoto, error: igenFotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
+      if (igenFotoFejl) throw new Error(igenFotoFejl.message);
+      if (igenFoto?.haendelse_id !== haendelseId) {
+        await slipHvisUdenFotograf(haendelseId, fotoId);
+        return;
+      }
+    }
+  }
+  const { data: nuH, error: nuFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
+  if (nuFejl) throw new Error(nuFejl.message);
+  if (nuH && ["taget", "ankommet"].includes(nuH.status) && nuH.taget_af === fotoId && sammeTid(nuH.taget_tid, gemt.taget_tid)) return;
+  await slipHvisHændelsenIkkePasser(fotoId, haendelseId, nu);
+}
+
 // Hvis lukningen ikke sker, skal den fotograf, vi lige har frigjort, have opgaven igen.
 // Kun hvis hændelsen stadig er åben, stadig peger på samme fotograf, og fotografen er ledig.
 async function gendanFotograf(fotoId: string, haendelseId: string, nu: string) {
@@ -120,9 +213,28 @@ async function gendanFotograf(fotoId: string, haendelseId: string, nu: string) {
 }
 
 async function slipHvisHændelsenIkkePasser(fotoId: string, haendelseId: string, nu: string) {
-  const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
+  const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af,taget_tid,ankommet_tid").eq("id", haendelseId).maybeSingle();
   if (igenFejl) throw new Error(igenFejl.message);
-  if (!igen || igen.taget_af !== fotoId || !["taget", "ankommet"].includes(igen.status)) {
+  if (igen && igen.taget_af === fotoId && ["taget", "ankommet"].includes(igen.status)) return;
+  await frigørFotograf(haendelseId, nu, fotoId);
+  // Fotografen kan nå at tage hændelsen, efter den blev læst som ny. Så skal profilen sættes tilbage.
+  const { data: efter, error: efterFejl } = await db.from("haendelser").select("status,taget_af,ankommet_tid").eq("id", haendelseId).maybeSingle();
+  if (efterFejl) throw new Error(efterFejl.message);
+  if (!efter || efter.taget_af !== fotoId || !["taget", "ankommet"].includes(efter.status)) return;
+  const { data: foto, error: fotoFejl } = await db.from("profiles").select("haendelse_id").eq("id", fotoId).maybeSingle();
+  if (fotoFejl) throw new Error(fotoFejl.message);
+  if (foto?.haendelse_id && foto.haendelse_id !== haendelseId) return;
+  if (foto?.haendelse_id !== haendelseId) {
+    const { error: retFejl } = await db.from("profiles").update({
+      haendelse_id: haendelseId,
+      status: efter.status === "ankommet" ? "ankommet" : "optaget",
+      status_tid: nu,
+    }).eq("id", fotoId).is("haendelse_id", null);
+    if (retFejl) throw new Error(retFejl.message);
+  }
+  const { data: slut, error: slutFejl } = await db.from("haendelser").select("status,taget_af").eq("id", haendelseId).maybeSingle();
+  if (slutFejl) throw new Error(slutFejl.message);
+  if (!slut || slut.taget_af !== fotoId || !["taget", "ankommet"].includes(slut.status)) {
     await frigørFotograf(haendelseId, nu, fotoId);
   }
 }
@@ -173,10 +285,17 @@ async function retHaengendeFotografer() {
   const ids = [...new Set((profiler ?? []).map((p) => p.haendelse_id).filter(Boolean))];
   const nu = new Date().toISOString();
   if (ids.length) {
-    const { data: lukkede, error: hFejl } = await db.from("haendelser").select("id,status").in("id", ids);
+    const { data: lukkede, error: hFejl } = await db.from("haendelser").select("id,status,taget_af").in("id", ids);
     if (hFejl) throw new Error(hFejl.message);
     for (const h of lukkede ?? []) {
       if (h.status === "afsluttet" || h.status === "annulleret") await frigørFotograf(h.id, nu);
+      // En hændelse, der står som ny, sættes ikke tilbage til fotografen.
+      // slip_haendelse og genåbning har samme tilstand, før profilen er ryddet.
+      // Peger fotografen stadig, frigøres vedkommende. Ellers bliver fotografen siddende.
+      if (h.status === "ny" && !h.taget_af) {
+        const peger = (profiler ?? []).filter((p) => p.haendelse_id === h.id);
+        for (const p of peger) await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
+      }
     }
   }
   const { data: åbne, error: åbneFejl } = await db.from("haendelser").select("id,status,taget_af").in("status", ["taget", "ankommet"]).not("taget_af", "is", null);
@@ -185,40 +304,120 @@ async function retHaengendeFotografer() {
   // og en ny tilknytning kan blive siddende, når hændelsen lukkes.
   for (const h of åbne ?? []) {
     if (!h.taget_af) continue;
+    const { data: nuH, error: nuFejl } = await db.from("haendelser").select("status,taget_af").eq("id", h.id).maybeSingle();
+    if (nuFejl) throw new Error(nuFejl.message);
+    if (!nuH?.taget_af || !["taget", "ankommet"].includes(nuH.status)) continue;
     const { data: knyttet, error: kFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
     if (kFejl) throw new Error(kFejl.message);
-    if (knyttet?.length) continue;
-    await slipHvisUdenFotograf(h.id, h.taget_af);
+    // En gammel fotograf må ikke blive siddende, når en anden har fået hændelsen.
+    for (const p of knyttet ?? []) {
+      if (p.id !== nuH.taget_af) await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
+    }
+    const { data: efter, error: efterFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
+    if (efterFejl) throw new Error(efterFejl.message);
+    if (efter?.some((p) => p.id === nuH.taget_af)) continue;
+    if (efter?.length) continue;
+    await slipHvisUdenFotograf(h.id, nuH.taget_af);
   }
+}
+
+// Genåbn kun, når det var Datex, der lukkede. En lukning fra kontoret eller fotografen bliver stående.
+async function datexLukkede(haendelseId: string) {
+  const { data: logs, error } = await db.from("logbog").select("handling").eq("haendelse_id", haendelseId).order("tid", { ascending: false }).limit(30);
+  if (error) throw new Error(error.message);
+  const seneste = (logs ?? []).find((l) => /^(lukket automatisk|lukket:|afsluttede opgaven|satte hændelsen til)/i.test(l.handling || ""));
+  return !!seneste && /^(lukket: Vejdirektoratet meldte uheldet ophørt|lukket: ingen melding hos Vejdirektoratet \(statsvej\))$/.test(seneste.handling || "");
+}
+
+// Har kontoret genåbnet hændelsen efter den seneste lukning? Så bestemmer kontoret, og Datex lukker den ikke igen.
+async function kontoretGenåbnede(haendelseId: string) {
+  const { data: logs, error } = await db.from("logbog").select("handling").eq("haendelse_id", haendelseId).order("tid", { ascending: false }).limit(30);
+  if (error) throw new Error(error.message);
+  const seneste = (logs ?? []).find((l) => /^(genåbne|lukket|afsluttede opgaven|satte hændelsen til)/i.test(l.handling || ""));
+  return /^genåbnede hændelsen$/i.test(seneste?.handling || "");
 }
 
 async function lukHaendelse(haendelseId: string | null, handling: string) {
   if (!haendelseId) return false;
   const nu = new Date().toISOString();
-  const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status,taget_af").eq("id", haendelseId).maybeSingle();
+  const { data: h, error: læsFejl } = await db.from("haendelser").select("id,status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
   if (læsFejl) throw new Error(læsFejl.message);
   if (!h || !["ny", "taget", "ankommet"].includes(h.status)) return false;
-  // Frigør den nuværende fotograf først. Ellers kan slip_haendelse eller meld_status
-  // nå at åbne hændelsen igen, mens den allerede står som afsluttet.
-  if (h.taget_af) await frigørFotograf(h.id, nu, h.taget_af);
-  try {
-    // Luk kun, hvis status og fotograf er de samme som ved læsningen. Ellers kan en ny tildeling blive lukket med.
-    let lukQuery = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id).eq("status", h.status);
-    lukQuery = h.taget_af ? lukQuery.eq("taget_af", h.taget_af) : lukQuery.is("taget_af", null);
-    const { data: ændret, error: lukFejl } = await lukQuery.select("id");
-    if (lukFejl) throw new Error(lukFejl.message);
-    if (!ændret?.length) {
-      if (h.taget_af) await gendanFotograf(h.taget_af, h.id, nu);
-      return false;
-    }
-  } catch (e) {
-    if (h.taget_af) await gendanFotograf(h.taget_af, h.id, nu);
-    throw e;
+  // En tidligere genlukning kan have nulstillet taget_af, mens fotografen stadig peger på hændelsen.
+  let fotoId = h.taget_af;
+  if (!fotoId) {
+    const { data: hængende, error: hængeFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
+    if (hængeFejl) throw new Error(hængeFejl.message);
+    if (hængende?.length === 1) fotoId = hængende[0].id;
   }
-  // En anden kørsel kan have knyttet fotografen igen, mens lukningen var i gang.
-  await frigørFotograf(h.id, nu);
+  // Luk før fotografen frigøres. Ellers kan en anden kørsel nå at sætte den åbne hændelse tilbage til ny.
+  // taget_tid skifter, når samme fotograf får opgaven igen. Den nye tildeling må ikke lukkes med.
+  let lukQuery = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id).eq("status", h.status);
+  lukQuery = h.taget_af ? lukQuery.eq("taget_af", h.taget_af) : lukQuery.is("taget_af", null);
+  lukQuery = medTagetTid(lukQuery, h.taget_tid ?? null);
+  const { data: ændret, error: lukFejl } = await lukQuery.select("id");
+  if (lukFejl) throw new Error(lukFejl.message);
+  if (!ændret?.length) return false;
+  // Loggen skrives med det samme. Ellers kan en senere fejl lukke koblingen uden den log, genåbningen kræver.
   await log(h.id, handling);
+  // Frigør kun den fotograf, lukningen gjaldt. En ny tildeling må ikke rives af.
+  if (fotoId) await frigørHvisLukningenStadigGælder(h.id, nu, fotoId, h.taget_tid ?? null);
+  // slip_haendelse og meld_status tjekker ikke, om hændelsen allerede er lukket.
+  const { data: efter, error: efterFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", h.id).maybeSingle();
+  if (efterFejl) throw new Error(efterFejl.message);
+  if (efter && ["ny", "taget", "ankommet"].includes(efter.status)) {
+    const { data: knyttet, error: kFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
+    if (kFejl) throw new Error(kFejl.message);
+    const samme = !efter.taget_af || efter.taget_af === fotoId;
+    const nyTildeling = !!efter.taget_tid && !sammeTid(efter.taget_tid, h.taget_tid);
+    // meld_status('ankommet') kan sætte den lukkede hændelse tilbage, mens fotografen stadig er knyttet.
+    // Det er samme tildeling, ikke en ny. Luk igen, og frigør bagefter. taget_af bliver stående, til fotografen er frigjort.
+    const kunSammeFotograf = !knyttet?.length || (knyttet.length === 1 && knyttet[0].id === fotoId);
+    if (kunSammeFotograf && samme && !nyTildeling) {
+      let igen = db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: nu }).eq("id", h.id).eq("status", efter.status);
+      igen = efter.taget_af ? igen.eq("taget_af", efter.taget_af) : igen.is("taget_af", null);
+      igen = medTagetTid(igen, efter.taget_tid ?? null);
+      const { data: lukketIgen, error: igenFejl } = await igen.select("id");
+      if (igenFejl) throw new Error(igenFejl.message);
+      if (lukketIgen?.length && fotoId) await frigørHvisLukningenStadigGælder(h.id, nu, fotoId, h.taget_tid ?? null);
+    }
+  }
+  // Står samme tildeling stadig åben, eller hænger fotografen, må koblingen ikke lukkes. Næste kørsel prøver igen.
+  const { data: slut, error: slutFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", h.id).maybeSingle();
+  if (slutFejl) throw new Error(slutFejl.message);
+  if (slut && ["ny", "taget", "ankommet"].includes(slut.status)) {
+    const ny = !!slut.taget_tid && !sammeTid(slut.taget_tid, h.taget_tid);
+    const anden = !!slut.taget_af && slut.taget_af !== fotoId;
+    if (!ny && !anden) return false;
+    if (fotoId && anden) await frigørHvisOpgavenErGivetVidere(fotoId, h.id, nu);
+  }
+  if (slut && (slut.status === "afsluttet" || slut.status === "annulleret") && fotoId && sammeTid(slut.taget_tid, h.taget_tid)) {
+    const { data: stadigKnyttet, error: stadigFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id).eq("id", fotoId);
+    if (stadigFejl) throw new Error(stadigFejl.message);
+    if (stadigKnyttet?.length) {
+      await frigørHvisLukningenStadigGælder(h.id, nu, fotoId, h.taget_tid ?? null);
+      const { data: efterFrigør, error: efterFrigørFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id).eq("id", fotoId);
+      if (efterFrigørFejl) throw new Error(efterFrigørFejl.message);
+      if (efterFrigør?.length) {
+        const { data: igen, error: igenFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", h.id).maybeSingle();
+        if (igenFejl) throw new Error(igenFejl.message);
+        const ny = !!igen?.taget_tid && !sammeTid(igen.taget_tid, h.taget_tid);
+        const anden = !!igen?.taget_af && igen.taget_af !== fotoId;
+        if (ny || anden) {
+          if (anden) await frigørHvisOpgavenErGivetVidere(fotoId, h.id, nu);
+          return true;
+        }
+        return false;
+      }
+    }
+  }
+  if (fotoId) await frigørHvisOpgavenErGivetVidere(fotoId, h.id, nu);
   return true;
+}
+
+async function lukKobling(situationId: string) {
+  const { error } = await db.from("vd_uheld").update({ lukket_tid: new Date().toISOString() }).eq("situation_id", situationId);
+  if (error) throw new Error(error.message);
 }
 
 async function luk(haendelseId: string | null, situationId: string) {
@@ -231,17 +430,25 @@ async function luk(haendelseId: string | null, situationId: string) {
       if (error) throw new Error(error.message);
       if (h && ["ny", "taget", "ankommet"].includes(h.status)) return false;
       // En tidligere kørsel kan have lukket hændelsen og derefter fejlet, før fotografen blev frigjort.
-      if (h?.status === "afsluttet") await frigørFotograf(haendelseId, nu);
+      // Frigør ikke, hvis hændelsen er åben igen og en fotograf har taget den.
+      if (h?.status === "afsluttet") {
+        const { data: stadig, error: stadigFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", haendelseId).maybeSingle();
+        if (stadigFejl) throw new Error(stadigFejl.message);
+        if (stadig?.status === "afsluttet" && stadig.taget_af) {
+          await frigørHvisLukningenStadigGælder(haendelseId, nu, stadig.taget_af, stadig.taget_tid ?? null);
+        } else if (stadig?.status === "afsluttet") {
+          await frigørFotograf(haendelseId, nu);
+        }
+      }
     }
   }
-  const { error: koblingFejl } = await db.from("vd_uheld").update({ lukket_tid: nu }).eq("situation_id", situationId);
-  if (koblingFejl) throw new Error(koblingFejl.message);
+  await lukKobling(situationId);
   return lukketNu;
 }
 
 // Efter et lykkedes Datex-kald: luk trafik på statsveje, der ikke står i filen.
 // Kun når filen er gyldig. Et fejlende kald lukker ingenting.
-async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
+async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>, beskyttet: Set<string>) {
   const siden = new Date(Date.now() - 12 * 3600e3).toISOString();
   const egne = await alleVdUheld(false);
   const datexIds = new Set(egne.map((r) => r.haendelse_id).filter(Boolean));
@@ -258,7 +465,9 @@ async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
     if (h.kilde !== "Vejdirektoratet" && !datexIds.has(h.id)) continue;
     if (!erStatsvej(h)) continue;
     if (nu - new Date(h.oprettet).getTime() < STATSVEJ_GRACE_MS) continue;
+    if (beskyttet.has(h.id)) continue;
     if (dækketAfDatex(h, situationer)) continue;
+    if (await kontoretGenåbnede(h.id)) continue;
     // Luk kun, mens hændelsen stadig er ny. Er den taget imens, må fotografen ikke frigøres.
     const { data: ændret, error } = await db.from("haendelser").update({ status: "afsluttet", afsluttet_tid: lukketTid }).eq("id", h.id).eq("status", "ny").select("id");
     if (error) throw new Error(error.message);
@@ -270,17 +479,35 @@ async function lukUdenDatex(situationer: Array<{ id: string; slut: boolean }>) {
   return lukket;
 }
 
+// Genåbn en hændelse, som Datex selv har lukket, når meldingen er i filen igen.
+async function genåbnHvisDatexLukkede(haendelseId: string, nu: string) {
+  const { data: h, error: hFejl } = await db.from("haendelser").select("id,status").eq("id", haendelseId).maybeSingle();
+  if (hFejl) throw new Error(hFejl.message);
+  if (h?.status !== "afsluttet" || !(await datexLukkede(h.id))) return;
+  const { data: åbnet, error: åbnFejl } = await db.from("haendelser").update({
+    status: "ny", afsluttet_tid: null, taget_af: null, taget_tid: null, ankommet_tid: null,
+  }).eq("id", h.id).eq("status", "afsluttet").select("id");
+  if (åbnFejl) throw new Error(åbnFejl.message);
+  if (!åbnet?.length) return;
+  // Slip kun de fotografer, der hænger fra før. En, der når at tage hændelsen nu, bliver siddende.
+  const { data: hænger, error: hængerFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
+  if (hængerFejl) throw new Error(hængerFejl.message);
+  for (const p of hænger ?? []) await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
+  await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
+}
+
 async function opretEllerKnyt(s: {
   id: string; titel: string; tekst: string; adresse: string; kategori: string; prioritet: number;
   lat: number | null; lon: number | null; kommentar: string; vej: string; gade: string;
 }) {
-  const { data: kendt, error: kendtFejl } = await db.from("vd_uheld").select("situation_id,lukket_tid").eq("situation_id", s.id).maybeSingle();
+  const { data: kendt, error: kendtFejl } = await db.from("vd_uheld").select("situation_id,haendelse_id,lukket_tid").eq("situation_id", s.id).maybeSingle();
   if (kendtFejl) throw new Error(kendtFejl.message);
   if (kendt) {
-    if (!kendt.lukket_tid) {
-      const { error: setFejl } = await db.from("vd_uheld").update({ set_sidst: new Date().toISOString() }).eq("situation_id", s.id);
-      if (setFejl) throw new Error(setFejl.message);
-    }
+    const nu = new Date().toISOString();
+    // Genåbn før koblingen åbnes. Fejler det, står lukket_tid stadig, og næste kørsel prøver igen.
+    if (kendt.haendelse_id) await genåbnHvisDatexLukkede(kendt.haendelse_id, nu);
+    const { error: setFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
+    if (setFejl) throw new Error(setFejl.message);
     return "kendt";
   }
   const siden = new Date(Date.now() - 6 * 3600e3).toISOString();
@@ -329,29 +556,30 @@ async function opretEllerKnyt(s: {
   return match ? "knyttet" : "ny";
 }
 
+type VdStatus = { sidst_ok?: string | null; sidst_antal?: number | null; lavt_siden?: string | null };
+
 async function hent() {
   // Ret hængende fotografer, før feedet hentes. En nede eller ugyldig fil må ikke lade dem stå.
   await retHaengendeFotografer();
-  let status: { sidst_ok?: string | null; sidst_antal?: number | null } | null = null;
-  let harAntal = true;
-  const medAntal = await db.from("vd_status").select("sidst_ok,sidst_antal").eq("id", 1).maybeSingle();
-  if (medAntal.error) {
-    // Kun den manglende kolonne må springe lukning over. Andre læsefejl stopper kørslen.
-    const manglerKolonne = medAntal.error.code === "42703" || /sidst_antal/i.test(medAntal.error.message || "");
-    if (!manglerKolonne) {
-      await db.from("vd_status").upsert({ id: 1, fejl: medAntal.error.message.slice(0, 500) });
-      return { ok: false, fejl: medAntal.error.message };
+  // Kolonnerne sidst_antal og lavt_siden mangler, indtil datex.sql er kørt.
+  // Uden sidst_antal lukkes intet. Uden lavt_siden lukkes intet, så længe antallet er faldet.
+  let status: VdStatus | null = null;
+  let harAntal = false;
+  let harLavt = false;
+  for (const kolonner of ["sidst_ok,sidst_antal,lavt_siden", "sidst_ok,sidst_antal", "sidst_ok"]) {
+    const { data, error } = await db.from("vd_status").select(kolonner).eq("id", 1).maybeSingle();
+    if (!error) {
+      status = data as unknown as VdStatus | null;
+      harAntal = kolonner.includes("sidst_antal");
+      harLavt = kolonner.includes("lavt_siden");
+      break;
     }
-    // Kolonnen sidst_antal mangler, indtil datex.sql er kørt. Hent og opret stadig. Luk ikke.
-    harAntal = false;
-    const udenAntal = await db.from("vd_status").select("sidst_ok").eq("id", 1).maybeSingle();
-    if (udenAntal.error) {
-      await db.from("vd_status").upsert({ id: 1, fejl: udenAntal.error.message.slice(0, 500) });
-      return { ok: false, fejl: udenAntal.error.message };
+    // Kun en manglende kolonne må springes over. Andre læsefejl stopper kørslen.
+    const manglerKolonne = error.code === "42703" || /column .*(sidst_antal|lavt_siden)/i.test(error.message || "");
+    if (!manglerKolonne || kolonner === "sidst_ok") {
+      await db.from("vd_status").upsert({ id: 1, fejl: error.message.slice(0, 500) });
+      return { ok: false, fejl: error.message };
     }
-    status = udenAntal.data;
-  } else {
-    status = medAntal.data;
   }
   if (status?.sidst_ok && Date.now() - new Date(status.sidst_ok).getTime() < 50_000) {
     return { ok: true, sprunget_over: true };
@@ -370,6 +598,7 @@ async function hent() {
     return { ok: false, fejl: fil.fejl };
   }
   const situationer = fil.situationer ?? [];
+  const setIFilen = new Set(fil.ids ?? situationer.map((s) => s.id));
   let nye = 0, knyttet = 0, lukket = 0;
   for (const s of situationer.filter((x) => !x.slut)) {
     const resultat = await opretEllerKnyt(s);
@@ -378,34 +607,58 @@ async function hent() {
   }
   const antal = situationer.length;
   // Uden kolonnen kan sidste antal ikke læses. Så lukkes intet, men nye hændelser oprettes.
-  const skalLukke = harAntal && maaLukke(antal, status?.sidst_antal ?? null);
+  const nuMs = Date.now();
+  const hul = !status?.sidst_ok || nuMs - new Date(status.sidst_ok).getTime() > HUL_MS;
+  const vurdering = vurderAntal(antal, status?.sidst_antal ?? null, hul ? null : status?.lavt_siden ?? null, nuMs, setIFilen.size);
+  const skalLukke = harAntal && vurdering.luk;
   let rækkeFejl = "";
   if (skalLukke) {
     const åbne = await alleVdUheld(true);
+    // Først: hvilke hændelser har stadig mindst én situation i filen? De må ikke lukkes,
+    // selv om en anden situation på samme hændelse er forsvundet.
+    const beskyttet = new Set<string>();
+    const forsvundne: typeof åbne = [];
     for (const row of åbne) {
       const iFilen = situationer.find((s) => s.id === row.situation_id);
-      if (iFilen && !iFilen.slut) continue;
-      if (!iFilen || iFilen.slut) {
-        try {
-          if (await luk(row.haendelse_id, row.situation_id)) lukket++;
-        } catch (e) {
-          rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
-        }
+      // Stadig i filen, men filtreret fra, er ikke det samme som at meldingen er væk.
+      const stadigÅben = iFilen ? !iFilen.slut : setIFilen.has(row.situation_id);
+      if (!stadigÅben) forsvundne.push(row);
+      else if (row.haendelse_id) beskyttet.add(row.haendelse_id);
+    }
+    for (const row of forsvundne) {
+      try {
+        if (row.haendelse_id && beskyttet.has(row.haendelse_id)) await lukKobling(row.situation_id);
+        else if (await luk(row.haendelse_id, row.situation_id)) lukket++;
+      } catch (e) {
+        rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
       }
     }
     try {
-      lukket += await lukUdenDatex(situationer);
+      lukket += await lukUdenDatex(situationer, beskyttet);
     } catch (e) {
       rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
     }
   }
   const gemt: Record<string, unknown> = { id: 1, sidst_ok: new Date().toISOString(), fejl: rækkeFejl || null };
-  // Gem kun antallet, når lukning var tilladt. Et fald under halvdelen må ikke blive det nye grundlag efter ét minut.
-  if (harAntal && skalLukke && antal > 0) gemt.sidst_antal = antal;
   const { error: gemFejl } = await db.from("vd_status").upsert(gemt);
   if (gemFejl) throw new Error(gemFejl.message);
+  // Gem grundlaget kun, hvis ingen anden kørsel har nået at skrive et nyere tal.
+  if (harAntal) await gemGrundlag(status, vurdering, harLavt);
   if (rækkeFejl) return { ok: false, fejl: rækkeFejl, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };
   return { ok: true, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };
+}
+
+async function gemGrundlag(læst: VdStatus | null, ny: { grundlag: number | null; lavtSiden: string | null }, harLavt: boolean) {
+  const fra = læst?.sidst_antal ?? null;
+  const felter: Record<string, unknown> = {};
+  if (ny.grundlag !== fra) felter.sidst_antal = ny.grundlag;
+  if (harLavt && ny.lavtSiden !== (læst?.lavt_siden ?? null)) felter.lavt_siden = ny.lavtSiden;
+  if (!Object.keys(felter).length) return;
+  // Har en anden kørsel nået at skrive et andet grundlag, står dens tal. Næste kørsel vurderer igen.
+  let q = db.from("vd_status").update(felter).eq("id", 1);
+  q = fra == null ? q.is("sidst_antal", null) : q.eq("sidst_antal", fra);
+  const { error } = await q;
+  if (error) throw new Error(error.message);
 }
 
 async function hemmeligOk(req: Request) {

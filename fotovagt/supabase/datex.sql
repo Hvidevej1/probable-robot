@@ -6,9 +6,12 @@ create table if not exists public.vd_status (
   id int primary key default 1 check (id = 1),
   sidst_ok timestamptz,
   sidst_antal int,
+  lavt_siden timestamptz,
   fejl text
 );
 alter table public.vd_status add column if not exists sidst_antal int;
+-- Hvornår antallet i filen faldt til under halvdelen. Uden kolonnen lukkes intet efter et fald.
+alter table public.vd_status add column if not exists lavt_siden timestamptz;
 insert into public.vd_status (id) values (1) on conflict do nothing;
 alter table public.vd_status enable row level security;
 
