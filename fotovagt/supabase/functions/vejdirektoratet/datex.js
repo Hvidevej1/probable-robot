@@ -128,7 +128,8 @@ function læsSituation(id, krop, nu) {
   if (!poster.length) return null;
   const åbne = poster.filter((p) => !p.slut);
   const valgt = (åbne.length ? åbne : poster).slice().sort((a, b) => PRIMÆR.indexOf(a.type) - PRIMÆR.indexOf(b.type))[0];
-  const undertyper = poster.map((p) =>
+  // Titlen kommer fra den vigtigste slags post. Ellers bliver et uheld med kø i samme melding til "Kø".
+  const undertyper = (åbne.length ? åbne : poster).filter((p) => p.type === valgt.type).map((p) =>
     felt(p.blok, "accidentType") || felt(p.blok, "vehicleObstructionType")
     || felt(p.blok, "obstructionType") || felt(p.blok, "abnormalTrafficType")
     || felt(p.blok, "animalPresenceType"));
@@ -234,8 +235,9 @@ const KØRETØJ = /(?<!\p{L})(?:\p{L}*bil(?:en|er|erne|brand|uheld)?|\p{L}*vogn(
 const BYGNING = /byg(?:ning|n)|hus|villa|lejlighed|etage|lade|gård|stald|skur|garage|carport|industri|butik|skole|værksted|institution|kælder|tag(?:brand|et)/i;
 function kanVæreTrafik(h, ny) {
   const titel = h.titel || "";
-  if (!h.kategori || h.kategori === "Trafik" || h.kategori === ny.kategori || KØRETØJ.test(titel)) return true;
-  return h.kategori === "Brand" && /^Køretøj i brand/.test(ny.titel || "") && !BYGNING.test(titel);
+  if (!h.kategori || h.kategori === "Trafik" || h.kategori === ny.kategori) return true;
+  if (BYGNING.test(titel)) return false; // også "Bygn.brand-Garage med bil"
+  return KØRETØJ.test(titel) || (h.kategori === "Brand" && /^Køretøj i brand/.test(ny.titel || ""));
 }
 
 // Hvad der er sket, uden stedet. Titlerne er "Kø – 30 Brandevej", og et vejnavn må ikke ligne en brand.

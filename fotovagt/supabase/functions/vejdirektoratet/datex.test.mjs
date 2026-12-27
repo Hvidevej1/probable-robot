@@ -53,8 +53,14 @@ const ny = { titel: "Uheld", vej: "e20", gade: "vestmotorvejen", kategori: "Traf
 for (const titel of ["Brand i elbil", "Brand i tankbil", "Brand i varevogn", "Brand i autocamper", "Brand i campingvogn", "Brand i sættevogn", "Traktorbrand", "Brand", "Brand i bil"]) {
   tjek(`"${titel}" kobles til Køretøj i brand`, findEksisterende({ ...ny, titel: "Køretøj i brand – E20" }, [{ ...a, kategori: "Brand", titel }])?.id === "a");
 }
-for (const titel of ["Bygningsbrand", "Brand i hus", "Brand i bilværksted"]) {
+for (const titel of ["Bygningsbrand", "Brand i hus", "Brand i bilværksted", "Bygn.brand-Garage med bil"]) {
   tjek(`"${titel}" kobles ikke til Køretøj i brand`, findEksisterende({ ...ny, titel: "Køretøj i brand – E20" }, [{ ...a, kategori: "Brand", titel }]) === null);
+}
+const FLERE = (underType) => `<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication"><sit:situation id="m">
+  <sit:situationRecord xsi:type="sit:AbnormalTraffic" id="m.1"><sit:abnormalTrafficType>queuingTraffic</sit:abnormalTrafficType></sit:situationRecord>
+  <sit:situationRecord xsi:type="sit:Accident" id="m.2"><sit:accidentType>${underType}</sit:accidentType></sit:situationRecord></sit:situation></d2:payload>`;
+for (const t of ["accident", "rearCollision", "multivehicleAccident"]) {
+  tjek(`uheld (${t}) med kø i samme melding hedder Uheld`, /^Uheld/.test(parseFil(FLERE(t)).situationer[0]?.titel));
 }
 tjek("vejnavn med brand er ikke et uheld", !blevAlvorligere({ titel: "Kø – 30 Brandevej" }, { titel: "Kø – 30 Brandevej" }) && !blevAlvorligere({ titel: "Havareret køretøj – Brandevej" }, { titel: "Kø – Brandevej" }));
 tjek("kø på Brandevej der bliver til et uheld opgraderes", blevAlvorligere({ titel: "Uheld – 30 Brandevej" }, { titel: "Kø – 30 Brandevej" }));

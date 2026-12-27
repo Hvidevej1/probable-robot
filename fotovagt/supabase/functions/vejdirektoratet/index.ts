@@ -591,7 +591,13 @@ type VdStatus = { sidst_ok?: string | null; sidst_antal?: number | null; lavt_si
 
 async function hent() {
   // Ret hængende fotografer, før feedet hentes. En nede eller ugyldig fil må ikke lade dem stå.
-  await retHaengendeFotografer();
+  // Fejler det, hentes feedet alligevel. Næste kørsel prøver igen.
+  let rækkeFejl = "";
+  try {
+    await retHaengendeFotografer();
+  } catch (e) {
+    rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
+  }
   // Kolonnerne sidst_antal og lavt_siden mangler, indtil datex.sql er kørt.
   // Uden sidst_antal lukkes intet. Uden lavt_siden lukkes intet, så længe antallet er faldet.
   let status: VdStatus | null = null;
@@ -631,7 +637,6 @@ async function hent() {
   const situationer = fil.situationer ?? [];
   const setIFilen = new Set(fil.ids ?? situationer.map((s) => s.id));
   let nye = 0, knyttet = 0, lukket = 0;
-  let rækkeFejl = "";
   for (const s of situationer.filter((x) => !x.slut)) {
     // Én melding, der fejler, må ikke stoppe resten. Den prøves igen ved næste kørsel.
     try {

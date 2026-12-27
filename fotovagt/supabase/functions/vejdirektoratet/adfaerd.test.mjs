@@ -326,6 +326,12 @@ klip = 1;
 // 11. Fejl i databasen.
 nulstil();
 iFilen = fil(3);
+førKald = (q) => { if (q.navn === "profiles") throw new Error("prøvefejl"); };
+const udenOprydning = await kør();
+førKald = null;
+tjek("fejler oprydningen, oprettes nye hændelser stadig", udenOprydning.ok === false && åbne() === 3);
+nulstil();
+iFilen = fil(3);
 førKald = (q) => { if (q.art === "insert" && q.værdi.ekstern_id === "vd:s0") throw new Error("prøvefejl"); };
 const delvis = await kør();
 tjek("én melding, der fejler, stopper ikke de andre", delvis.ok === false && åbne() === 2);
