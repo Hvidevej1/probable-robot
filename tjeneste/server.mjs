@@ -161,6 +161,21 @@ export function noPack(strength) {
     .filter((part) => part && !/\bstk\b|\bpk\b|pakning|\d\s*x\s*\d|\bx\s*\d/i.test(part)).join(", ");
 }
 
+function sekunderPaaDagen(value) {
+  const match = /^(\d{2}):(\d{2}):(\d{2})/.exec(String(value || ""));
+  if (!match) return null;
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
+export function sekunderTilbage(nu, tid) {
+  const nuSek = sekunderPaaDagen(nu);
+  const tidSek = sekunderPaaDagen(tid);
+  if (nuSek == null || tidSek == null) return 0;
+  const gaaet = nuSek - tidSek;
+  if (gaaet < 0 || gaaet >= 30 * 60) return 0;
+  return 30 * 60 - gaaet;
+}
+
 export function reminderBody(row, names) {
   const pre = row.tekst ? String(row.tekst).slice(0, 80) + ": " : "";
   const list = (names || []).map((name) => String(name).slice(0, 160)).filter(Boolean);
@@ -658,19 +673,12 @@ export function createApp(pool, secret) {
   }
 
   // Sekunder tilbage af de 30 minutter. 0 betyder, at vinduet er lukket.
+  // Regn i sekunder på døgnet. tid + 30 minutter som clock-tid løber over ved midnat.
   async function restVindue(tid) {
     const { rows } = await pool.query(
-      `select case
-         when (now() at time zone 'Europe/Copenhagen')::time - $1::time >= interval '0'
-          and (now() at time zone 'Europe/Copenhagen')::time - $1::time < interval '30 minutes'
-         then greatest(0, floor(extract(epoch from (
-           ($1::time + interval '30 minutes') - (now() at time zone 'Europe/Copenhagen')::time
-         ))))::int
-         else 0
-       end as sekunder`,
-      [tid],
+      `select (now() at time zone 'Europe/Copenhagen')::time as nu`,
     );
-    return rows[0] ? rows[0].sekunder : 0;
+    return sekunderTilbage(rows[0] && rows[0].nu, tid);
   }
 
   async function gemLevering(id, endpoint, sendt, forsoeg, status) {

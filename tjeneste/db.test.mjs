@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import pg from "pg";
 import webpush from "web-push";
-import { createApp } from "./server.mjs";
+import { createApp, sekunderTilbage } from "./server.mjs";
 
 const url = process.env.TEST_DATABASE_URL || "";
 if (!url || !/test/i.test(new URL(url).pathname)) throw new Error("TEST_DATABASE_URL skal pege på en testdatabase");
@@ -407,15 +407,16 @@ assert.equal((await pool.query("select count(*)::int as n from public.push_subsc
 assert.equal((await pool.query("select count(*)::int as n from public.paamindelser")).rows[0].n, foerPaamindelser, "påmindelser slettes ikke");
 assert.equal((await pool.query("select count(*)::int as n from app.push_levering")).rows[0].n, 1, "den aktuelle række bliver");
 
-// TTL er højst resten af de 30 minutter.
+// TTL er højst resten af de 30 minutter. En påmindelse efter 23:30 må ikke få TTL 0 før vinduet lukker.
+assert.equal(sekunderTilbage("23:50:00", "23:45:00"), 25 * 60, "resten løber ikke over ved midnat");
+assert.equal(sekunderTilbage("00:05:00", "23:50:00"), 0, "vinduet følger samme døgn som paamindelser_nu");
 await nyPaamindelse();
 let ttl = null;
 let restVedSend = null;
 webpush.sendNotification = async (_sub, _payload, options) => {
   ttl = options && options.TTL;
-  restVedSend = (await pool.query(`select greatest(0, floor(extract(epoch from (
-    ((select tid from public.paamindelser) + interval '30 minutes') - (now() at time zone 'Europe/Copenhagen')::time
-  ))))::int as sekunder`)).rows[0].sekunder;
+  const nu = (await pool.query(`select (now() at time zone 'Europe/Copenhagen')::time as nu, tid from public.paamindelser`)).rows[0];
+  restVedSend = sekunderTilbage(nu.nu, nu.tid);
 };
 await app.jobs();
 assert.equal(typeof ttl, "number", "TTL er sat");
