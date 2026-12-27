@@ -11,7 +11,7 @@
 //   VD_TOKEN_URL      valgfri. Ellers bygges den af Tenant ID.
 //   VD_DOWNLOAD_URL   valgfri. Ellers bruges feed 1206.
 import { createClient } from "npm:@supabase/supabase-js@2.119.0";
-import { erStatsvej, findEksisterende, muligDatex, parseFil, vurderAntal } from "./datex.js";
+import { blevAlvorligere, erStatsvej, findEksisterende, muligDatex, parseFil, vurderAntal } from "./datex.js";
 
 // Pushover kan komme før Vejdirektoratet. Vent så længe, før en statsvej-hændelse
 // lukkes, bare fordi den ikke står i Datex-filen endnu.
@@ -316,25 +316,13 @@ async function retHaengendeFotografer() {
     if (!nuH?.taget_af || !["taget", "ankommet"].includes(nuH.status)) continue;
     const { data: knyttet, error: kFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
     if (kFejl) throw new Error(kFejl.message);
-    // En gammel fotograf må ikke blive siddende, når en anden har fået hændelsen.
-    let frigjort = false;
-    for (const p of knyttet ?? []) {
-      if (p.id !== nuH.taget_af) {
-        await slipHvisHændelsenIkkePasser(p.id, h.id, nu);
-        frigjort = true;
-      }
-    }
-    const { data: efter, error: efterFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
-    if (efterFejl) throw new Error(efterFejl.message);
-    if (efter?.some((p) => p.id === nuH.taget_af)) continue;
-    if (efter?.length) continue;
-    // Den rigtige fotograf kan være ved at blive knyttet, mens den gamle lige er frigjort.
-    // Sæt ikke hændelsen til ny i samme kørsel. Næste kørsel retter den, hvis ingen peger.
-    if (frigjort) continue;
+    // Peger mindst én fotograf på hændelsen, røres den ikke. Efter en sammenlægning kan to fotografer dele den,
+    // og kontorets tildeling frigør selv den tidligere fotograf.
+    if (knyttet?.length) continue;
     const { data: igenH, error: igenFejl } = await db.from("haendelser").select("status,taget_af,taget_tid").eq("id", h.id).maybeSingle();
     if (igenFejl) throw new Error(igenFejl.message);
     if (!igenH || igenH.taget_af !== nuH.taget_af || !["taget", "ankommet"].includes(igenH.status)) continue;
-    // tag_haendelse skriver hændelsen før profilen. En helt ny tildeling må ikke sættes til ny.
+    // En helt ny tildeling sættes ikke til ny. Læsningerne her sker hver for sig og kan have set den halvt.
     if (igenH.taget_tid && Date.now() - new Date(igenH.taget_tid).getTime() < 2 * 60 * 1000) continue;
     const { data: sent, error: sentFejl } = await db.from("profiles").select("id").eq("haendelse_id", h.id);
     if (sentFejl) throw new Error(sentFejl.message);
@@ -525,6 +513,18 @@ async function genåbnHvisDatexLukkede(haendelseId: string, nu: string) {
   await log(h.id, "genåbnet: Vejdirektoratet har meldingen igen");
 }
 
+// Bliver en kø til et uheld, skal hændelsen vise uheldet. Feltet opgraderet udløser push til fotograferne.
+async function opgraderHvisAlvorligere(haendelseId: string, s: { titel: string; prioritet: number }) {
+  const { data: h, error } = await db.from("haendelser").select("titel,status").eq("id", haendelseId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!h || !["ny", "taget", "ankommet"].includes(h.status) || !blevAlvorligere(s, h)) return;
+  const { data: ændret, error: retFejl } = await db.from("haendelser").update({
+    titel: s.titel, prioritet: s.prioritet, opgraderet: new Date().toISOString(),
+  }).eq("id", haendelseId).eq("titel", h.titel).select("id");
+  if (retFejl) throw new Error(retFejl.message);
+  if (ændret?.length) await log(haendelseId, `opgraderet: Vejdirektoratet melder nu "${s.titel}"`);
+}
+
 async function opretEllerKnyt(s: {
   id: string; titel: string; tekst: string; adresse: string; kategori: string; prioritet: number;
   lat: number | null; lon: number | null; kommentar: string; vej: string; gade: string;
@@ -537,6 +537,7 @@ async function opretEllerKnyt(s: {
     if (kendt.haendelse_id) await genåbnHvisDatexLukkede(kendt.haendelse_id, nu);
     const { error: setFejl } = await db.from("vd_uheld").update({ lukket_tid: null, set_sidst: nu }).eq("situation_id", s.id);
     if (setFejl) throw new Error(setFejl.message);
+    if (kendt.haendelse_id) await opgraderHvisAlvorligere(kendt.haendelse_id, s);
     return "kendt";
   }
   const siden = new Date(Date.now() - 6 * 3600e3).toISOString();
@@ -580,6 +581,7 @@ async function opretEllerKnyt(s: {
     situation_id: s.id, haendelse_id: haendelseId, set_sidst: new Date().toISOString(), lukket_tid: null,
   });
   if (koblingFejl) throw new Error(koblingFejl.message);
+  if (match) await opgraderHvisAlvorligere(match.id, s);
   if (match) await log(match.id, "ekstra melding fra Vejdirektoratet");
   else if (oprettet) await log(haendelseId, "ny hændelse fra Vejdirektoratet");
   return match ? "knyttet" : "ny";

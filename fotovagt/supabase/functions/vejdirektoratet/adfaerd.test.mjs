@@ -245,10 +245,10 @@ tjek("mangler profilen stadig efter 2 minutter, bliver jobbet ledigt", lige.stat
 nulstil();
 await kør(2);
 const givet = tabeller.haendelser[0];
-tabeller.profiles.push({ id: "gammel", haendelse_id: givet.id, status: "optaget" }, { id: "ny", haendelse_id: null, status: "ledig" });
+tabeller.profiles.push({ id: "gammel", haendelse_id: givet.id, status: "optaget" }, { id: "ny", haendelse_id: givet.id, status: "optaget" });
 Object.assign(givet, { status: "taget", taget_af: "ny", taget_tid: new Date(ur - 600e3).toISOString() });
 await kør();
-tjek("gammel fotograf frigøres, men jobbet bliver hos den nye i samme kørsel", tabeller.profiles[0].haendelse_id === null && givet.status === "taget" && givet.taget_af === "ny");
+tjek("to fotografer på samme hændelse (sammenlagt) beholder den begge", tabeller.profiles[0].haendelse_id === givet.id && givet.status === "taget" && givet.taget_af === "ny");
 
 nulstil();
 await kør(2);
@@ -300,6 +300,19 @@ tjek("uheldet selv kobles til Pushover-hændelsen", tabeller.vd_uheld.find((r) =
 iFilen = [["C", 5], ["D", 14]];
 await kør(30);
 tjek("taget uheld fra Pushover bliver hos fotografen, og koblingen lukkes", uheld.status === "ankommet" && tabeller.profiles[0].haendelse_id === "uheld" && !!tabeller.vd_uheld.find((r) => r.situation_id === "U").lukket_tid);
+
+// En kø bliver til et uheld.
+for (const [navn, id] of [["samme melding", "K"], ["ny melding samme sted", "U"]]) {
+  nulstil();
+  iFilen = [["K", 9, true], ["C", 5]];
+  await kør();
+  const kø = tabeller.haendelser.find((x) => x.ekstern_id === "vd:K");
+  const køFørst = /^Kø/.test(kø.titel) && kø.prioritet === 0;
+  iFilen = id === "K" ? [["K", 9], ["C", 5]] : [["K", 9, true], ["U", 9], ["C", 5]];
+  await kør(2);
+  tjek(`kø bliver til uheld (${navn}): titel, prioritet og push`, køFørst && /^Uheld/.test(kø.titel) && kø.prioritet === 1 && !!kø.opgraderet && tabeller.haendelser.length === 2);
+  tjek(`kun én opgradering (${navn})`, tabeller.logbog.filter((l) => /^opgraderet/.test(l.handling)).length === 1);
+}
 
 // 10. En fil, der er klippet over, afvises helt.
 nulstil();

@@ -116,9 +116,7 @@ tjek("fotograf på en ny hændelse frigøres og får den ikke tilbage", /slipHvi
 const slipPasFn = kilde.slice(kilde.indexOf("async function slipHvisHændelsenIkkePasser"), kilde.indexOf("async function slipHvisUdenFotograf"));
 tjek("frigørelse sætter profilen tilbage, hvis fotografen nåede at tage hændelsen", /knytHvisFotografenHarTaget/.test(slipPasFn) && /haendelse_id: haendelseId/.test(kilde.slice(kilde.indexOf("async function knytHvisFotografenHarTaget"), kilde.indexOf("async function slipHvisHændelsenIkkePasser"))));
 tjek("anden frigørelse læser hændelsen igen og sætter en ny tagning tilbage", slipPasFn.lastIndexOf("await frigørFotograf") < slipPasFn.lastIndexOf("await knytHvisFotografenHarTaget"));
-tjek("fejningen sætter ikke hændelsen til ny i samme kørsel, som den frigør en gammel fotograf", /if \(frigjort\) continue/.test(retFn));
 tjek("en helt ny tildeling sættes ikke til ny, før profilen er skrevet", /2 \* 60 \* 1000/.test(retFn) && retFn.indexOf("2 * 60 * 1000") < retFn.indexOf("await slipHvisUdenFotograf"));
-tjek("gammel fotograf frigøres, når en anden har hændelsen", /p\.id !== nuH\.taget_af/.test(retFn));
 tjek("lykket lukning frigør fotografen igen", lukHaendelseFn.lastIndexOf("await frigørHvisLukningenStadigGælder") > lukHaendelseFn.indexOf('status: "afsluttet"'));
 const statsvejFn = kilde.slice(kilde.indexOf("async function lukUdenDatex"), kilde.indexOf("async function opretEllerKnyt"));
 tjek("statsvej frigør ikke fotografen før den betingede lukning", statsvejFn.indexOf('.eq("status", "ny")') < statsvejFn.indexOf("await frigørFotograf"));

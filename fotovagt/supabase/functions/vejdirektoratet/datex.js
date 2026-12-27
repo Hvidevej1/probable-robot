@@ -240,6 +240,12 @@ function kunFølgeAf(ny, h) {
   return ULYKKE.test(h.titel || "") && !ULYKKE.test(ny.titel || "");
 }
 
+// Er en kø eller et havari blevet til et uheld? Kun titler, Datex selv bruger, så kontorets egne titler bliver stående.
+const MINDRE = /^(?:kø|havareret køretøj|tabt gods|genstand på vejen|dyr på vejen|trafikhændelse)(?!\p{L})/iu;
+export function blevAlvorligere(ny, h) {
+  return MINDRE.test(h.titel || "") && ULYKKE.test(ny.titel || "");
+}
+
 // Find en hændelse, Pushover allerede har oprettet, så den samme ulykke ikke kommer to gange.
 // To lige gode kandidater, eller en kø ved et uheld, giver { flertydig: true }: så oprettes ingen ny, og ingen lukkes ved en fejl.
 export function findEksisterende(ny, aktive) {
