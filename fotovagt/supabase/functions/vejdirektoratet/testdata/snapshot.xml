@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<d2:payload xsi:type="sit:SituationPublication">
+  <sit:situation id="test-havari">
+    <sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
+    <sit:situationRecord xsi:type="sit:VehicleObstruction" id="test-havari.1">
+      <sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+      <sit:validity><com:validityStatus>definedByValidityTimeSpec</com:validityStatus>
+        <com:validityTimeSpecification><com:overallEndTime>2099-01-01T00:00:00Z</com:overallEndTime></com:validityTimeSpecification></sit:validity>
+      <sit:vehicleObstructionType>brokenDownVehicle</sit:vehicleObstructionType>
+      <sit:generalPublicComment><sit:comment><com:values><com:value lang="da-dk">Havareret køretøj i nødsporet</com:value></com:values></sit:comment></sit:generalPublicComment>
+      <loc:roadInformation><loc:roadNumber>Rute 23</loc:roadNumber><loc:roadName>Kalundborgmotorvejen</loc:roadName></loc:roadInformation>
+      <loc:coordinatesForDisplay><loc:latitude>55.68</loc:latitude><loc:longitude>11.10</loc:longitude></loc:coordinatesForDisplay>
+    </sit:situationRecord>
+  </sit:situation>
+  <sit:situation id="test-gods">
+    <sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
+    <sit:situationRecord xsi:type="sit:GeneralObstruction" id="test-gods.1">
+      <sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+      <sit:validity><com:validityStatus>definedByValidityTimeSpec</com:validityStatus>
+        <com:validityTimeSpecification><com:overallEndTime>2099-01-01T00:00:00Z</com:overallEndTime></com:validityTimeSpecification></sit:validity>
+      <sit:obstructionType>shedLoad</sit:obstructionType>
+      <sit:generalPublicComment><sit:comment><com:values><com:value lang="da-dk">Tabt gods på kørebanen</com:value></com:values></sit:comment></sit:generalPublicComment>
+      <loc:roadInformation><loc:roadNumber>E20</loc:roadNumber><loc:roadName>Køge Bugt Motorvejen</loc:roadName></loc:roadInformation>
+      <loc:coordinatesForDisplay><loc:latitude>55.55</loc:latitude><loc:longitude>12.25</loc:longitude></loc:coordinatesForDisplay>
+    </sit:situationRecord>
+  </sit:situation>
+  <sit:situation id="test-brand">
+    <sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
+    <sit:situationRecord xsi:type="sit:Accident" id="test-brand.1">
+      <sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+      <sit:validity><com:validityStatus>definedByValidityTimeSpec</com:validityStatus>
+        <com:validityTimeSpecification><com:overallEndTime>2099-01-01T00:00:00Z</com:overallEndTime></com:validityTimeSpecification></sit:validity>
+      <sit:accidentType>vehicleOnFire</sit:accidentType>
+      <sit:generalPublicComment><sit:comment><com:values><com:value lang="da-dk">Køretøj i brand</com:value></com:values></sit:comment></sit:generalPublicComment>
+      <loc:roadInformation><loc:roadNumber>E20</loc:roadNumber><loc:roadName>Vestmotorvejen</loc:roadName></loc:roadInformation>
+      <loc:coordinatesForDisplay><loc:latitude>55.40</loc:latitude><loc:longitude>11.40</loc:longitude></loc:coordinatesForDisplay>
+    </sit:situationRecord>
+  </sit:situation>
+</d2:payload>
