@@ -49,7 +49,7 @@ tjek("fejlfil lukker ingenting", parseFil("<html>login</html>").ok === false);
 
 const a = { id: "a", status: "ny", kategori: "Trafik", lat: 55.45, lon: 11.69, titel: "Uheld", adresse: "E20 Vestmotorvejen", tekst: "E20" };
 const b = { id: "b", status: "ny", kategori: "Trafik", lat: 55.46, lon: 11.70, titel: "Uheld", adresse: "E20 Vestmotorvejen", tekst: "E20" };
-const ny = { vej: "e20", gade: "vestmotorvejen", kategori: "Trafik", lat: 55.449, lon: 11.689 };
+const ny = { titel: "Uheld", vej: "e20", gade: "vestmotorvejen", kategori: "Trafik", lat: 55.449, lon: 11.689 };
 tjek("nærmeste uheld på samme vej matches", findEksisterende(ny, [a, b])?.id === "a");
 tjek("to lige nære uheld matches ikke", findEksisterende({ ...ny, lat: 55.455, lon: 11.695 }, [a, b])?.flertydig === true);
 tjek("E20 er statsvej", erStatsvej({ titel: "Havareret køretøj – E20 Fynske Motorvej", adresse: "Nyborg" }) === true);

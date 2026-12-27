@@ -234,8 +234,14 @@ function kanVæreTrafik(h, ny) {
   return !h.kategori || h.kategori === "Trafik" || h.kategori === ny.kategori || KØRETØJ.test(h.titel || "");
 }
 
+// En kø eller et havari ved et uheld er ikke selve uheldet. Kobles de, lukkes uheldet, når køen er væk.
+const ULYKKE = /uheld|ulykke|fastklemt|kollision|påkør|brand|fuh/i;
+function kunFølgeAf(ny, h) {
+  return ULYKKE.test(h.titel || "") && !ULYKKE.test(ny.titel || "");
+}
+
 // Find en hændelse, Pushover allerede har oprettet, så den samme ulykke ikke kommer to gange.
-// To lige gode kandidater giver { flertydig: true }: så oprettes ingen ny, og ingen lukkes ved en fejl.
+// To lige gode kandidater, eller en kø ved et uheld, giver { flertydig: true }: så oprettes ingen ny, og ingen lukkes ved en fejl.
 export function findEksisterende(ny, aktive) {
   const kandidater = [];
   for (const h of aktive || []) {
@@ -247,6 +253,8 @@ export function findEksisterende(ny, aktive) {
     else if (d != null && d < 0.4) kandidater.push({ h, d });
     else if (d == null && sammeVej && tekstHarVej(h, ny.gade)) kandidater.push({ h, d: 1.9 });
   }
+  // En følge af et uheld må ikke kobles til det, men skal heller ikke have sin egen hændelse.
+  if (kandidater.some((k) => kunFølgeAf(ny, k.h))) return { flertydig: true };
   kandidater.sort((a, b) => a.d - b.d);
   if (!kandidater.length) return null;
   if (kandidater.length > 1 && kandidater[1].d - kandidater[0].d < 0.4) return { flertydig: true };

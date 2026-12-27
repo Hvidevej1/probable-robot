@@ -78,16 +78,16 @@ let iFilen = [];
 let klip = 1; // hvor stor en del af filen, der når frem
 let vind = false; // en melding, vi ikke bruger
 const VIND = `<sit:situation id="vind"><sit:situationRecord xsi:type="sit:PoorEnvironmentConditions" id="vind.1"></sit:situationRecord></sit:situation>`;
-const situation = (id, n) => `<sit:situation id="${id}"><sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
-  <sit:situationRecord xsi:type="sit:Accident" id="${id}.1"><sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
-  <sit:accidentType>accident</sit:accidentType>
+const situation = (id, n, kø) => `<sit:situation id="${id}"><sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
+  <sit:situationRecord xsi:type="sit:${kø ? "AbnormalTraffic" : "Accident"}" id="${id}.1"><sit:probabilityOfOccurrence>certain</sit:probabilityOfOccurrence>
+  ${kø ? "<sit:abnormalTrafficType>queuingTraffic</sit:abnormalTrafficType>" : "<sit:accidentType>accident</sit:accidentType>"}
   <loc:roadInformation><loc:roadNumber>E${n}</loc:roadNumber><loc:roadName>Testvejen ${n}</loc:roadName></loc:roadInformation>
   <loc:coordinatesForDisplay><loc:latitude>${(54.6 + n * 0.03).toFixed(3)}</loc:latitude><loc:longitude>10.5</loc:longitude></loc:coordinatesForDisplay>
   </sit:situationRecord></sit:situation>`;
 globalThis.fetch = async (url) => {
   if (String(url).includes("oauth2")) return new Response(JSON.stringify({ access_token: "x", expires_in: 1e9 }));
   if (iFilen === "nede") return new Response("", { status: 503 });
-  const xml = `<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication">${iFilen.map(([id, n]) => situation(id, n)).join("")}${vind ? VIND : ""}</d2:payload>`;
+  const xml = `<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication">${iFilen.map(([id, n, kø]) => situation(id, n, kø)).join("")}${vind ? VIND : ""}</d2:payload>`;
   return new Response(xml.slice(0, Math.ceil(xml.length * klip)));
 };
 
@@ -285,6 +285,21 @@ tabeller.haendelser.push({ ...brand, id: "bilbrand", status: "ny", taget_af: nul
 iFilen = [["H", 9]];
 await kør();
 tjek("en bilbrand kobles stadig til meldingen", tabeller.vd_uheld[0].haendelse_id === "bilbrand" && tabeller.haendelser.length === 1);
+
+// Et uheld fra Pushover: en kø må ikke kobles til det, og Datex må ikke lukke det, når det er taget.
+nulstil();
+const uheld = { ...brand, id: "uheld", kategori: "Trafik", titel: "Trafikuheld med fastklemte", status: "ankommet" };
+tabeller.haendelser.push(uheld);
+tabeller.profiles.push({ id: "f1", haendelse_id: "uheld", status: "ankommet" });
+iFilen = [["K", 9, true], ["C", 5], ["D", 14]];
+await kør(2);
+tjek("kø ved et uheld kobles ikke og oprettes ikke", !tabeller.vd_uheld.some((r) => r.situation_id === "K") && tabeller.haendelser.length === 3);
+iFilen = [["U", 9], ["C", 5], ["D", 14]];
+await kør(2);
+tjek("uheldet selv kobles til Pushover-hændelsen", tabeller.vd_uheld.find((r) => r.situation_id === "U").haendelse_id === "uheld");
+iFilen = [["C", 5], ["D", 14]];
+await kør(30);
+tjek("taget uheld fra Pushover bliver hos fotografen, og koblingen lukkes", uheld.status === "ankommet" && tabeller.profiles[0].haendelse_id === "uheld" && !!tabeller.vd_uheld.find((r) => r.situation_id === "U").lukket_tid);
 
 // 10. En fil, der er klippet over, afvises helt.
 nulstil();

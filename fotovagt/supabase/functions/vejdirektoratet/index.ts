@@ -446,6 +446,13 @@ async function luk(haendelseId: string | null, situationId: string) {
   const nu = new Date().toISOString();
   let lukketNu = false;
   if (haendelseId) {
+    // En opgave fra Pushover eller kontoret, som en fotograf har taget, afsluttes af fotografen. Kun koblingen lukkes.
+    const { data: egen, error: egenFejl } = await db.from("haendelser").select("status,kilde").eq("id", haendelseId).maybeSingle();
+    if (egenFejl) throw new Error(egenFejl.message);
+    if (egen && egen.kilde !== "Vejdirektoratet" && ["taget", "ankommet"].includes(egen.status)) {
+      await lukKobling(situationId);
+      return false;
+    }
     lukketNu = await lukHaendelse(haendelseId, "lukket: Vejdirektoratet meldte uheldet ophørt");
     if (!lukketNu) {
       const { data: h, error } = await db.from("haendelser").select("status").eq("id", haendelseId).maybeSingle();
