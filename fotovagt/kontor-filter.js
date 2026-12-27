@@ -20,8 +20,11 @@ function raekkefoelge() {
   const kortPanel = grid.querySelector(".panel.kort-panel");
   const foto = grid.querySelector(".panel.fotografer");
   if (!haend || !kortPanel || !foto) return;
-  if (smal.matches) grid.append(kortPanel, haend, foto);
-  else grid.append(haend, kortPanel, foto);
+  const ønsket = smal.matches ? [kortPanel, haend, foto] : [haend, kortPanel, foto];
+  if (ønsket.every((el, i) => grid.children[i] === el)) return;
+  const aktiv = document.activeElement;
+  grid.append(...ønsket);
+  if (aktiv && aktiv !== document.body && document.contains(aktiv)) aktiv.focus({ preventScroll: true });
   window.dispatchEvent(new Event("resize"));
 }
 raekkefoelge();

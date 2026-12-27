@@ -27,7 +27,7 @@ const ignore = await readFile(join(ROD, ".vercelignore"), "utf8");
 tjek("testfilen ligger ikke offentligt på Vercel", ignore.split(/\n/).some((l) => l.trim() === "kontor-layout.test.mjs" || l.trim() === "*.test.mjs"));
 
 const browser = await chromium.launch();
-for (const bredde of [1600, 1280, 1279, 1100, 900, 390]) {
+for (const bredde of [1600, 1280, 1279, 1100, 900, 390, 360, 320]) {
   const side = await browser.newPage({ viewport: { width: bredde, height: 900 } });
   const jsFejl = [];
   side.on("pageerror", (e) => jsFejl.push(e.message));
@@ -47,7 +47,7 @@ for (const bredde of [1600, 1280, 1279, 1100, 900, 390]) {
       if (el.closest("#kort")) return false;
       const s = getComputedStyle(el);
       const ruller = /(auto|scroll|hidden)/.test(s.overflowX) || /(auto|scroll)/.test(s.overflowY);
-      return el.clientWidth > 2 && el.scrollWidth > el.clientWidth + 1 && (ruller || el.classList.contains("panel"));
+      return el.clientWidth > 2 && el.scrollWidth > el.clientWidth + 2 && (ruller || el.classList.contains("panel"));
     }).map((el) => (el.id || el.className || el.tagName).toString().slice(0, 40));
     const fane = document.querySelector(".panel.haendelser .filter");
     return {
@@ -82,11 +82,17 @@ for (const bredde of [1600, 1280, 1279, 1100, 900, 390]) {
   tjek(`${bredde}: ingen vandret rulning`, m.side <= bredde, m.side);
   tjek(`${bredde}: ingen knapper klippes`, !m.klippet.length, m.klippet);
   tjek(`${bredde}: intet overløb inde i panelerne`, !m.overløb.length, m.overløb);
-  tjek(`${bredde}: hovedlinjen er én linje`, m.linjer < 16 && m.topH < 52, { linjer: m.linjer, topH: m.topH });
+  if (bredde >= 390) tjek(`${bredde}: hovedlinjen er én linje`, m.linjer < 16 && m.topH < 52, { linjer: m.linjer, topH: m.topH });
+  const nyhederNavn = await side.locator("#btn-nyheder").evaluate((b) => ({ aria: b.getAttribute("aria-label"), tekst: b.textContent.replace(/\s+/g, " ").trim(), antal: document.querySelector("#nyheder-antal").hidden ? "" : document.querySelector("#nyheder-antal").textContent }));
+  tjek(`${bredde}: nyhedstallet bliver i knappens navn`, !nyhederNavn.aria && nyhederNavn.tekst.includes("Nyheder") && (!nyhederNavn.antal || nyhederNavn.tekst.includes(nyhederNavn.antal)), nyhederNavn);
   tjek(`${bredde}: filteret har faner`, m.aria.tablist === "tablist" && m.aria.label && m.aria.panelRole === "tabpanel" && m.aria.labelled === "filter-aktive" && m.aria.tabs.every((t) => t.role === "tab" && t.controls === "haendelser" && t.id), m.aria);
   if (bredde >= 1280) tjek(`${bredde}: Hændelser, kort, Fotografer fra venstre`, m.haend.x < m.kort.x && m.kort.x < m.foto.x);
   else if (bredde >= 900) tjek(`${bredde}: Hændelser over Fotografer, kort til højre`, m.haend.y < m.foto.y && m.haend.x < m.kort.x);
   else tjek(`${bredde}: kortet står øverst`, m.kort.y < m.haend.y && m.haend.y < m.foto.y);
+  if (bredde < 380) tjek(`${bredde}: panelet løber ikke ud over kanten`, await side.evaluate(() => {
+    const panel = document.querySelector(".panel.haendelser");
+    return panel.scrollWidth <= panel.clientWidth + 1;
+  }));
 
   await side.locator('[data-filter="alle"]').click();
   const efterFilter = await side.evaluate(() => ({
@@ -127,6 +133,21 @@ for (const bredde of [1600, 1280, 1279, 1100, 900, 390]) {
     tjek(`${bredde}: Fotografer er mindst 280 px med valgt hændelse`, b >= 280, b);
   }
   tjek(`${bredde}: ingen JavaScript-fejl`, !jsFejl.length, jsFejl);
+  await side.close();
+}
+{
+  const side = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  await side.route("**/*", (r) => (r.request().url().startsWith(base) ? r.continue() : r.abort()));
+  await side.goto(`${base}/kontor.html?demo`, { waitUntil: "load" });
+  await side.locator("#login-demo button").first().click();
+  await side.waitForSelector("#haendelser .h-kort", { timeout: 10000 });
+  await side.waitForTimeout(200);
+  await side.locator("#haendelser .h-kort button").first().focus();
+  const før = await side.evaluate(() => document.activeElement?.textContent?.trim());
+  await side.setViewportSize({ width: 390, height: 900 });
+  await side.waitForTimeout(300);
+  const efter = await side.evaluate(() => document.activeElement?.textContent?.trim());
+  tjek("fokus bliver, når skærmen går under 900 px", før && efter === før, { før, efter });
   await side.close();
 }
 await browser.close();

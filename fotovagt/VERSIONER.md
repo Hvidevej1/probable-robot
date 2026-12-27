@@ -10,7 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
-| 15.83 | Kontoret: under 900 px følger Tab kortet, som står øverst. Hændelser-linjen bliver på én linje, så listen ikke hopper, når en hændelse vælges. Filteret har komplette faner for skærmlæsere. Layouttesten finder overløb inde i panelerne, prøver klik og Tab, og kører ved pull request. Testfilen lægges ikke ud på Vercel. |
+| 15.83 | Kontoret: under 900 px følger Tab kortet, som står øverst. Hændelser-linjen bliver på én linje, så listen ikke hopper, når en hændelse vælges. På telefoner smallere end 380 px går linjen om, så «Seneste døgn» ikke klippes. Filteret har komplette faner for skærmlæsere. Layouttesten finder overløb inde i panelerne, prøver klik og Tab, og kører ved pull request. Testfilen lægges ikke ud på Vercel. |
 | 15.82 | Kontoret: Tab-tasten og skærmlæsere følger nu det, man ser (Hændelser, kort, Fotografer). «Seneste døgn» klippes ikke længere på mellemstore skærme, og Fotografer-panelet er lidt bredere, når en hændelse er valgt. |
 | 15.81 | Samlet udgave: 15.80 med faste kolonner, plus Vejdirektoratets Datex-feed. Trafik på statsveje lukkes kun, når en gyldig Datex-fil ikke har en nær melding. En situation, der kommer igen, genåbnes. En Pushover-besked om ophør lukker kun ved præcist match og frigør fotografen. |
 | 15.80 | Faste kolonner: Hændelser står altid i venstre kolonne og kortet i midten, og Kontoret har Fotografer yderst til højre – samme placering i Marken og på Kontoret. |
