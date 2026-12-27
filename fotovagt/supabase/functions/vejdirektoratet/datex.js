@@ -14,7 +14,7 @@ export function afkod(s) {
       if (ENTITETER[k] != null) return ENTITETER[k];
       if (e[0] === "#") {
         const cp = (e[1] === "x" ? parseInt(e.slice(2), 16) : +e.slice(1));
-        return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+        return cp >= 0 && cp <= 0x10FFFF ? String.fromCodePoint(cp) : m;
       }
       return m;
     });
@@ -92,10 +92,18 @@ function recordSlut(blok, nu) {
   return Number.isFinite(t) && t <= nu.getTime();
 }
 
+// Slutter filen med rodelementets eget slut-tag? Ellers er den klippet over undervejs.
+function erHel(xml) {
+  const uden = xml.replace(/<!--[\s\S]*?-->/g, "").trim();
+  const rod = (uden.match(/<([A-Za-z_][\w:.-]*)/) || [])[1];
+  return !!rod && new RegExp(`</${rod.replace(/[.]/g, "\\.")}\\s*>$`).test(uden);
+}
+
 // Gyldig Datex II-fil -> listen af hændelser. En fejlfil giver ok: false, så intet lukkes.
 export function parseFil(xml, nu = new Date()) {
   const tekst = String(xml || "");
   if (!/SituationPublication/.test(tekst)) return { ok: false, fejl: "Ikke en Datex II SituationPublication" };
+  if (!erHel(tekst)) return { ok: false, fejl: "Datex-filen er afkortet" };
   const situationer = [];
   const ids = [];
   for (const s of tekst.matchAll(/<(?:[\w]+:)?situation\b[^>]*\bid="([^"]+)"[^>]*>([\s\S]*?)<\/(?:[\w]+:)?situation>/gi)) {
@@ -219,16 +227,24 @@ function tekstHarVej(h, vejNavn) {
   return `${h.titel || ""} ${h.adresse || ""} ${h.tekst || ""}`.toLowerCase().includes(vejNavn.toLowerCase());
 }
 
+// En Datex-melding må kun kobles til trafik. Ellers kan en bygningsbrand ved vejen blive lukket sammen med et havari.
+// Brand og redning tæller med, når titlen selv handler om et køretøj eller et færdselsuheld.
+const KØRETØJ = /(?<!\p{L})(?:(?:last|person|vare)?bil(?:en|er|brand|uheld)?|lastvogn\p{L}*|køretøj\p{L}*|motorcykel\p{L}*|bus(?:brand|uheld)?|færdsel\p{L}*|trafik\p{L}*|fuh)(?!\p{L})/iu;
+function kanVæreTrafik(h, ny) {
+  return !h.kategori || h.kategori === "Trafik" || h.kategori === ny.kategori || KØRETØJ.test(h.titel || "");
+}
+
 // Find en hændelse, Pushover allerede har oprettet, så den samme ulykke ikke kommer to gange.
 // To lige gode kandidater giver { flertydig: true }: så oprettes ingen ny, og ingen lukkes ved en fejl.
 export function findEksisterende(ny, aktive) {
   const kandidater = [];
   for (const h of aktive || []) {
     if (!["ny", "taget", "ankommet"].includes(h.status)) continue;
+    if (!kanVæreTrafik(h, ny)) continue;
     const d = afstandKm(ny, h);
     const sammeVej = !!(ny.vej && vejNøgle(`${h.titel} ${h.adresse} ${h.tekst}`) === ny.vej);
     if (d != null && sammeVej && d < 2) kandidater.push({ h, d });
-    else if (d != null && d < 0.4 && (h.kategori === "Trafik" || h.kategori === ny.kategori)) kandidater.push({ h, d });
+    else if (d != null && d < 0.4) kandidater.push({ h, d });
     else if (d == null && sammeVej && tekstHarVej(h, ny.gade)) kandidater.push({ h, d: 1.9 });
   }
   kandidater.sort((a, b) => a.d - b.d);

@@ -622,10 +622,16 @@ async function hent() {
   const situationer = fil.situationer ?? [];
   const setIFilen = new Set(fil.ids ?? situationer.map((s) => s.id));
   let nye = 0, knyttet = 0, lukket = 0;
+  let rækkeFejl = "";
   for (const s of situationer.filter((x) => !x.slut)) {
-    const resultat = await opretEllerKnyt(s);
-    if (resultat === "ny") nye++;
-    if (resultat === "knyttet") knyttet++;
+    // Én melding, der fejler, må ikke stoppe resten. Den prøves igen ved næste kørsel.
+    try {
+      const resultat = await opretEllerKnyt(s);
+      if (resultat === "ny") nye++;
+      if (resultat === "knyttet") knyttet++;
+    } catch (e) {
+      rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
+    }
   }
   const antal = situationer.length;
   // Uden kolonnen kan sidste antal ikke læses. Så lukkes intet, men nye hændelser oprettes.
@@ -633,7 +639,7 @@ async function hent() {
   const hul = !status?.sidst_ok || nuMs - new Date(status.sidst_ok).getTime() > HUL_MS;
   const vurdering = vurderAntal(antal, status?.sidst_antal ?? null, hul ? null : status?.lavt_siden ?? null, nuMs, setIFilen.size);
   const skalLukke = harAntal && vurdering.luk;
-  let rækkeFejl = "";
+  let lukkeFejl = "";
   if (skalLukke) {
     const åbne = await alleVdUheld(true);
     // Først: hvilke hændelser har stadig mindst én situation i filen? De må ikke lukkes,
@@ -652,20 +658,22 @@ async function hent() {
         if (row.haendelse_id && beskyttet.has(row.haendelse_id)) await lukKobling(row.situation_id);
         else if (await luk(row.haendelse_id, row.situation_id)) lukket++;
       } catch (e) {
-        rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
+        lukkeFejl = String((e as Error).message ?? e).slice(0, 500);
       }
     }
     try {
       lukket += await lukUdenDatex(situationer, beskyttet);
     } catch (e) {
-      rækkeFejl = String((e as Error).message ?? e).slice(0, 500);
+      lukkeFejl = String((e as Error).message ?? e).slice(0, 500);
     }
   }
+  rækkeFejl = lukkeFejl || rækkeFejl;
   const gemt: Record<string, unknown> = { id: 1, sidst_ok: new Date().toISOString(), fejl: rækkeFejl || null };
   const { error: gemFejl } = await db.from("vd_status").upsert(gemt);
   if (gemFejl) throw new Error(gemFejl.message);
   // Gem grundlaget kun, hvis ingen anden kørsel har nået at skrive et nyere tal.
-  if (harAntal) await gemGrundlag(status, vurdering, harLavt);
+  // Fejlede en lukning, beholdes det gamle grundlag, så lukningen prøves igen.
+  if (harAntal && !lukkeFejl) await gemGrundlag(status, vurdering, harLavt);
   if (rækkeFejl) return { ok: false, fejl: rækkeFejl, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };
   return { ok: true, i_filen: antal, nye, knyttet, lukket, luk_sprunget: !skalLukke };
 }

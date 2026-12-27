@@ -75,6 +75,7 @@ globalThis.Deno = {
 };
 
 let iFilen = [];
+let klip = 1; // hvor stor en del af filen, der når frem
 let vind = false; // en melding, vi ikke bruger
 const VIND = `<sit:situation id="vind"><sit:situationRecord xsi:type="sit:PoorEnvironmentConditions" id="vind.1"></sit:situationRecord></sit:situation>`;
 const situation = (id, n) => `<sit:situation id="${id}"><sit:headerInformation><com:informationStatus>real</com:informationStatus></sit:headerInformation>
@@ -86,7 +87,8 @@ const situation = (id, n) => `<sit:situation id="${id}"><sit:headerInformation><
 globalThis.fetch = async (url) => {
   if (String(url).includes("oauth2")) return new Response(JSON.stringify({ access_token: "x", expires_in: 1e9 }));
   if (iFilen === "nede") return new Response("", { status: 503 });
-  return new Response(`<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication">${iFilen.map(([id, n]) => situation(id, n)).join("")}${vind ? VIND : ""}</d2:payload>`);
+  const xml = `<?xml version="1.0"?><d2:payload xsi:type="sit:SituationPublication">${iFilen.map(([id, n]) => situation(id, n)).join("")}${vind ? VIND : ""}</d2:payload>`;
+  return new Response(xml.slice(0, Math.ceil(xml.length * klip)));
 };
 
 await import("./index.ts");
@@ -266,6 +268,54 @@ førKald = (q) => {
 await kør();
 førKald = null;
 tjek("tager fotografen jobbet under anden frigørelse, beholder profilen det", frigivelser === 2 && kamp.taget_af === "f1" && foto.haendelse_id === kamp.id);
+
+// 9. En brand ved vejen må ikke kobles til et havari.
+nulstil();
+const brand = { id: "brand", nr: 0, status: "taget", taget_af: "f1", taget_tid: new Date(ur).toISOString(), oprettet: new Date(ur).toISOString(), kategori: "Brand", titel: "Bygningsbrand", adresse: "Testvej 9", tekst: "Ved E9", lat: 54.6 + 9 * 0.03 + 0.003, lon: 10.5 };
+tabeller.haendelser.push(brand);
+tabeller.profiles.push({ id: "f1", haendelse_id: "brand", status: "optaget" });
+iFilen = [["H", 9], ["C", 5], ["D", 14]];
+await kør(2);
+tjek("havari ved en brand får sin egen hændelse", tabeller.vd_uheld.find((r) => r.situation_id === "H").haendelse_id !== "brand");
+iFilen = [["C", 5], ["D", 14]];
+await kør(2);
+tjek("branden og fotografen er urørt, når havariet forsvinder", brand.status === "taget" && tabeller.profiles[0].haendelse_id === "brand");
+nulstil();
+tabeller.haendelser.push({ ...brand, id: "bilbrand", status: "ny", taget_af: null, titel: "Brand i bil" });
+iFilen = [["H", 9]];
+await kør();
+tjek("en bilbrand kobles stadig til meldingen", tabeller.vd_uheld[0].haendelse_id === "bilbrand" && tabeller.haendelser.length === 1);
+
+// 10. En fil, der er klippet over, afvises helt.
+nulstil();
+iFilen = fil(40);
+await kør(2);
+klip = 0.6;
+const klippet = await kør(60);
+tjek("en klippet fil lukker intet, heller ikke efter en time", klippet.ok === false && åbne() === 40);
+klip = 1;
+
+// 11. Fejl i databasen.
+nulstil();
+iFilen = fil(3);
+førKald = (q) => { if (q.art === "insert" && q.værdi.ekstern_id === "vd:s0") throw new Error("prøvefejl"); };
+const delvis = await kør();
+tjek("én melding, der fejler, stopper ikke de andre", delvis.ok === false && åbne() === 2);
+førKald = null;
+await kør();
+tjek("den fejlede melding oprettes ved næste kørsel", åbne() === 3);
+nulstil();
+vind = true;
+iFilen = fil(1);
+await kør(2);
+iFilen = [];
+førKald = (q) => { if (q.navn === "haendelser" && q.art === "update" && q.værdi.status === "afsluttet") throw new Error("prøvefejl"); };
+await kør(40);
+tjek("fejler lukningen, står hændelsen stadig åben", åbne() === 1);
+førKald = null;
+await kør(2);
+tjek("lukningen af det sidste uheld prøves igen", åbne() === 0);
+vind = false;
 
 console.log(fejl ? `\n${fejl} fejl` : "\nAdfærd OK");
 process.exit(fejl ? 1 : 0);
