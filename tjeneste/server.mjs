@@ -662,25 +662,50 @@ export function createApp(pool, secret) {
     );
   }
 
-  async function leverTilTelefon(paamindelse, telefon, text, sendt, forsoeg) {
-    if (!pushEndpoint(telefon.endpoint)) {
-      await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [telefon.endpoint]);
-      await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
-      return;
-    }
+  async function gemLeveringSikkert(id, endpoint, sendt, forsoeg, status) {
     try {
-      await sendBesked(telefon, text, "paamindelse-" + paamindelse.id);
-      await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
-    } catch (error) {
-      const kode = pushKode(error);
-      console.error("push", kode);
-      if (kode === "404" || kode === "410") {
+      await gemLevering(id, endpoint, sendt, forsoeg, status);
+    } catch {
+      console.error("push", "db");
+    }
+  }
+
+  async function leverTilTelefon(paamindelse, telefon, text, sendt, forsoeg) {
+    let afsendt = false;
+    try {
+      if (!pushEndpoint(telefon.endpoint)) {
         await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [telefon.endpoint]);
-        await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
+        await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
         return;
       }
-      const igen = pushMidlertidig(kode) && forsoeg < PUSH_MAX_FORSOEG && await indenforVindue(paamindelse.tid);
-      await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, igen ? "igen" : "stop");
+      try {
+        await sendBesked(telefon, text, "paamindelse-" + paamindelse.id);
+        afsendt = true;
+        await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
+      } catch (error) {
+        if (afsendt) {
+          // Beskeden er sendt. Gem ikke igen, for så kan telefonen få den to gange.
+          await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
+          return;
+        }
+        const kode = pushKode(error);
+        console.error("push", kode);
+        if (kode === "404" || kode === "410") {
+          await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [telefon.endpoint]);
+          await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
+          return;
+        }
+        let igen = false;
+        try {
+          igen = pushMidlertidig(kode) && forsoeg < PUSH_MAX_FORSOEG && await indenforVindue(paamindelse.tid);
+        } catch {
+          igen = pushMidlertidig(kode) && forsoeg < PUSH_MAX_FORSOEG;
+        }
+        await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, igen ? "igen" : "stop");
+      }
+    } catch {
+      console.error("push", "db");
+      if (!afsendt) await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, forsoeg < PUSH_MAX_FORSOEG ? "igen" : "stop");
     }
   }
 
@@ -704,27 +729,46 @@ export function createApp(pool, secret) {
       [PUSH_MAX_FORSOEG],
     );
     for (const row of igen.rows) {
-      if (!await indenforVindue(row.tid)) {
-        await gemLevering(row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, "stop");
-        continue;
+      let tagetForsoeg = 0;
+      try {
+        if (!await indenforVindue(row.tid)) {
+          await gemLevering(row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, "stop");
+          continue;
+        }
+        const text = await tekstFor({ ...row, id: row.paamindelse_id });
+        const taget = await pool.query(
+          `update app.push_levering set forsoeg = forsoeg + 1, status = 'sender'
+           where paamindelse_id = $1 and endpoint = $2
+             and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
+             and status = 'igen' and forsoeg = $4 and forsoeg < $5
+           returning forsoeg`,
+          [row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, PUSH_MAX_FORSOEG],
+        );
+        if (!taget.rows.length) continue;
+        tagetForsoeg = taget.rows[0].forsoeg;
+        await leverTilTelefon(
+          { id: row.paamindelse_id, tid: row.tid },
+          { endpoint: row.endpoint, p256dh: row.p256dh, auth: row.auth },
+          text,
+          row.sendt,
+          tagetForsoeg,
+        );
+      } catch {
+        console.error("push", "db");
+        if (tagetForsoeg) {
+          try {
+            await pool.query(
+              `update app.push_levering set status = $4
+               where paamindelse_id = $1 and endpoint = $2
+                 and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
+                 and status = 'sender'`,
+              [row.paamindelse_id, row.endpoint, row.sendt, tagetForsoeg < PUSH_MAX_FORSOEG ? "igen" : "stop"],
+            );
+          } catch {
+            console.error("push", "db");
+          }
+        }
       }
-      const taget = await pool.query(
-        `update app.push_levering set forsoeg = forsoeg + 1, status = 'sender'
-         where paamindelse_id = $1 and endpoint = $2
-           and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
-           and status = 'igen' and forsoeg = $4 and forsoeg < $5
-         returning forsoeg`,
-        [row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, PUSH_MAX_FORSOEG],
-      );
-      if (!taget.rows.length) continue;
-      const text = await tekstFor({ ...row, id: row.paamindelse_id });
-      await leverTilTelefon(
-        { id: row.paamindelse_id, tid: row.tid },
-        { endpoint: row.endpoint, p256dh: row.p256dh, auth: row.auth },
-        text,
-        row.sendt,
-        taget.rows[0].forsoeg,
-      );
     }
 
     const due = await pool.query(`select * from public.paamindelser_nu()`);
@@ -741,15 +785,23 @@ export function createApp(pool, secret) {
         `select endpoint, p256dh, auth from public.push_subscriptions where user_id = $1`,
         [row.user_id],
       );
+      // Alle telefoner registreres først, så en fejl på én ikke springer de næste over.
+      const egne = [];
       for (const telefon of telefoner.rows) {
-        const start = await pool.query(
-          `insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status)
-           values ($1, $2, $3, 1, 'sender')
-           on conflict do nothing
-           returning endpoint`,
-          [row.id, telefon.endpoint, sendt],
-        );
-        if (!start.rows.length) continue;
+        try {
+          const start = await pool.query(
+            `insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status)
+             values ($1, $2, $3, 1, 'sender')
+             on conflict do nothing
+             returning endpoint`,
+            [row.id, telefon.endpoint, sendt],
+          );
+          if (start.rows.length) egne.push(telefon);
+        } catch {
+          console.error("push", "db");
+        }
+      }
+      for (const telefon of egne) {
         await leverTilTelefon(row, telefon, text, sendt, 1);
       }
     }
