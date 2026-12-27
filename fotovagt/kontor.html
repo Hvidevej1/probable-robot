@@ -70,9 +70,19 @@
     <section id="sos-omraade" class="sos-kontor" aria-live="assertive"></section>
 
     <main class="kontor-grid">
-      <section class="panel fotografer">
-        <div class="panel-top"><h2>Fotografer</h2><span class="panel-knapper"><button id="btn-omraader" class="secondary lille-knap" title="Regioner">🗺 Regioner</button><button id="btn-inviter" class="secondary lille-knap" title="Opret adgang til en ny fotograf eller en fra kontoret">＋ Ny bruger</button></span></div>
-        <div id="fotografer"></div>
+      <section class="panel haendelser">
+        <div class="panel-top">
+          <h2>Hændelser</h2>
+          <button id="btn-nyheder" class="secondary lille-knap" title="Nyheds-dashboard: 112-nyheder fra DR, TV 2, Ritzau, JFM og Avisen.dk – opret eller kobl hændelser">📰 Nyheder <span id="nyheder-antal" class="tæller" hidden></span></button>
+          <button id="btn-heli" class="secondary lille-knap" title="Lægehelikoptere: hvor de er, og hvor de sidst er landet">🚁</button>
+          <div class="filter" role="tablist">
+            <button data-filter="aktive" aria-selected="true">Aktive</button>
+            <button data-filter="alle" aria-selected="false">Seneste døgn</button>
+          </div>
+        </div>
+        <div id="haendelser"></div>
+        <h2 class="log-titel">Logbog</h2>
+        <ol id="logbog" class="logbog"></ol>
       </section>
 
       <section class="panel kort-panel">
@@ -87,19 +97,9 @@
         </div>
       </section>
 
-      <section class="panel haendelser">
-        <div class="panel-top">
-          <h2>Hændelser</h2>
-          <button id="btn-nyheder" class="secondary lille-knap" title="Nyheds-dashboard: 112-nyheder fra DR, TV 2, Ritzau, JFM og Avisen.dk – opret eller kobl hændelser">📰 Nyheder <span id="nyheder-antal" class="tæller" hidden></span></button>
-          <button id="btn-heli" class="secondary lille-knap" title="Lægehelikoptere: hvor de er, og hvor de sidst er landet">🚁</button>
-          <div class="filter" role="tablist">
-            <button data-filter="aktive" aria-selected="true">Aktive</button>
-            <button data-filter="alle" aria-selected="false">Seneste døgn</button>
-          </div>
-        </div>
-        <div id="haendelser"></div>
-        <h2 class="log-titel">Logbog</h2>
-        <ol id="logbog" class="logbog"></ol>
+      <section class="panel fotografer">
+        <div class="panel-top"><h2>Fotografer</h2><span class="panel-knapper"><button id="btn-omraader" class="secondary lille-knap" title="Regioner">🗺 Regioner</button><button id="btn-inviter" class="secondary lille-knap" title="Opret adgang til en ny fotograf eller en fra kontoret">＋ Ny bruger</button></span></div>
+        <div id="fotografer"></div>
       </section>
     </main>
     <p class="copyright kontor-fod">© <a href="https://hrc-fotos.dk" target="_blank" rel="noopener">HRC-Fotos.dk</a></p>
