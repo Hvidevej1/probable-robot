@@ -1,0 +1,31 @@
+name: Kontor layout
+
+on:
+  pull_request:
+    paths:
+      - "fotovagt/kontor.html"
+      - "fotovagt/kontor.js"
+      - "fotovagt/kontor-filter.js"
+      - "fotovagt/style.css"
+      - "fotovagt/kontor-layout.test.mjs"
+      - "fotovagt/version.json"
+      - "fotovagt/.vercelignore"
+      - "fotovagt/faelles.js"
+      - "fotovagt/store.js"
+      - "fotovagt/config.js"
+      - ".github/workflows/kontor-layout.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm install --no-save playwright@1.66.1
+      - run: npx playwright install --with-deps chromium
+      - run: node fotovagt/kontor-layout.test.mjs
