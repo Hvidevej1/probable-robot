@@ -92,5 +92,84 @@ for (let day = 1; day <= 3; day++) {
   assert.equal(pushed, day, `dag ${day}: præcis én påmindelse`);
 }
 
+async function nyPaamindelse() {
+  await pool.query("delete from app.push_levering");
+  await pool.query("delete from public.push_subscriptions");
+  await pool.query("delete from public.paamindelser");
+  await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', 'p', 'a', email, id from auth.users`);
+  await pool.query(`insert into public.paamindelser (user_id, tid, start_dato)
+    select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10 from auth.users`);
+}
+
+function fejl(status) {
+  return Object.assign(new Error("nej"), { statusCode: status });
+}
+
+// 500 og derefter ok giver én besked. Næste kørsel sender ikke igen.
+await nyPaamindelse();
+let kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) throw fejl(500);
+};
+await app.jobs();
+await app.jobs();
+await app.jobs();
+assert.equal(kald.length, 2, "første forsøg fejler, andet lykkes");
+
+// To telefoner: kun den, der fejlede, prøves igen.
+await nyPaamindelse();
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', 'p', 'a', email, id from auth.users`);
+kald = [];
+const fejlet = new Set();
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (sub.endpoint.endsWith("/anden") && !fejlet.has(sub.endpoint)) {
+    fejlet.add(sub.endpoint);
+    throw fejl(503);
+  }
+};
+await app.jobs();
+await app.jobs();
+assert.equal(kald.filter((e) => e.endsWith("/test")).length, 1, "den telefon, der fik beskeden, får den ikke igen");
+assert.equal(kald.filter((e) => e.endsWith("/anden")).length, 2, "kun den fejlede telefon prøves igen");
+
+// 410 sletter abonnementet og prøver ikke igen.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); throw fejl(410); };
+await app.jobs();
+await app.jobs();
+assert.equal(kald.length, 1);
+assert.equal((await pool.query("select count(*)::int as n from public.push_subscriptions")).rows[0].n, 0);
+
+// Andre 4xx prøves ikke igen.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); throw fejl(403); };
+await app.jobs();
+await app.jobs();
+assert.equal(kald.length, 1);
+assert.equal((await pool.query("select count(*)::int as n from public.push_subscriptions")).rows[0].n, 1);
+
+// Stop efter 5 forsøg.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); throw fejl(500); };
+for (let n = 0; n < 7; n++) await app.jobs();
+assert.equal(kald.length, 5, "højst 5 forsøg");
+
+// To kørsler samtidig giver én besked.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await Promise.all([app.jobs(), app.jobs()]);
+assert.equal(kald.length, 1, "samtidige kørsler sender ikke dobbelt");
+
+// Dag 2 sendes stadig.
+await pool.query("update public.paamindelser set sendt = date_trunc('milliseconds', sendt) - interval '1 day' + interval '123 microseconds'");
+await app.jobs();
+assert.equal(kald.length, 2, "dag 2 sendes stadig");
+
 await pool.end();
 console.log("db ok");
