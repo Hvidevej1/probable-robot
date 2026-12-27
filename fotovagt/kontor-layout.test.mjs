@@ -22,6 +22,10 @@ const base = `http://127.0.0.1:${server.address().port}`;
 
 let fejl = 0;
 const tjek = (navn, ok, info = "") => { if (ok) console.log("ok", navn); else { fejl++; console.error("FEJL:", navn, info); } };
+
+const ignore = await readFile(join(ROD, ".vercelignore"), "utf8");
+tjek("testfilen ligger ikke offentligt på Vercel", ignore.split(/\n/).some((l) => l.trim() === "kontor-layout.test.mjs" || l.trim() === "*.test.mjs"));
+
 const browser = await chromium.launch();
 for (const bredde of [1600, 1280, 1279, 1100, 900, 390]) {
   const side = await browser.newPage({ viewport: { width: bredde, height: 900 } });
@@ -32,25 +36,89 @@ for (const bredde of [1600, 1280, 1279, 1100, 900, 390]) {
   await side.locator("#login-demo button").first().click();
   await side.waitForSelector(".kontor-grid", { state: "visible", timeout: 10000 });
   await side.waitForSelector("#haendelser .h-kort", { timeout: 10000 });
+  await side.waitForTimeout(200);
   const m = await side.evaluate(() => {
     const boks = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return { x: r.x, y: r.y, b: r.width, h: r.right }; };
-    const panel = document.querySelector(".panel.haendelser").getBoundingClientRect();
+    const panel = document.querySelector(".panel.haendelser");
+    const top = panel.querySelector(".panel-top");
+    const børn = [...top.children].map((el) => el.getBoundingClientRect());
+    const midt = børn.map((r) => r.top + r.height / 2);
+    const overløb = [...document.querySelectorAll(".kontor-grid .panel, .kontor-grid .panel *")].filter((el) => {
+      if (el.closest("#kort")) return false;
+      const s = getComputedStyle(el);
+      const ruller = /(auto|scroll|hidden)/.test(s.overflowX) || /(auto|scroll)/.test(s.overflowY);
+      return el.clientWidth > 2 && el.scrollWidth > el.clientWidth + 1 && (ruller || el.classList.contains("panel"));
+    }).map((el) => (el.id || el.className || el.tagName).toString().slice(0, 40));
+    const fane = document.querySelector(".panel.haendelser .filter");
     return {
       dom: [...document.querySelectorAll(".kontor-grid > .panel")].map((p) => p.classList[1]).join(),
       haend: boks(".panel.haendelser"), kort: boks(".panel.kort-panel"), foto: boks(".panel.fotografer"),
       side: document.documentElement.scrollWidth,
-      klippet: [...document.querySelectorAll(".panel.haendelser .panel-top button")].filter((b) => {
+      klippet: [...top.querySelectorAll("button")].filter((b) => {
         const r = b.getBoundingClientRect();
-        return r.width && (r.right > panel.right || b.scrollWidth > b.clientWidth + 1);
+        const p = panel.getBoundingClientRect();
+        return r.width && (r.right > p.right + 1 || b.scrollWidth > b.clientWidth + 1);
       }).map((b) => b.textContent.trim()),
+      linjer: Math.max(...midt) - Math.min(...midt),
+      topH: top.getBoundingClientRect().height,
+      listeTop: document.querySelector("#haendelser").offsetTop,
+      overløb,
+      aria: {
+        tablist: fane?.getAttribute("role"),
+        label: fane?.getAttribute("aria-label"),
+        tabs: [...(fane?.querySelectorAll("[data-filter]") || [])].map((b) => ({
+          role: b.getAttribute("role"),
+          controls: b.getAttribute("aria-controls"),
+          selected: b.getAttribute("aria-selected"),
+          id: b.id,
+        })),
+        panelRole: document.querySelector("#haendelser")?.getAttribute("role"),
+        labelled: document.querySelector("#haendelser")?.getAttribute("aria-labelledby"),
+      },
     };
   });
-  tjek(`${bredde}: rækkefølge i koden`, m.dom === "haendelser,kort-panel,fotografer", m.dom);
+  const smal = bredde < 900;
+  tjek(`${bredde}: rækkefølge i koden`, m.dom === (smal ? "kort-panel,haendelser,fotografer" : "haendelser,kort-panel,fotografer"), m.dom);
   tjek(`${bredde}: ingen vandret rulning`, m.side <= bredde, m.side);
   tjek(`${bredde}: ingen knapper klippes`, !m.klippet.length, m.klippet);
+  tjek(`${bredde}: intet overløb inde i panelerne`, !m.overløb.length, m.overløb);
+  tjek(`${bredde}: hovedlinjen er én linje`, m.linjer < 16 && m.topH < 52, { linjer: m.linjer, topH: m.topH });
+  tjek(`${bredde}: filteret har faner`, m.aria.tablist === "tablist" && m.aria.label && m.aria.panelRole === "tabpanel" && m.aria.labelled === "filter-aktive" && m.aria.tabs.every((t) => t.role === "tab" && t.controls === "haendelser" && t.id), m.aria);
   if (bredde >= 1280) tjek(`${bredde}: Hændelser, kort, Fotografer fra venstre`, m.haend.x < m.kort.x && m.kort.x < m.foto.x);
   else if (bredde >= 900) tjek(`${bredde}: Hændelser over Fotografer, kort til højre`, m.haend.y < m.foto.y && m.haend.x < m.kort.x);
-  else tjek(`${bredde}: én kolonne`, m.haend.x === m.foto.x && m.haend.y < m.foto.y);
+  else tjek(`${bredde}: kortet står øverst`, m.kort.y < m.haend.y && m.haend.y < m.foto.y);
+
+  await side.locator('[data-filter="alle"]').click();
+  const efterFilter = await side.evaluate(() => ({
+    alle: document.querySelector('[data-filter="alle"]').getAttribute("aria-selected"),
+    aktive: document.querySelector('[data-filter="aktive"]').getAttribute("aria-selected"),
+    labelled: document.querySelector("#haendelser").getAttribute("aria-labelledby"),
+    tab: document.querySelector('[data-filter="alle"]').tabIndex,
+  }));
+  tjek(`${bredde}: klik på Seneste døgn vælger fanen`, efterFilter.alle === "true" && efterFilter.aktive === "false" && efterFilter.labelled === "filter-alle" && efterFilter.tab === 0, efterFilter);
+  await side.locator('[data-filter="aktive"]').click();
+
+  const førValg = m.listeTop;
+  await side.locator("#haendelser .h-kort").first().click({ position: { x: 24, y: 18 } });
+  await side.waitForTimeout(450);
+  const efterValg = await side.evaluate(() => ({
+    listeTop: document.querySelector("#haendelser").offsetTop,
+    topH: document.querySelector(".panel.haendelser .panel-top").getBoundingClientRect().height,
+    valgt: document.querySelector(".kontor-grid").classList.contains("har-valgt"),
+  }));
+  tjek(`${bredde}: listen rykker ikke, når en hændelse vælges`, efterValg.valgt && Math.abs(efterValg.listeTop - førValg) <= 1 && Math.abs(efterValg.topH - m.topH) <= 1, { førValg, efterValg });
+
+  await side.evaluate(() => document.body.focus());
+  const set = [];
+  for (let i = 0; i < 250; i++) {
+    await side.keyboard.press("Tab");
+    const panel = await side.evaluate(() => document.activeElement?.closest?.(".kontor-grid > .panel")?.classList?.[1] || "");
+    if (panel && !set.includes(panel)) set.push(panel);
+    if (set.length === 3) break;
+  }
+  const forventet = smal ? ["kort-panel", "haendelser", "fotografer"] : ["haendelser", "kort-panel", "fotografer"];
+  tjek(`${bredde}: Tab følger det, man ser`, set.join() === forventet.join(), set.join(" > "));
+
   if (process.env.SKAERM) await side.screenshot({ path: join(process.env.SKAERM, `kontor-${bredde}.png`) });
   if (bredde >= 1280) {
     await side.evaluate(() => document.querySelector(".kontor-grid").classList.add("har-valgt"));

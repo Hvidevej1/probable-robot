@@ -332,6 +332,8 @@ body.kontor #app { display: flex; flex-direction: column; height: 100vh; height:
 .kontor-grid {
   flex: 1; min-height: 0; display: grid; gap: 12px; padding: 12px;
   grid-template-columns: 440px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); grid-template-areas: "haend kort foto";
+  /* Tab følger den synlige placering, også når kortet står øverst under 900 px */
+  reading-flow: grid-order;
   /* Samme regel som Marken: Hændelser altid i venstre kolonne, kortet i midten; Fotografer (kun kontor) yderst til højre */
 }
 .panel { background: var(--flade); border: 1px solid var(--kant); border-radius: var(--radius); padding: 14px; overflow-y: auto; min-height: 0; box-shadow: var(--skygge-s); }
@@ -341,8 +343,18 @@ body.kontor #app { display: flex; flex-direction: column; height: 100vh; height:
 .panel h2 { margin-bottom: 10px; }
 .panel-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
 .panel-top h2 { margin: 0; }
-/* Smal kolonne: filteret går ned på næste linje i stedet for at blive klippet */
-.panel.haendelser .panel-top { flex-wrap: wrap; }
+/* Én linje, også når kolonnen er 440 px: ellers hopper listen, når en hændelse vælges og kolonnen bliver bredere */
+.panel.haendelser { padding-left: 10px; padding-right: 10px; }
+.panel.haendelser .panel-top { flex-wrap: nowrap; align-items: center; gap: 4px; min-height: 38px; }
+.panel.haendelser .panel-top h2 { flex: none; font-size: 1rem; }
+.panel.haendelser .panel-top #btn-nyheder { margin-left: auto; margin-right: 0; padding-left: 7px; padding-right: 7px; }
+.panel.haendelser .filter { flex: none; padding: 2px; }
+.panel.haendelser .filter button { padding: 4px 6px; font-size: .76rem; }
+/* Under 1280 px er kolonnen smallere: ordet Nyheder bliver på knappen for skærmlæsere, men fylder ikke linjen */
+@media (max-width: 1279px) {
+  .panel.haendelser .nyheder-ord { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+  .panel.haendelser #btn-nyheder { position: relative; }
+}
 .filter { display: flex; background: var(--flade2); border-radius: 11px; padding: 3px; }
 .filter button { background: none; color: var(--dæmpet); min-height: 32px; padding: 4px 10px; font-size: .84rem; box-shadow: none; }
 .filter button:hover { background: none; color: var(--tekst); }

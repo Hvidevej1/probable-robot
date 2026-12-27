@@ -15,6 +15,7 @@
   <script src="vendor/leaflet-1.9.4/leaflet.js"></script>
   <script src="vendor/supabase-js-2.119.0.js"></script>
   <script type="module" src="kontor.js"></script>
+  <script type="module" src="kontor-filter.js"></script>
 </head>
 <body class="kontor">
   <section id="login" class="login" hidden>
@@ -73,14 +74,14 @@
       <section class="panel haendelser">
         <div class="panel-top">
           <h2>Hændelser</h2>
-          <button id="btn-nyheder" class="secondary lille-knap" title="Nyheds-dashboard: 112-nyheder fra DR, TV 2, Ritzau, JFM og Avisen.dk – opret eller kobl hændelser">📰 Nyheder <span id="nyheder-antal" class="tæller" hidden></span></button>
+          <button id="btn-nyheder" class="secondary lille-knap" title="Nyheds-dashboard: 112-nyheder fra DR, TV 2, Ritzau, JFM og Avisen.dk – opret eller kobl hændelser" aria-label="Nyheder">📰 <span class="nyheder-ord">Nyheder</span> <span id="nyheder-antal" class="tæller" hidden></span></button>
           <button id="btn-heli" class="secondary lille-knap" title="Lægehelikoptere: hvor de er, og hvor de sidst er landet">🚁</button>
-          <div class="filter" role="tablist">
-            <button data-filter="aktive" aria-selected="true">Aktive</button>
-            <button data-filter="alle" aria-selected="false">Seneste døgn</button>
+          <div class="filter" role="tablist" aria-label="Vis hændelser">
+            <button type="button" role="tab" id="filter-aktive" data-filter="aktive" aria-selected="true" aria-controls="haendelser">Aktive</button>
+            <button type="button" role="tab" id="filter-alle" data-filter="alle" aria-selected="false" aria-controls="haendelser" tabindex="-1">Seneste døgn</button>
           </div>
         </div>
-        <div id="haendelser"></div>
+        <div id="haendelser" role="tabpanel" aria-labelledby="filter-aktive"></div>
         <h2 class="log-titel">Logbog</h2>
         <ol id="logbog" class="logbog"></ol>
       </section>
