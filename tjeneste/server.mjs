@@ -592,6 +592,8 @@ export function createApp(pool, secret) {
 
   const PUSH_TIMEOUT_MS = 10_000;
   const PUSH_MAX_FORSOEG = 5;
+  // 5 forsøg fordelt over 30 minutter: nyt forsøg tidligst efter 6 minutter.
+  const PUSH_MELLEM = "6 minutes";
 
   function pushKode(error) {
     const status = Number(error && error.statusCode);
@@ -605,6 +607,11 @@ export function createApp(pool, secret) {
     if (kode === "timeout" || kode === "net") return true;
     const status = Number(kode);
     return status === 408 || status === 429 || (status >= 500 && status <= 599);
+  }
+
+  function paamindelseTag(id, sendt) {
+    const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Copenhagen" }).format(new Date(sendt));
+    return "paamindelse-" + id + "-" + dag;
   }
 
   async function sendBesked(row, text, tag, ttl) {
@@ -711,7 +718,7 @@ export function createApp(pool, secret) {
           await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
           return;
         }
-        await sendBesked(telefon, text, "paamindelse-" + paamindelse.id, ttl);
+        await sendBesked(telefon, text, paamindelseTag(paamindelse.id, sendt), ttl);
         afsendt = true;
         await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
       } catch (error) {
@@ -721,8 +728,8 @@ export function createApp(pool, secret) {
           return;
         }
         const kode = pushKode(error);
-        console.error("push", kode);
         if (kode === "404" || kode === "410") {
+          console.error("push", kode);
           await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [telefon.endpoint]);
           await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
           return;
@@ -733,6 +740,7 @@ export function createApp(pool, secret) {
         } catch {
           igen = pushMidlertidig(kode) && forsoeg < PUSH_MAX_FORSOEG;
         }
+        if (!igen) console.error("push", kode);
         await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, igen ? "igen" : "stop");
       }
     } catch {
@@ -756,8 +764,8 @@ export function createApp(pool, secret) {
            or not exists (select 1 from public.paamindelser p where p.id = l.paamindelse_id)`);
       await pool.query(
         `update app.push_levering set status = 'stop', aendret = now()
-         where status = 'sender' and forsoeg >= $1 and aendret <= now() - interval '2 minutes'`,
-        [PUSH_MAX_FORSOEG],
+         where status = 'sender' and forsoeg >= $1 and aendret <= now() - $2::interval`,
+        [PUSH_MAX_FORSOEG, PUSH_MELLEM],
       );
       const igen = await pool.query(
         `select l.paamindelse_id, l.endpoint, l.sendt, l.forsoeg, l.status, p.user_id, p.tid, p.slags, p.tekst, p.med_ids, p.produkt_ids,
@@ -772,11 +780,13 @@ export function createApp(pool, secret) {
            and (now() at time zone 'Europe/Copenhagen')::date >= p.start_dato
            and p.hver > 0
            and ((now() at time zone 'Europe/Copenhagen')::date - p.start_dato) % p.hver = 0
+           and l.aendret <= now() - $2::interval
            and (
              l.status = 'igen'
-             or (l.status = 'sender' and l.aendret <= now() - interval '2 minutes')
+             or l.status = 'klar'
+             or l.status = 'sender'
            )`,
-        [PUSH_MAX_FORSOEG],
+        [PUSH_MAX_FORSOEG, PUSH_MELLEM],
       );
       for (const row of igen.rows) {
         let tagetForsoeg = 0;
@@ -791,12 +801,10 @@ export function createApp(pool, secret) {
              where paamindelse_id = $1 and endpoint = $2
                and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
                and forsoeg = $4 and forsoeg < $5
-               and (
-                 status = 'igen'
-                 or (status = 'sender' and aendret <= now() - interval '2 minutes')
-               )
+               and aendret <= now() - $6::interval
+               and status in ('igen', 'klar', 'sender')
              returning forsoeg`,
-            [row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, PUSH_MAX_FORSOEG],
+            [row.paamindelse_id, row.endpoint, row.sendt, row.forsoeg, PUSH_MAX_FORSOEG, PUSH_MELLEM],
           );
           if (!taget.rows.length) continue;
           tagetForsoeg = taget.rows[0].forsoeg;
@@ -839,6 +847,12 @@ export function createApp(pool, secret) {
       try {
         const text = await tekstFor(row);
         const client = await pool.connect();
+        let broken = false;
+        const onError = (error) => {
+          broken = true;
+          console.error("push", error && error.code ? String(error.code) : "db");
+        };
+        client.on("error", onError);
         let sendt = null;
         const egne = [];
         try {
@@ -856,11 +870,11 @@ export function createApp(pool, secret) {
               `select endpoint, p256dh, auth from public.push_subscriptions where user_id = $1`,
               [row.user_id],
             );
-            // Alle telefoner registreres i samme transaktion som markeringen, så en fejl ikke taber dagen.
+            // Telefonen står som klar, indtil den tages atomart lige før afsendelsen.
             for (const telefon of telefoner.rows) {
               const start = await client.query(
                 `insert into app.push_levering (paamindelse_id, endpoint, sendt, forsoeg, status, aendret)
-                 values ($1, $2, $3, 1, 'sender', now())
+                 values ($1, $2, $3, 0, 'klar', now())
                  on conflict do nothing
                  returning endpoint`,
                 [row.id, telefon.endpoint, sendt],
@@ -870,16 +884,27 @@ export function createApp(pool, secret) {
             await client.query("commit");
           }
         } catch {
+          broken = true;
           sendt = null;
           egne.length = 0;
           try { await client.query("rollback"); } catch { console.error("push", "db"); }
           console.error("push", "db");
         } finally {
-          client.release();
+          client.release(broken || undefined);
+          client.removeListener("error", onError);
         }
         if (!sendt) continue;
         for (const telefon of egne) {
           try {
+            const taget = await pool.query(
+              `update app.push_levering set forsoeg = 1, status = 'sender', aendret = now()
+               where paamindelse_id = $1 and endpoint = $2
+                 and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $3::timestamptz)
+                 and status = 'klar' and forsoeg = 0
+               returning forsoeg`,
+              [row.id, telefon.endpoint, sendt],
+            );
+            if (!taget.rows.length) continue;
             await leverTilTelefon(row, telefon, text, sendt, 1);
           } catch {
             console.error("push", "db");
