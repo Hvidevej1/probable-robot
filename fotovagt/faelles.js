@@ -17,7 +17,7 @@ export const KATEGORI_IKON = {
   Brand: '🔥', Trafik: '🚗', Politi: '🚓', Redning: '🛟', Miljø: '☣️', Vejr: '🌧️', Forsyning: '🔧', Andet: '📍',
 };
 // Ikonet for en hændelse: kategorien, men lægehelikopter får en helikopter og indsatsleder-opgaver (ISL) en brandmand
-export const ikonFor = h => /helikopter/i.test(h?.titel || '') ? '🚁'
+export const ikonFor = h => /helikopter/i.test(h?.titel || '') ? '<span class="emoji-hems">🚁</span>'
   : erTog(h) ? '🚆'
   : /^\s*(?:ISL\b|indsatsleder)/i.test(h?.titel || '') ? '🧑‍🚒' : (KATEGORI_IKON[h?.kategori] || '📍');
 // Togmeldinger (DSB, Banedanmark, Arriva, letbane …) – samme regel som er_tog() i databasen
