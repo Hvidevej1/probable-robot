@@ -479,18 +479,19 @@ webpush.sendNotification = async (_sub, payload) => {
 await app.jobs();
 await klarTilIgen();
 await app.jobs();
-const paamindelseId = (await pool.query("select id from public.paamindelser")).rows[0].id;
-const dag = (await pool.query("select to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0].dag;
+const foersteSend = (await pool.query("select id, sendt, to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0];
+const paamindelseId = foersteSend.id;
+const dag = foersteSend.dag;
 assert.equal(tags.length, 2);
-assert.equal(tags[0], `paamindelse-${paamindelseId}-${dag}`, "tag indeholder afsendelsesdatoen");
+assert.equal(tags[0], `paamindelse-${paamindelseId}-${dag}-${new Date(foersteSend.sendt).getTime()}`, "tag indeholder afsendelsesdatoen");
 assert.equal(tags[1], tags[0], "gentagelse samme dag bruger samme tag");
 await pool.query("update public.paamindelser set sendt = date_trunc('milliseconds', sendt) - interval '1 day' + interval '123 microseconds'");
 webpush.sendNotification = async (_sub, payload) => { tags.push(JSON.parse(payload).tag); };
 await app.jobs();
 assert.equal(tags.length, 3, "næste dag sendes stadig");
-const dag2 = (await pool.query("select to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0].dag;
-assert.equal(tags[2], `paamindelse-${paamindelseId}-${dag2}`, "ny afsendelse får dagens dato i tagget");
-assert.match(tags[0], /-\d{4}-\d{2}-\d{2}$/, "tagget slutter med afsendelsesdatoen");
+const naeste = (await pool.query("select sendt, to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0];
+assert.equal(tags[2], `paamindelse-${paamindelseId}-${naeste.dag}-${new Date(naeste.sendt).getTime()}`, "ny afsendelse får dagens dato i tagget");
+assert.match(tags[0], /-\d{4}-\d{2}-\d{2}-\d+$/, "tagget har afsendelsesdato og tidspunkt");
 const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 assert.match(sw, /startsWith\('paamindelse-'\)/, "sw.js genkender påmindelser");
 assert.match(sw, /renotify:\s*!paamindelse/, "påmindelser bruger renotify false");
@@ -608,6 +609,31 @@ webpush.sendNotification = (sub) => { kald.push(sub.endpoint); return new Promis
 }
 assert.equal(kald.length, 1, "ét forsøg");
 assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", "timeout prøves igen");
+await klarTilIgen();
+{
+  const start = Date.now();
+  await app.jobs();
+  assert.ok(Date.now() - start < 15000, "gentagelsen venter ikke for evigt");
+}
+assert.equal(kald.length, 1, "hængende kald sendes ikke igen");
+
+// Lykkes det første kald efter tidsgrænsen, sendes beskeden ikke igen.
+await nyPaamindelse();
+kald = [];
+let slipSendt;
+webpush.sendNotification = (sub) => {
+  kald.push(sub.endpoint);
+  return new Promise((resolve) => { slipSendt = resolve; });
+};
+await app.jobs();
+assert.equal(kald.length, 1, "første forsøg startede");
+slipSendt();
+await new Promise((resolve) => setTimeout(resolve, 50));
+await klarTilIgen();
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+assert.equal(kald.length, 1, "sent svar sender ikke igen");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", "sent svar gemmes som sendt");
 
 // Lang liste holdes under 4.000 bytes og sluttes med "og N mere".
 await nyPaamindelse();
@@ -624,12 +650,14 @@ let nyttelast = "";
 webpush.sendNotification = async (_sub, payload) => { nyttelast = payload; };
 await app.jobs();
 assert.ok(Buffer.byteLength(nyttelast) < 4000, "beskeden er under 4.000 bytes");
+assert.ok(Buffer.byteLength(nyttelast) + 103 < 4000, "den krypterede besked er under 4.000 bytes");
 assert.match(JSON.parse(nyttelast).body, /og \d+ mere/, "listen er forkortet");
 
 // Flyttes tiden samme dag efter afsendelse, kommer en besked på det nye tidspunkt.
 await nyPaamindelse();
 kald = [];
-webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+const flytTags = [];
+webpush.sendNotification = async (sub, payload) => { kald.push(sub.endpoint); flytTags.push(JSON.parse(payload).tag); };
 await app.jobs();
 assert.equal(kald.length, 1, "første tidspunkt sender");
 {
@@ -643,6 +671,22 @@ assert.equal(kald.length, 1, "første tidspunkt sender");
 }
 await app.jobs();
 assert.equal(kald.length, 2, "nyt tidspunkt sender igen");
+assert.notEqual(flytTags[1], flytTags[0], "nyt tidspunkt får et nyt mærke");
+
+// Flyttes tiden mens afsendelsen kører, får de næste telefoner ikke den gamle besked.
+await nyPaamindelse();
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) {
+    await pool.query(`update public.paamindelser set tid = greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), sendt = null`);
+  }
+};
+await app.jobs();
+assert.equal(kald.length, 1, "kun den første telefon får den gamle besked");
+await app.jobs();
+assert.equal(kald.length, 3, "det nye tidspunkt sender til begge telefoner");
 
 await pool.end();
 console.log("db ok");

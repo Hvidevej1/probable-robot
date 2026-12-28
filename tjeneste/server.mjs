@@ -551,10 +551,18 @@ export function createApp(pool, secret) {
           // Nyt tidspunkt samme dag skal kunne sende igen. Ellers bliver den gamle "sendt" stående.
           `update public.paamindelser set slags = $2, tekst = $3, tid = $4, start_dato = $5, hver = $6, aktiv = $7, med_ids = $8, produkt_ids = $9,
              sendt = case when tid is distinct from $4::time then null else sendt end
-           where id = $1 and user_id = $10`,
+           where id = $1 and user_id = $10
+           returning sendt`,
           [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id],
         );
         if (!result.rowCount) return json(res, 404, { error: "Ikke fundet." });
+        if (result.rows[0].sendt == null) {
+          await pool.query(
+            `update app.push_levering set status = 'stop', aendret = now()
+             where paamindelse_id = $1 and status in ('klar', 'sender', 'igen')`,
+            [body.id],
+          );
+        }
       } else {
         await pool.query(
           `insert into public.paamindelser (user_id, slags, tekst, tid, start_dato, hver, aktiv, med_ids, produkt_ids)
@@ -625,46 +633,75 @@ export function createApp(pool, secret) {
     return /p256dh|auth key|subscription must have/i.test(String(error && error.message || ""));
   }
 
+  // Krypten lægger 103 bytes til. Hele beskeden skal blive under 4.000 bytes.
+  const PUSH_KLAR_BYTES = 4000 - 103;
+
+  function pushBytes(body, tag) {
+    return Buffer.byteLength(JSON.stringify({ title: "Vores medicin", body, tag }));
+  }
+
   // Hele beskeden skal være under 4.000 bytes. Lange lister sluttes med "og N mere".
   function kortPushTekst(row, names) {
-    const tag = "paamindelse-" + (row.id || "") + "-0000-00-00";
+    const tag = "paamindelse-" + (row.id || "") + "-0000-00-00-0000000000000";
     const liste = names || [];
     for (let n = liste.length; n >= 0; n--) {
       let body = reminderBody(row, liste.slice(0, n));
       const rest = liste.length - n;
       if (rest) body += " og " + rest + " mere";
-      if (Buffer.byteLength(JSON.stringify({ title: "Vores medicin", body, tag })) < 4000) return body;
+      if (pushBytes(body, tag) < PUSH_KLAR_BYTES) return body;
     }
     let body = reminderBody(row, []);
-    while (body && Buffer.byteLength(JSON.stringify({ title: "Vores medicin", body, tag })) >= 4000) body = body.slice(0, -1);
+    while (body && pushBytes(body, tag) >= PUSH_KLAR_BYTES) body = body.slice(0, -1);
     return body;
   }
 
   function paamindelseTag(id, sendt) {
-    const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Copenhagen" }).format(new Date(sendt));
-    return "paamindelse-" + id + "-" + dag;
+    const naar = new Date(sendt);
+    const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Copenhagen" }).format(naar);
+    // Nyt tidspunkt samme dag får et nyt mærke, så beskeden ikke erstatter den gamle uden lyd.
+    return "paamindelse-" + id + "-" + dag + "-" + naar.getTime();
   }
 
-  async function sendBesked(row, text, tag, ttl) {
-    const options = { timeout: PUSH_TIMEOUT_MS };
-    if (ttl != null) options.TTL = ttl;
-    let body = String(text || "");
-    while (body && Buffer.byteLength(JSON.stringify({ title: "Vores medicin", body, tag })) >= 4000) body = body.slice(0, -1);
-    // Én samlet grænse, også hvis push-serveren lukker midt i svaret og bibliotekets timeout ikke udløses.
+  const undervejs = new Map();
+
+  async function ventPaaSend(send) {
     let timer;
     try {
       await Promise.race([
-        webpush.sendNotification(
-          { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
-          JSON.stringify({ title: "Vores medicin", body, tag }),
-          options,
-        ),
+        send,
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })), PUSH_TIMEOUT_MS);
         }),
       ]);
     } finally {
       clearTimeout(timer);
+    }
+  }
+
+  async function sendBesked(row, text, tag, ttl, noegle) {
+    const options = { timeout: PUSH_TIMEOUT_MS };
+    if (ttl != null) options.TTL = ttl;
+    let body = String(text || "");
+    while (body && pushBytes(body, tag) >= PUSH_KLAR_BYTES) body = body.slice(0, -1);
+    // Én samlet grænse, også hvis push-serveren lukker midt i svaret og bibliotekets timeout ikke udløses.
+    const send = webpush.sendNotification(
+      { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
+      JSON.stringify({ title: "Vores medicin", body, tag }),
+      options,
+    );
+    send.catch(() => {});
+    try {
+      await ventPaaSend(send);
+    } catch (error) {
+      if (error && error.code === "ETIMEDOUT" && noegle) {
+        // Kaldet kan stadig nå frem. Gem det, så næste forsøg ikke sender en ny besked.
+        undervejs.set(noegle, send);
+        send.then(
+          () => { leveret.add(noegle); undervejs.delete(noegle); },
+          () => { undervejs.delete(noegle); },
+        );
+      }
+      throw error;
     }
   }
 
@@ -737,6 +774,17 @@ export function createApp(pool, secret) {
     return sekunderTilbage(rows[0] && rows[0].nu, tid);
   }
 
+  async function afsendelseGaelder(id, sendt, tid) {
+    const { rows } = await pool.query(
+      `select 1 from public.paamindelser
+       where id = $1
+         and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $2::timestamptz)
+         and tid is not distinct from $3::time`,
+      [id, sendt, tid],
+    );
+    return rows.length > 0;
+  }
+
   async function gemLevering(id, endpoint, sendt, forsoeg, status) {
     await pool.query(
       `update app.push_levering set forsoeg = $4, status = $5, aendret = now()
@@ -762,6 +810,29 @@ export function createApp(pool, secret) {
         await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
         return;
       }
+      if (undervejs.has(noegle)) {
+        try {
+          await ventPaaSend(undervejs.get(noegle));
+          leveret.add(noegle);
+          undervejs.delete(noegle);
+          await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
+          return;
+        } catch {
+          if (leveret.has(noegle)) {
+            await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
+            return;
+          }
+          if (undervejs.has(noegle)) {
+            // Det første kald kan stadig nå frem. Send ikke en ny besked imens.
+            await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "igen");
+            return;
+          }
+        }
+      }
+      if (!await afsendelseGaelder(paamindelse.id, sendt, paamindelse.tid)) {
+        await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
+        return;
+      }
       if (!pushEndpoint(telefon.endpoint)) {
         await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [telefon.endpoint]);
         await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
@@ -778,7 +849,7 @@ export function createApp(pool, secret) {
           await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
           return;
         }
-        await sendBesked(telefon, text, paamindelseTag(paamindelse.id, sendt), ttl);
+        await sendBesked(telefon, text, paamindelseTag(paamindelse.id, sendt), ttl, noegle);
         afsendt = true;
         leveret.add(noegle);
         await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
@@ -965,6 +1036,16 @@ export function createApp(pool, secret) {
         if (!sendt) continue;
         for (const telefon of egne) {
           try {
+            if (!await afsendelseGaelder(row.id, sendt, row.tid)) {
+              await pool.query(
+                `update app.push_levering set status = 'stop', aendret = now()
+                 where paamindelse_id = $1
+                   and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $2::timestamptz)
+                   and status in ('klar', 'sender', 'igen')`,
+                [row.id, sendt],
+              );
+              break;
+            }
             const taget = await pool.query(
               `update app.push_levering set forsoeg = 1, status = 'sender', aendret = now()
                where paamindelse_id = $1 and endpoint = $2
