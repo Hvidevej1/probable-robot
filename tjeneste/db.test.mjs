@@ -77,7 +77,7 @@ await pool.query(`
   create table public.paamindelser (id uuid primary key default gen_random_uuid(), user_id uuid, slags text default 'medicin', tekst text, tid time,
     start_dato date, hver int default 1, aktiv boolean default true, sendt timestamptz, med_ids text[] default '{}', produkt_ids text[] default '{}');
   ${sql.slice(start, sql.indexOf("$$;", start) + 3)}
-  insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', 'p', 'a', email, id from auth.users;
+  insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users;
   -- Tidspunktet er altid mindst et minut gammelt i dag, medmindre testen køres i døgnets første minut.
   insert into public.paamindelser (user_id, tid, start_dato)
     select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10 from auth.users;`);
@@ -96,7 +96,7 @@ async function nyPaamindelse() {
   await pool.query("delete from app.push_levering");
   await pool.query("delete from public.push_subscriptions");
   await pool.query("delete from public.paamindelser");
-  await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', 'p', 'a', email, id from auth.users`);
+  await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
   await pool.query(`insert into public.paamindelser (user_id, tid, start_dato)
     select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10 from auth.users`);
 }
@@ -128,7 +128,7 @@ assert.equal(kald.length, 2, "første forsøg fejler, andet lykkes");
 
 // To telefoner: kun den, der fejlede, prøves igen.
 await nyPaamindelse();
-await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', 'p', 'a', email, id from auth.users`);
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
 kald = [];
 const fejlet = new Set();
 webpush.sendNotification = async (sub) => {
@@ -562,6 +562,87 @@ assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0]
 assert.equal((await pool.query("select 1 as ok")).rows[0].ok, 1, "puljen virker efter den tabte forbindelse");
 await app.jobs();
 assert.equal(kald.length, 1, "næste kørsel sender påmindelsen");
+
+// Sendt, men status kan ikke gemmes: beskeden kommer ikke igen efter 6 minutter.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+{
+  const origQuery = pool.query.bind(pool);
+  pool.query = (sql, params, done) => {
+    const fail = /set forsoeg/.test(String(sql)) && params && params[4] === "ok";
+    if (typeof done === "function") {
+      if (fail) { done(Object.assign(new Error("db"), { code: "XX000" })); return; }
+      return origQuery(sql, params, done);
+    }
+    if (fail) return Promise.reject(Object.assign(new Error("db"), { code: "XX000" }));
+    return origQuery(sql, params);
+  };
+  try { await app.jobs(); } finally { pool.query = origQuery; }
+}
+assert.equal(kald.length, 1, "beskeden blev sendt");
+await klarTilIgen();
+await app.jobs();
+assert.equal(kald.length, 1, "gemt fejl sender ikke igen");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", "status gemmes ved næste forsøg");
+
+// Ugyldige nøgler er en fast fejl og prøves ikke igen.
+await nyPaamindelse();
+await pool.query("update public.push_subscriptions set p256dh = 'p', auth = 'a'");
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+await klarTilIgen();
+await app.jobs();
+assert.equal(kald.length, 0, "ugyldige nøgler sendes ikke");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "stop", "ugyldige nøgler stoppes");
+
+// Et hængende kald stopper inden for den samlede grænse.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = (sub) => { kald.push(sub.endpoint); return new Promise(() => {}); };
+{
+  const start = Date.now();
+  await app.jobs();
+  assert.ok(Date.now() - start < 15000, "afsendelsen stopper");
+}
+assert.equal(kald.length, 1, "ét forsøg");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", "timeout prøves igen");
+
+// Lang liste holdes under 4.000 bytes og sluttes med "og N mere".
+await nyPaamindelse();
+await pool.query(`create table if not exists public.products (id text primary key, name text, strength text)`);
+await pool.query("delete from public.products");
+const produktIds = [];
+for (let i = 0; i < 40; i++) {
+  const id = "p" + i;
+  produktIds.push(id);
+  await pool.query("insert into public.products (id, name, strength) values ($1, $2, $3)", [id, "Medicin " + i + " " + "x".repeat(140), "10 mg"]);
+}
+await pool.query("update public.paamindelser set produkt_ids = $1", [produktIds]);
+let nyttelast = "";
+webpush.sendNotification = async (_sub, payload) => { nyttelast = payload; };
+await app.jobs();
+assert.ok(Buffer.byteLength(nyttelast) < 4000, "beskeden er under 4.000 bytes");
+assert.match(JSON.parse(nyttelast).body, /og \d+ mere/, "listen er forkortet");
+
+// Flyttes tiden samme dag efter afsendelse, kommer en besked på det nye tidspunkt.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+assert.equal(kald.length, 1, "første tidspunkt sender");
+{
+  const row = (await pool.query("select id, tid::text as tid, start_dato::text as start_dato from public.paamindelser")).rows[0];
+  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), 'HH24:MI') as tid`)).rows[0].tid;
+  const gemt = await call("/api/reminders", {
+    id: row.id, tid: nyTid, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  assert.equal(gemt.status, 200, "nyt tidspunkt gemmes");
+  assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, null, "sendt nulstilles når tiden flyttes");
+}
+await app.jobs();
+assert.equal(kald.length, 2, "nyt tidspunkt sender igen");
 
 await pool.end();
 console.log("db ok");

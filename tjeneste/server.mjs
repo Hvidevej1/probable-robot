@@ -548,7 +548,9 @@ export function createApp(pool, secret) {
       if (body.id) {
         if (!safeUuid(body.id)) return json(res, 400, { error: "Afvist." });
         const result = await pool.query(
-          `update public.paamindelser set slags = $2, tekst = $3, tid = $4, start_dato = $5, hver = $6, aktiv = $7, med_ids = $8, produkt_ids = $9
+          // Nyt tidspunkt samme dag skal kunne sende igen. Ellers bliver den gamle "sendt" stående.
+          `update public.paamindelser set slags = $2, tekst = $3, tid = $4, start_dato = $5, hver = $6, aktiv = $7, med_ids = $8, produkt_ids = $9,
+             sendt = case when tid is distinct from $4::time then null else sendt end
            where id = $1 and user_id = $10`,
           [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id],
         );
@@ -609,6 +611,35 @@ export function createApp(pool, secret) {
     return status === 408 || status === 429 || (status >= 500 && status <= 599);
   }
 
+  function pushNoeglerOk(row) {
+    try {
+      const p256dh = Buffer.from(String(row.p256dh || ""), "base64url");
+      const auth = Buffer.from(String(row.auth || ""), "base64url");
+      return p256dh.length === 65 && auth.length >= 16;
+    } catch {
+      return false;
+    }
+  }
+
+  function pushUgyldigNoegle(error) {
+    return /p256dh|auth key|subscription must have/i.test(String(error && error.message || ""));
+  }
+
+  // Hele beskeden skal være under 4.000 bytes. Lange lister sluttes med "og N mere".
+  function kortPushTekst(row, names) {
+    const tag = "paamindelse-" + (row.id || "") + "-0000-00-00";
+    const liste = names || [];
+    for (let n = liste.length; n >= 0; n--) {
+      let body = reminderBody(row, liste.slice(0, n));
+      const rest = liste.length - n;
+      if (rest) body += " og " + rest + " mere";
+      if (Buffer.byteLength(JSON.stringify({ title: "Vores medicin", body, tag })) < 4000) return body;
+    }
+    let body = reminderBody(row, []);
+    while (body && Buffer.byteLength(JSON.stringify({ title: "Vores medicin", body, tag })) >= 4000) body = body.slice(0, -1);
+    return body;
+  }
+
   function paamindelseTag(id, sendt) {
     const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Copenhagen" }).format(new Date(sendt));
     return "paamindelse-" + id + "-" + dag;
@@ -617,11 +648,24 @@ export function createApp(pool, secret) {
   async function sendBesked(row, text, tag, ttl) {
     const options = { timeout: PUSH_TIMEOUT_MS };
     if (ttl != null) options.TTL = ttl;
-    await webpush.sendNotification(
-      { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
-      JSON.stringify({ title: "Vores medicin", body: text, tag }),
-      options,
-    );
+    let body = String(text || "");
+    while (body && Buffer.byteLength(JSON.stringify({ title: "Vores medicin", body, tag })) >= 4000) body = body.slice(0, -1);
+    // Én samlet grænse, også hvis push-serveren lukker midt i svaret og bibliotekets timeout ikke udløses.
+    let timer;
+    try {
+      await Promise.race([
+        webpush.sendNotification(
+          { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
+          JSON.stringify({ title: "Vores medicin", body, tag }),
+          options,
+        ),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })), PUSH_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function sendTo(users, text, tag) {
@@ -665,7 +709,12 @@ export function createApp(pool, secret) {
       const products = await pool.query(`select name, strength from public.products where id = any($1::text[])`, [produktIds]);
       names.push(...products.rows.map((item) => [item.name, noPack(item.strength)].filter(Boolean).join(" ")));
     }
-    return reminderBody(row, names);
+    return kortPushTekst(row, names);
+  }
+
+  const leveret = new Set();
+  function leveringNoegle(id, endpoint, sendt) {
+    return id + "\n" + endpoint + "\n" + new Date(sendt).toISOString();
   }
 
   async function indenforVindue(tid) {
@@ -706,9 +755,20 @@ export function createApp(pool, secret) {
 
   async function leverTilTelefon(paamindelse, telefon, text, sendt, forsoeg) {
     let afsendt = false;
+    const noegle = leveringNoegle(paamindelse.id, telefon.endpoint, sendt);
     try {
+      if (leveret.has(noegle)) {
+        // Beskeden er allerede sendt. Gem kun status, så den ikke sendes igen efter 6 minutter.
+        await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
+        return;
+      }
       if (!pushEndpoint(telefon.endpoint)) {
         await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [telefon.endpoint]);
+        await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
+        return;
+      }
+      if (!pushNoeglerOk(telefon)) {
+        console.error("push", "noegle");
         await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
         return;
       }
@@ -720,6 +780,7 @@ export function createApp(pool, secret) {
         }
         await sendBesked(telefon, text, paamindelseTag(paamindelse.id, sendt), ttl);
         afsendt = true;
+        leveret.add(noegle);
         await gemLevering(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
       } catch (error) {
         if (afsendt) {
@@ -727,7 +788,12 @@ export function createApp(pool, secret) {
           await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "ok");
           return;
         }
-        const kode = pushKode(error);
+        const kode = pushUgyldigNoegle(error) ? "noegle" : pushKode(error);
+        if (kode === "noegle") {
+          console.error("push", kode);
+          await gemLeveringSikkert(paamindelse.id, telefon.endpoint, sendt, forsoeg, "stop");
+          return;
+        }
         if (kode === "404" || kode === "410") {
           console.error("push", kode);
           await pool.query(`delete from public.push_subscriptions where endpoint = $1`, [telefon.endpoint]);

@@ -112,7 +112,8 @@ Deno.serve(async (req) => {
       q = p.sendt ? q.eq("sendt", p.sendt) : q.is("sendt", null);
       const { data: claimed } = await q.select("id");
       if (!claimed?.length) continue;
-      sent += await sendTo(db, [p.user_id], await paamindelseText(db, p), "paamindelse-" + p.id);
+      const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Copenhagen" }).format(new Date());
+      sent += await sendTo(db, [p.user_id], await paamindelseText(db, p), "paamindelse-" + p.id + "-" + dag);
     }
     return json({ sent });
   }
