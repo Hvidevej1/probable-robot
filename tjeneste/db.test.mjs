@@ -714,6 +714,57 @@ await app.jobs();
   assert.ok(efter.sendt, "fejlet stop ruller sendt tilbage");
 }
 
+// Tabt forbindelse mens påmindelsen gemmes: processen lever, og puljen virker bagefter.
+{
+  const foer = (await pool.query("select id, tid::text as tid, start_dato::text as start_dato, sendt from public.paamindelser")).rows[0];
+  const killer = new pg.Client({ connectionString: url });
+  await killer.connect();
+  const origConnectGem = pool.connect.bind(pool);
+  let draebtGem = false;
+  pool.connect = (cb) => {
+    const run = async () => {
+      const client = await origConnectGem();
+      const query = client.query.bind(client);
+      client.query = (sql, params, done) => {
+        const efter = async (err, res) => {
+          if (!err && !draebtGem && String(sql).trim().toLowerCase() === "begin") {
+            draebtGem = true;
+            const pid = (await query("select pg_backend_pid() as pid")).rows[0].pid;
+            await killer.query("select pg_terminate_backend($1)", [pid]);
+          }
+          if (typeof done === "function") done(err, res);
+          return res;
+        };
+        if (typeof done === "function") {
+          query(sql, params, (err, res) => { efter(err, res).catch((error) => done(error)); });
+          return;
+        }
+        return query(sql, params).then((res) => efter(null, res), (err) => efter(err));
+      };
+      return client;
+    };
+    if (typeof cb === "function") {
+      run().then((client) => cb(null, client, (err) => client.release(err)), (error) => cb(error));
+      return;
+    }
+    return run();
+  };
+  let gemt;
+  try {
+    gemt = await call("/api/reminders", {
+      id: foer.id, tid: "23:59", start_dato: foer.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+    }, { ip: "2.2.2.2", sid: changed.sid });
+  } finally {
+    pool.connect = origConnectGem;
+    await killer.end();
+  }
+  assert.equal(draebtGem, true, "forbindelsen blev afbrudt mens påmindelsen blev gemt");
+  assert.equal(gemt.status, 500, "gem fejler når forbindelsen er væk");
+  assert.equal((await pool.query("select 1 as ok")).rows[0].ok, 1, "puljen virker efter gem med tabt forbindelse");
+  const efter = (await pool.query("select tid::text as tid, sendt from public.paamindelser")).rows[0];
+  assert.equal(efter.tid, foer.tid, "tabt forbindelse ændrer ikke tidspunktet");
+}
+
 // Afbrudt svar fra push-serveren, både 503 og 201, går gennem den ægte web-push.
 {
   webpush.sendNotification = aegteSend;

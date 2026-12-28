@@ -549,6 +549,12 @@ export function createApp(pool, secret) {
       if (body.id) {
         if (!safeUuid(body.id)) return json(res, 400, { error: "Afvist." });
         const client = await pool.connect();
+        let broken = false;
+        const onError = (error) => {
+          broken = true;
+          console.error("push", error && error.code ? String(error.code) : "db");
+        };
+        client.on("error", onError);
         let result;
         try {
           await client.query("begin");
@@ -569,10 +575,12 @@ export function createApp(pool, secret) {
           }
           await client.query("commit");
         } catch {
-          try { await client.query("rollback"); } catch { /* forbindelsen er væk */ }
+          broken = true;
+          try { await client.query("rollback"); } catch { broken = true; }
           return json(res, 500, { error: "Kunne ikke gemme." });
         } finally {
-          client.release();
+          client.release(broken || undefined);
+          client.removeListener("error", onError);
         }
         if (!result.rowCount) return json(res, 404, { error: "Ikke fundet." });
       } else {
