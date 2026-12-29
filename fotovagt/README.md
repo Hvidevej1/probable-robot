@@ -348,7 +348,7 @@ Bygget efter `fotovagt-forslag/IMPLEMENTERING.md` (trin 2–6). Appens arbejdsga
 ## Version 15.11–15.20 (risiko, sammenlægning, nyheder)
 - **Risikovurdering** (`risiko()` i `faelles.js`): vejr og vind på alle hændelseskort og en sikkerhedsboks i detaljerne for kontor og fotograf: risikoniveau, hvordan hændelsen kan udvikle sig (brand, landbrug, naturbrand, bilbrand, flysikkerhedslanding/standby, højderedning, frigørelse, vand, farlige stoffer) og råd (fx stå vindop for røgen, motorvej, lufthavn).
 - **Sammenlægning** (`supabase/sammenlaeg.sql`): knappen "🔗 Læg sammen" og forslag fra `sammen_forslag()` (point for afstand, tid, adresse, vej, gade, station, kategori, bilbrand og tidligere sammenlægninger). Hver sammenlægning gemmes i `sammenlaegninger`, og "Ikke samme" i `ikke_samme`, så forslagene bliver bedre.
-- **Nyheder** (`supabase/nyhedsfeed.sql`): feeds i `nyhedsfeeds`, artikler i `nyhedsartikler`. `er_112_nyhed()` filtrerer, `nyhed_kobl_auto()` kobler automatisk ved mindst 5 point, `nyhed_kobl()` kobler i hånden. Nye feeds lægges ind i tabellen `nyhedsfeeds`.
+- **Nyheder** (`supabase/nyhedsfeed.sql`): feeds i `nyhedsfeeds`, artikler i `nyhedsartikler`. `er_112_nyhed()` filtrerer, `nyhed_kobl_auto()` kobler automatisk ved mindst 5 point, `nyhed_kobl()` kobler i hånden. Nye feeds lægges ind i tabellen `nyhedsfeeds`. `nyhed_alvor_auto()` (`supabase/nyhed-alvorlig.sql`) opretter selv en hændelse ved grov vold i en dansk by.
 - **Udkald til akuthjælper** står på kontorets ignorér-liste (Pushover → Sprunget over) og oprettes ikke.
 
 ## Version 15.30 (ODIN og vejr fra flere kilder)
