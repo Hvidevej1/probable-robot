@@ -132,6 +132,29 @@ do $$ begin
   perform ses('DOC03', 100, 56.10, 9.40, 1500, 100, 330); perform til(115);
   assert push() = 1, 'næste udkald efter skadestedet';
 
+  -- Signalet hopper på vej fra skadested til hospital: landingen på hospitalet gemmes med push og patienten fra skadestedet
+  perform nulstil();
+  insert into haendelser (id, titel, oprettet, lat, lon) values ('00000000-0000-0000-0000-000000000001', 'Ulykke', test_nu(), 56.10, 9.90);
+  perform ses('DOC03', 1, 55.80, 9.50, 1500, 90, 30); perform ses('DOC03', 7, 56.05, 9.80, 1000, 90, 40); perform ses('DOC03', 12, 56.10, 9.90, 100, 5, 40);
+  perform ses('DOC03', 16, 56.10, 9.90, 100, 0, 40); perform ses('DOC03', 22, 56.11, 9.92, 900, 80, 60); perform ses('DOC03', 24, 56.13, 9.98, 1500, 110, 60);
+  perform ses('DOC03', 33, 56.185, 10.15, 1200, 100, 60); perform ses('DOC03', 34, 56.191, 10.170, null, 0, 60);
+  assert (select sted_type = 'hospital' and hospital like 'Aarhus%' and fra_begivenhed = (select id from heli_begivenheder where sted_type = 'felt' and not anslaaet)
+            from heli_begivenheder where type = 'landet' order by tid desc limit 1), 'hospital efter kort signaltab';
+  assert push(false) = 2 and push() = 0 and (select tekst like '%fløj patienten%' from haendelser), 'push og linje om patienten';
+  truncate haendelser;
+
+  -- Tabt på vej ud, set igen og målt landet på mark 12 min efter: stedet er nu kendt, så landingen gemmes med push
+  perform nulstil();
+  perform ses('DOC03', 5, 56.20, 9.23, 1500, 95, 337); perform ses('DOC03', 14, 56.30, 9.18, 900, 80, 337); perform ses('DOC03', 17, 56.33, 9.16, null, 0, 337);
+  assert push() = 1 and push(false) = 1, 'målt landing kort efter tab';
+
+  -- Første position efter et tab er en langsom indflyvning. Samme hvis helikopteren ikke er set før
+  perform nulstil();
+  perform ses('DOC03', 5, 56.20, 9.23, 1500, 95, 337); perform ses('DOC03', 25, 56.30, 9.18, 500, 35, 337); perform ses('DOC03', 26, 56.30, 9.18, null, 0, 337);
+  assert push(false) = 1, 'langsom indflyvning efter tab';
+  perform nulstil(); perform ses('DOC03', 25, 56.30, 9.18, 500, 35, 337); perform ses('DOC03', 26, 56.30, 9.18, null, 0, 337); perform ses('DOC03', 27, 56.30, 9.18, null, 0, 337);
+  assert push(false) = 1, 'langsom indflyvning uden forhistorie';
+
   -- Langsom start efter et signaltab gemmes som ny start
   perform nulstil();
   perform ses('DOC03', 5, 56.20, 9.23, 1500, 95, 337); perform til(20);
@@ -155,6 +178,7 @@ end $$;
 -- ---------- Filen stopper, hvis funktionerne er ændret af andre ----------
 do $$ begin
   assert pg_get_functiondef('heli_saml()'::regprocedure) like '%pg_advisory_xact_lock%', 'lås';
+  assert not has_function_privilege('anon', 'heli_begivenhed(text,text,text,text,timestamptz,float8,float8,boolean,text)', 'execute'), 'anon må ikke melde landinger';
   assert not has_function_privilege('authenticated', 'heli_vaek_fra_base(heli_begivenheder)', 'execute'), 'adgang';
 end $$;
 \echo 'OK: alle test bestået'

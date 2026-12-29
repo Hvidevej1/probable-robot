@@ -40,6 +40,29 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Knivstikkeri i Gellerupparken', null, 'Aarhus', true),
  ('Knivstikkeri i Anlægget', 'Politiet er til stede i Skive.', 'Skive', true),
  ('Mand fra Malmø skudt i København', null, 'København', true),
+ -- dansk sag, der også nævner udlandet
+ ('Skyderi i København: Mand anholdt i Malmø', null, 'København', true),
+ ('Knivstikkeri i Aarhus - gerningsmand anholdt i Tyskland', null, 'Aarhus', true),
+ ('Knivstikkeri i Frederikssund, politiet i Skåne hjælper', null, 'Frederikssund', true),
+ ('Mand stukket ned', 'Det skete i Odense. En mand er anholdt i Malmø.', 'Odense', true),
+ ('Politiet på jagt efter gerningsmand efter knivstikkeri i Odense', null, 'Odense', true),
+ ('Politi med hund leder efter gerningsmand efter knivstikkeri i Vejle', null, 'Vejle', true),
+ ('Uskyldig mand skudt i København', null, 'København', true),
+ ('Kvinde med hund stukket ned i Vejle', null, 'Vejle', true),
+ ('Mand ramt af skud i Odense', null, 'Odense', true),
+ ('Skud affyret mod lejlighed i Odense', null, 'Odense', true),
+ ('Mand stukket i Odense', null, 'Odense', true),
+ ('Skudepisode i Fredericia', null, 'Fredericia', true),
+ ('Knivstikkeri i Åbenrå', null, 'Aabenraa', true),
+ ('Knivstikkeri i Ålborg', null, 'Aalborg', true),
+ ('Knivstikkeri i Tåstrup', null, 'Taastrup', true),
+ ('Knivstikkeri i Høje-Taastrup', null, 'Taastrup', true),
+ ('Knivstikkeri i Grenå', null, 'Grenaa', true),
+ ('Knivstikkeri i Lyngby', null, 'Kongens Lyngby', true),
+ ('Knivstikkeri i Nykøbing Falster', null, 'Nykøbing F', true),
+ ('Knivstikkeri i Nykøbing Mors', null, 'Nykøbing M', true),
+ ('Knivstikkeri i det centrale Odense', null, 'Odense', true),
+ ('Skive: Mand stukket ned', null, 'Skive', true),
  -- udlandet
  ('To dræbt i skyderi i Stockholm', null, null, false),
  ('Mand i kritisk tilstand efter skyderi i tysk kurbad', null, null, false),
@@ -47,7 +70,16 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Dansk mand dræbt i skyderi i Malmø', 'Familien bor i København.', null, false),
  ('Dansker fra gruppe i Odense skudt i Malmø', null, null, false),
  ('To dræbt i skyderi', 'Det skete i Berlin. Den ene boede i København.', null, false),
+ ('Skyderi i Malmø: Mand fra København anholdt i København', null, null, false),
+ ('Skyderi i Lund', 'Offeret boede i København.', null, false),
+ ('Skyderi i Växjö', 'En dansker fra gruppe i Odense er såret.', null, false),
  -- ikke vold
+ ('Ulven skudt i Oksbøl', null, 'Oksbøl', false),
+ ('Hunde skudt i Skive', null, 'Skive', false),
+ ('Vildsvin skudt ved Padborg', null, 'Padborg', false),
+ ('Krondyr skudt i Skive', null, 'Skive', false),
+ ('Festivalen er skudt af i Skive', null, 'Skive', false),
+ ('Ny dansk film skudt i Svendborg', null, 'Svendborg', false),
  ('Mand dræbt i trafikulykke i Vejle', null, 'Vejle', false),
  ('En person dræbt ved brand i Odense', null, 'Odense', false),
  ('Mand dræbt i voldsom brand i Odense', null, 'Odense', false),
@@ -63,6 +95,15 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Politiet rykkede ud til mulig kniv på Frederiks Allé', 'Natten til mandag i Aarhus', 'Aarhus', false),
  ('17-årig anholdt efter at have skudt efter politiet med bomberør', 'Det skete i Odense', 'Odense', false),
  -- opfølgning, retssager og omtale
+ ('Mand idømt 12 år for drab i Skive', null, 'Skive', false),
+ ('Mand frikendt for drab i Odense', null, 'Odense', false),
+ ('Mand frifundet for skyderi i Odense', null, 'Odense', false),
+ ('Livstid for drab i Vejle', null, 'Vejle', false),
+ ('Mand anklaget for drab i Vejle', null, 'Vejle', false),
+ ('Anklager kræver forvaring for drab i Vejle', null, 'Vejle', false),
+ ('Antallet af knivstikkerier i Aarhus stiger', null, 'Aarhus', false),
+ ('Fakkeltog efter drab i Skive', null, 'Skive', false),
+ ('Visitationszone efter skyderi i Odense', null, 'Odense', false),
  ('16-årig dansk dreng sigtet for drabsforsøg i København', null, 'København', false),
  ('Eksmand har hele tiden nægtet sig skyldig i drab i Give', null, 'Give', false),
  ('Nu fortæller Tullberg om tiden efter knivstikkeri', 'Han var i Herning', 'Herning', false),
@@ -144,6 +185,25 @@ do $$ declare a bigint; b bigint; c bigint; begin
   assert sag_af(hent('En mand dræbt efter volden i Vejle')) is null and i_by('Vejle') = 2, 'annulleret sag';
   update haendelser set oprettet = now() - interval '7 hours' where status = 'annulleret';
   assert sag_af(hent('Knivstikkeri i Vejle')) is not null and i_by('Vejle') = 3, 'ny sag efter 6 timer';
+  perform nulstil();
+
+  -- Den samme nyhed slipper ikke igennem, når den annullerede sag passerer 6 timer
+  a := hent('Knivstikkeri i Ribe'); update haendelser set status = 'annulleret', oprettet = now() - interval '5 hours 55 minutes'; b := hent('Mand stukket ned i Ribe');
+  update haendelser set oprettet = now() - interval '6 hours 5 minutes'; update nyhedsartikler set udgivet = now() - interval '10 minutes' where id = b;
+  perform nyheder_saml(); assert sag_af(b) is null and i_by('Ribe') = 1, 'annulleret passerer 6 timer';
+  perform nulstil();
+
+  -- 112-sag uden voldsord, og nyhed med gade i stedet for by
+  insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Overfald med kniv', 'Skive', 'Politi'), ('112', 'Knivstik', 'Blågårdsgade 5, 2200 København N', 'Politi'), ('112', 'Røveri med vold', 'Randers', 'Politi');
+  assert sag_af(hent('Knivstikkeri i Skive')) = (select id from haendelser where titel = 'Overfald med kniv'), 'overfald med kniv';
+  assert sag_af(hent('Knivstikkeri på Blågårdsgade: To er kørt på hospitalet')) = (select id from haendelser where titel = 'Knivstik'), 'gadenavn';
+  assert sag_af(hent('Knivstikkeri på Nørregade')) is null, 'ukendt gade opretter intet';
+  a := hent('Knivstikkeri i Randers'); assert sag_af(a) <> (select id from haendelser where titel = 'Røveri med vold'), 'røveri sluger ikke knivstikkeri';
+  perform nulstil();
+  -- To byer med samme navn, og en overskrift som er_112_nyhed ikke kender
+  a := hent('Knivstikkeri i Nykøbing Falster'); b := hent('Knivstikkeri i Nykøbing Mors'); assert sag_af(a) <> sag_af(b), 'to gange Nykøbing';
+  assert sag_af(hent('Skudepisode i Fredericia')) is not null, 'skudepisode når frem';
+  a := hent('Skyderi i Odense: Mand anholdt i Malmø'); assert sag_af(a) is not null and push_i('Odense') = 1, 'anholdt i Malmø';
   perform nulstil();
 
   -- Kontoret har fjernet eller afvist nyheden: hverken ny sag eller ny kobling, når nyhederne hentes igen
