@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.86 | **Lægehelikopter:** højst én "signal tabt" pr. flyvning, men altid en ny for et nyt udkald. Ingen push i Tyskland og Sverige, tæt på et akuthospital eller på turen fra et målt skadested. En målt landing kort efter et signaltab gemmes nu. SQL: `helikopter12.sql`. Testen kører mod en kopi af driftens funktioner i `supabase/test/`. |
 | 15.85 | Lægehelikopter: push, når signalet forsvinder på vej væk fra helikopterens hjemmebase ("📡 DOC03: signal tabt ved … på vej mod nordvest; landingsstedet kendes ikke"). Hjemflyvninger giver ingen push. Landinger gemmes ikke længere dobbelt. SQL: `helikopter12.sql`, test: `helikopter12.test.sql`. |
 | 15.84 | Nyheder: en ny nyhed om knivstik, skyderi eller drab i en dansk by opretter selv en hændelse (push som andre nye hændelser). Flere nyheder om samme sag kobles til den samme hændelse. Den vises ikke på døgnrapporten, før kontoret vælger det. SQL: `nyhed-alvorlig.sql`, test: `nyhed-alvorlig.test.sql`. |
 | 15.83 | Kontoret: under 900 px følger Tab kortet, som står øverst. Hændelser-linjen bliver på én linje, så listen ikke hopper, når en hændelse vælges. På telefoner smallere end 380 px går linjen om, så «Seneste døgn» ikke klippes. Filteret har komplette faner for skærmlæsere. Layouttesten finder overløb inde i panelerne, prøver klik og Tab, og kører ved pull request. Testfilen lægges ikke ud på Vercel. |
