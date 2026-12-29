@@ -10,6 +10,7 @@ Versionsnummeret står i `version.json` og vises i appen (login, Min profil og K
 
 | Version | Indhold |
 |---|---|
+| 15.85 | Lægehelikopter: push, når signalet forsvinder på vej væk fra helikopterens hjemmebase ("📡 DOC03: signal tabt ved … på vej mod nordvest; landingsstedet kendes ikke"). Hjemflyvninger giver ingen push. Landinger gemmes ikke længere dobbelt. SQL: `helikopter12.sql`, test: `helikopter12.test.sql`. |
 | 15.84 | Nyheder: en ny nyhed om knivstik, skyderi eller drab i en dansk by opretter selv en hændelse (push som andre nye hændelser). Flere nyheder om samme sag kobles til den samme hændelse. Den vises ikke på døgnrapporten, før kontoret vælger det. SQL: `nyhed-alvorlig.sql`, test: `nyhed-alvorlig.test.sql`. |
 | 15.83 | Kontoret: under 900 px følger Tab kortet, som står øverst. Hændelser-linjen bliver på én linje, så listen ikke hopper, når en hændelse vælges. På telefoner smallere end 380 px går linjen om, så «Seneste døgn» ikke klippes. Filteret har komplette faner for skærmlæsere. Layouttesten finder overløb inde i panelerne, prøver klik og Tab, og kører ved pull request. Testfilen lægges ikke ud på Vercel. |
 | 15.82 | Kontoret: Tab-tasten og skærmlæsere følger nu det, man ser (Hændelser, kort, Fotografer). «Seneste døgn» klippes ikke længere på mellemstore skærme, og Fotografer-panelet er lidt bredere, når en hændelse er valgt. |
