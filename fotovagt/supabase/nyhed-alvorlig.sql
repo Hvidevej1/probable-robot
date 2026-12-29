@@ -1,12 +1,58 @@
--- Fotovagt 15.84: en nyhed om knivstik, skyderi eller drab opretter selv en hændelse.
+-- Fotovagt 15.84, rettet i 15.86: en nyhed om knivstik, skyderi eller drab opretter selv en hændelse.
 -- Baggrund: knivstikkeriet i Skive Anlæg 28/12-2026. DR's nyhed blev hentet kl. 01.51, men blev kun vist i
 -- nyhedslisten. Hændelsen kom først ind kl. 06.15 via 112Meldinger.
--- Kræver: overskriften handler om grov vold, der står en dansk by, og nyheden er højst 6 timer gammel.
--- Findes der allerede en åben voldshændelse i samme by (36 timer), kobles nyheden til den i stedet.
--- En annulleret hændelse om samme sag oprettes ikke igen. En afsluttet sag eller en anden slags sag sluger den ikke.
--- Slå fra igen: se nederst i filen.
+--
+-- Sådan behandles en ny nyhed (nyhed_behandl):
+--  1. Har kontoret selv koblet, fjernet eller afvist nyheden, røres den ikke igen.
+--  2. Handler overskriften ikke om grov vold, kobles den som før (nyhed_kobl_auto).
+--  3. Handler den om grov vold, må den kun kobles til en voldssag i samme by:
+--     en åben sag (36 timer) eller en afsluttet sag, der er oprettet for under 12 timer siden. Det giver ingen ny push.
+--  4. Findes der ingen, oprettes en hændelse, når nyheden er højst 6 timer gammel, stedet er dansk, og overskriften ikke
+--     er en opfølgning. En annulleret voldssag i samme by spærrer i 6 timer.
+-- Kør efter nyhedsfeed.sql og nyhed-handlinger.sql. Kan køres flere gange. Slå fra igen: se nederst i filen.
 
--- Århus og Aarhus er samme by.
+begin;
+
+-- ---------- Handler teksten om vold? ----------
+
+-- Fælles for alle regler herunder, så de ikke kan glide fra hinanden.
+-- Gader som "på Volden" og "Nørre Vold" fjernes, mens der stadig er forskel på store og små bogstaver.
+create or replace function nyhed_voldsord(t text) returns boolean
+language sql immutable set search_path = public as $$
+  select x.t ~ '(knivstik|knivoverfald|knivdrab|knivangreb|skyderi|skudepisode|skuddrab|skudoffer|\mdrab(et)? (på|i|ved|nær)\M|\mdrabsforsøg|\mstukket\M.*(\mned\M|kniv|bryst|hals|mave|ryg|slagsmål)|\mskudt (og|på|ved|af)\M|\mskudt i\M(?! (gang|vejret)\M)|\m(person|personer|mand|mænd|kvinde|kvinder|dreng|pige|[0-9]{1,3}-årig|unge?|to|tre|fire) (er |blev |er blevet |bliver )?skudt\M)'
+      or (x.t ~ '\mdræbt\M' and (
+            -- et voldsord. "voldsom" er ikke vold
+            x.t ~ '(\mkniv|\mskud(t|det)?\M|\mstukket\M|overfald|\mvold(en|elig|eligt|elige|smand|smanden|smandens|smænd|smændene|smændenes)?\M|gerningsm[aæ]nd|\mmyrdet\M|\mmord)'
+            -- eller dræbt i et hjem, når det ikke er en ulykke eller brand
+         or (x.t ~ '(\mfundet dræbt|lejlighed|\mhjem(met)?\M|\mvilla(en)?\M|\mbolig(en)?\M|\mopgang(en)?\M|rækkehus|parcelhus|sommerhus)'
+             and x.t !~ '(ulykke|uheld|påkør|kollision|sammenstød|brand|brænd|\mild(en)?\M|eksplo|drukn|styrt|klemt|væltet|\mramt af\M)')))
+    from (select lower(regexp_replace(regexp_replace(coalesce(t, ''),
+            '\m([Pp]å|[Ii]|[Vv]ed|[Ff]ra|[Nn]ær|[Oo]mkring)\s+Volden\M', ' ', 'g'),
+            '\m(Nørre|Nørr|Øster|Vester|Sønder|Gammel)\s+Vold\M', ' ', 'g')) t) x
+$$;
+
+-- Overskriften er en ny, grov voldshændelse, som må oprette en sag. Kun overskriften afgør emnet.
+create or replace function er_grov_vold(titel text) returns boolean
+language sql immutable set search_path = public as $$
+  select nyhed_voldsord(titel)
+    -- Fyrværkeri, billedsprog og dyr. Hele ord, så "Jægerspris", "jagten" og "hunden" ikke spærrer en rigtig sag
+    and lower(coalesce(titel, '')) !~ '(fyrværkeri|bomberør|kanonslag|raket|skudt i (gang|vejret)|\mhund\M|\mulv\M|\mdyr\M|\mjagt\M|\mjæger(s|en|ens|e|es|ne|nes)?\M)'
+    -- Retssager, gamle sager, baggrund, opfølgning og omtale
+    and lower(coalesce(titel, '')) !~ '(grundlovsforhør|varetægt|\msigtet|\mtiltal|\mdømt|\midømmes|skyldig|drabssag|genoptag|genåbn|uopklaret|dokumentar|årsdag|\mår (siden|efter)|\mi (19|20)\d\d|fortæller|ruster|færre|flere (drab|skyderier)|bandeopgør|uagtsomt|frigiver billeder|\mløsladt|ny bog|\mbog om|\møver\M|øvelse)'
+$$;
+
+-- Er det en voldssag? Bruges på hændelser og på nyheder, der kun må kobles til en voldssag.
+-- Dækker altid det, nyhed_voldsord siger ja til. "stukket af" og fyrværkeri er ikke vold.
+create or replace function nyhed_voldsspor(t text) returns boolean
+language sql immutable set search_path = public as $$
+  select nyhed_voldsord(t)
+      or (lower(coalesce(t, '')) ~ '(\mstukket\M(?! af\M)|\mskudt\M(?! i (gang|vejret)\M)|\mdrab(et|ene|s\w*)?\M)'
+          and lower(coalesce(t, '')) !~ '(fyrværkeri|bomberør|kanonslag|raket)')
+$$;
+
+-- ---------- Hvor er det sket? ----------
+
+-- Århus og Aarhus er samme by
 create or replace function nyhed_by_noegle(navn text) returns text
 language sql immutable set search_path = public as $$
   select case lower(coalesce(navn, '')) when 'århus' then 'aarhus' else lower(navn) end
@@ -24,69 +70,80 @@ language sql stable set search_path = public as $$
    order by position(b.navn in t), length(b.navn) desc limit 1
 $$;
 
--- Overskriften nævner et sted med stort begyndelsesbogstav, som ikke er en dansk by i teksten.
--- Så må byen ikke hentes fra resuméet. "i park" med lille begyndelsesbogstav tæller ikke.
-create or replace function nyhed_titel_andet_sted(titel text) returns boolean
-language sql stable set search_path = public as $$
-  select coalesce(titel, '') ~ '\m([Ii]|[Vv]ed|[Pp]å|[Nn]ær|[Oo]mkring)\s+[A-ZÆØÅ]'
-     and nyhed_by(titel) is null
-$$;
-
--- Er det en ny, grov voldshændelse? Kun overskriften afgør emnet, så en bisætning i resuméet ikke tæller.
--- "dræbt" tæller kun sammen med et voldsord. Trafik og brand opretter ikke en voldshændelse.
-create or replace function er_grov_vold(titel text) returns boolean
+-- Kendte bydele, der ikke er postdistrikter. Vesterbro findes i flere byer og afgøres af resuméet, hvis det kan.
+create or replace function nyhed_bydel(t text, sikker boolean) returns text
 language sql immutable set search_path = public as $$
-  select (
-      lower(coalesce(titel, '')) ~ '(knivstik|knivoverfald|knivdrab|\mstukket\M.*(ned|kniv|bryst|hals|mave|ryg|slagsmål)|skyderi|skudepisode|skuddrab|\m(person|mand|kvinde|dreng|pige|[0-9]{1,3}-årig) (er |blev |er blevet )?skudt\M|\mskudt (og|i) |\mdrab(et)? (på|i)\M|\mdrabsforsøg)'
-      or (
-        lower(coalesce(titel, '')) ~ '\mdræbt\M'
-        and (
-          lower(coalesce(titel, '')) ~ '(kniv|skyderi|skudepisode|\mskudt?\M|stukket|\mdrab|\mvold\M|\mvold(elig|eligt|elige)\M|\mvoldsmand(en|ens)?\M|\mvoldsmænd(ene|enes)?\M|overfald)'
-          or (lower(coalesce(titel, '')) ~ '\m(efter|af|grov) volden\M' and lower(coalesce(titel, '')) !~ '\m(på|i|ved|fra) volden\M')
-        )
-      )
-    )
-    -- Fyrværkeri, billedsprog og dyr. Hele ord, så "Jægerspris", "jagten" og "hunden" ikke spærrer en rigtig sag.
-    and lower(coalesce(titel, '')) !~ '(fyrværkeri|bomberør|kanonslag|raket|skudt i (gang|vejret)|\mhund\M|\mulv\M|\mdyr\M|\mjagt\M|\mjæger(s|en|ens|e|es|ne|nes)?\M)'
-    -- Retssager, gamle sager, baggrund, opfølgning og omtale
-    and lower(coalesce(titel, '')) !~ '(grundlovsforhør|varetægt|\msigtet|\mtiltal|\mdømt|\midømmes|skyldig|drabssag|genoptag|genåbn|uopklaret|dokumentar|årsdag|\mår (siden|efter)|\mi (19|20)\d\d|fortæller|ruster|færre|flere (drab|skyderier)|bandeopgør|uagtsomt|frigiver billeder|\mløsladt|ny bog|\mbog om|\møver\M|øvelse)'
+  select v.by_navn from (values
+      ('Vollsmose', 'Odense', true),
+      ('(Nørrebro|Østerbro|Amager|Amagerbro|Christianshavn|Christiania|Tingbjerg|Mjølnerparken|Sydhavnen|Nordvestkvarteret|Refshaleøen|Islands Brygge)', 'København', true),
+      ('(Gellerup|Gellerupparken|Bispehaven|Toveshøj|Trøjborg|Frederiksbjerg)', 'Aarhus', true),
+      ('Vesterbro', 'København', false)) v(navn, by_navn, er_sikker)
+   where v.er_sikker = sikker
+     and coalesce(t, '') ~ ('\m(I|i|Ved|ved|På|på|Nær|nær|Omkring|omkring)\s+' || v.navn || '\M')
+   limit 1
 $$;
 
+-- Kendte steder i udlandet. "Mand fra Malmø skudt i København" er en dansk sag, så "fra" tæller ikke.
+create or replace function nyhed_udland(t text) returns boolean
+language sql immutable set search_path = public as $$
+  select coalesce(t, '') ~ ('\m([Ii]|[Vv]ed|[Pp]å|[Nn]ær|[Oo]mkring|[Uu]den for)\s+(det |den )?((nord|syd|øst|vest|Nord|Syd|Øst|Vest)(lige )?)?('
+      -- Sverige, Norge, Finland og Tyskland
+      || 'Sverige|[Ss]verige|Malm[øö]|Stockholm|G[øö]teborg|Helsingborg|Landskrona|Uppsala|Sk[åa]ne|[Ss]kåne|[ÖO]rebro|Link[öø]ping|Norrk[öø]ping|V[äæ]ster[åa]s|Kristianstad|Trelleborg|Ystad|Halmstad|Varberg|'
+      || 'Norge|[Nn]orge|Oslo|Bergen|Trondheim|Stavanger|Kristiansand|Finland|Helsinki|Helsingfors|Island|Reykjavik|'
+      || 'Tyskland|[Tt]yskland|Berlin|Hamborg|Hamburg|Flensborg|Kiel|Lübeck|Bremen|Hannover|München|Køln|Frankfurt|Leipzig|Dresden|Slesvig-Holsten|'
+      -- Resten af Europa
+      || 'Europa|Holland|Nederlandene|Amsterdam|Rotterdam|Belgien|Bruxelles|Antwerpen|Luxembourg|Frankrig|Paris|Marseille|Lyon|Nice|Storbritannien|England|Skotland|Wales|London|Manchester|Liverpool|Birmingham|Irland|Dublin|'
+      || 'Spanien|Madrid|Barcelona|Mallorca|Malaga|Portugal|Lissabon|Italien|Rom|Milano|Napoli|Schweiz|Zürich|Østrig|Wien|Graz|Polen|Warszawa|Tjekkiet|Prag|Slovakiet|Ungarn|Budapest|Rumænien|Bulgarien|Grækenland|Athen|Tyrkiet|Istanbul|'
+      || 'Serbien|Beograd|Kroatien|Bosnien|Kosovo|Montenegro|Albanien|Estland|Letland|Litauen|Ukraine|Kyiv|Rusland|Moskva|Belarus|'
+      -- Resten af verden
+      || 'USA|New York|Chicago|Texas|Florida|Californien|Los Angeles|Washington|Minneapolis|Canada|Mexico|Brasilien|Argentina|Colombia|Peru|Ecuador|Haiti|Israel|Gaza|Jerusalem|Vestbredden|Libanon|Syrien|Irak|Iran|Afghanistan|Pakistan|Indien|Kina|Japan|Thailand|Filippinerne|'
+      || 'Australien|Sydney|New Zealand|Egypten|Marokko|Tunesien|Nigeria|Kenya|Somalia|Sudan|Sydafrika|Congo|Grønland|Nuuk|Færøerne)\M')
+      or lower(coalesce(t, '')) ~ '(\mudlandet\M|\mi (en |et )?(svensk|norsk|tysk|fransk|engelsk|britisk|skotsk|irsk|amerikansk|canadisk|spansk|italiensk|polsk|hollandsk|belgisk|finsk|russisk|ukrainsk|tyrkisk|australsk)e?t?\M)'
+$$;
+
+-- Den danske by, sagen skal ligge i. null = udlandet eller ukendt sted.
+create or replace function nyhed_sted(titel text, resume text) returns text
+language sql stable set search_path = public as $$
+  select case
+    when nyhed_udland(titel) then null
+    when nyhed_by(titel) is not null then nyhed_by(titel)
+    when nyhed_bydel(titel, true) is not null then nyhed_bydel(titel, true)
+    when nyhed_udland(resume) then null
+    else coalesce(nyhed_by(coalesce(resume, '')), nyhed_bydel(resume, true), nyhed_bydel(titel, false), nyhed_bydel(resume, false)) end
+$$;
+
+-- ---------- Kobl eller opret ----------
+
+-- Returnerer hændelsen, eller null når nyheden kun skal stå i nyhedslisten.
 create or replace function nyhed_alvor_auto(a_id bigint) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare a nyhedsartikler; hid uuid; by_navn text; ny boolean := false; by_re text;
+declare a nyhedsartikler; hid uuid; by_navn text; by_re text; tid timestamptz; ny boolean := false;
 begin
   select * into a from nyhedsartikler where id = a_id;
-  if a.id is null or a.haendelse_id is not null or a.koblet is not null then return a.haendelse_id; end if;
-  if not er_grov_vold(a.titel) or coalesce(a.udgivet, a.hentet) < now() - interval '6 hours' then return null; end if;
-  by_navn := nyhed_by(a.titel);
-  if by_navn is null and not nyhed_titel_andet_sted(a.titel) then
-    by_navn := nyhed_by(coalesce(a.resume, ''));
-  end if;
-  if by_navn is null then return null; end if;   -- udland, andet sted i overskriften, eller ukendt sted
-  by_re := case when nyhed_by_noegle(by_navn) = 'aarhus' then '(aarhus|århus)'
-                else regexp_replace(by_navn, '([.()*+?\[\]\\^$|])', '\\\1', 'g') end;
+  if a.id is null or a.haendelse_id is not null or a.koblet is not null or a.koblet_af is not null then return a.haendelse_id; end if;
+  if not nyhed_voldsspor(a.titel) then return null; end if;
+  by_navn := nyhed_sted(a.titel, a.resume);
+  if by_navn is null then return null; end if;
+  tid := coalesce(a.udgivet, a.hentet);
+  by_re := '\m' || case when by_navn = 'Aarhus' then '(aarhus|århus)'
+                        else regexp_replace(by_navn, '([.()*+?\[\]\\^$|])', '\\\1', 'g') end || '\M';
   perform pg_advisory_xact_lock(hashtext('nyhed_alvor'));
 
-  -- Kun en åben voldssag i samme by. Afsluttet og andre slags sager tæller ikke.
+  -- Samme sag: en åben voldssag i byen, ellers en afsluttet fra de seneste 12 timer (luk_gamle() lukker selv efter en time)
   select h.id into hid from haendelser h
-   where h.status in ('ny', 'taget', 'ankommet') and h.oprettet > now() - interval '36 hours'
-     and nyhed_voldsspor(coalesce(h.titel, '') || ' ' || coalesce(h.tekst, ''))
-     and concat_ws(' ', h.adresse, h.omraade, h.titel) ~* ('\m' || by_re || '\M')
-   order by h.oprettet desc limit 1;
-
-  -- Samme sag er annulleret: opret den ikke igen, og lad ikke nyhed_kobl_auto hænge den på en anden sag.
-  -- Returværdien er kun et signal til nyheder_saml. Nyheden bliver ikke koblet.
-  if hid is null then
-    select h.id into hid from haendelser h
-     where h.status = 'annulleret' and h.oprettet > now() - interval '36 hours'
-       and nyhed_voldsspor(coalesce(h.titel, '') || ' ' || coalesce(h.tekst, ''))
-       and concat_ws(' ', h.adresse, h.omraade, h.titel) ~* ('\m' || by_re || '\M')
-     order by h.oprettet desc limit 1;
-    if hid is not null then return hid; end if;
-  end if;
+   where (h.status in ('ny', 'taget', 'ankommet') and h.oprettet > now() - interval '36 hours'
+          or h.status = 'afsluttet' and h.oprettet > now() - interval '12 hours')
+     and nyhed_voldsspor(concat_ws(E'\n', h.titel, h.tekst))
+     and concat_ws(' ', h.adresse, h.omraade, h.titel) ~* by_re
+   order by (h.status = 'afsluttet'), h.oprettet desc limit 1;
 
   if hid is null then
+    if not er_grov_vold(a.titel) or tid < now() - interval '6 hours' then return null; end if;
+    -- Kontoret har annulleret sagen
+    if exists (select 1 from haendelser h
+                where h.status = 'annulleret' and h.oprettet > now() - interval '6 hours'
+                  and nyhed_voldsspor(concat_ws(E'\n', h.titel, h.tekst))
+                  and concat_ws(' ', h.adresse, h.omraade, h.titel) ~* by_re) then return null; end if;
     ny := true;
     insert into haendelser (kilde, titel, tekst, adresse, kategori, url, app, cirka, status, offentlig)
     values ('nyhed', left(a.titel, 200),
@@ -105,38 +162,33 @@ exception when others then   -- en fejl her må aldrig stoppe hentningen af nyhe
   return null;
 end $$;
 
--- Samme ord, som kan oprette sagen, så en senere nyhed kobles og en annulleret sag ikke oprettes igen.
-create or replace function nyhed_voldsspor(t text) returns boolean
-language sql immutable set search_path = public as $$
-  select coalesce(t, '') ~* '(knivstik|knivoverfald|knivdrab|stukket|skyderi|skudepisode|skuddrab|\mskudt\M|\mdrab)'
-      or (coalesce(t, '') ~* '\mdræbt\M'
-          and (
-            coalesce(t, '') ~* '(\mvold\M|\mvold(elig|eligt|elige)\M|\mvoldsmand(en|ens)?\M|\mvoldsmænd(ene|enes)?\M|\moverfald|kniv|\mskudt\M|stukket)'
-            or (coalesce(t, '') ~* '\m(efter|af|grov) volden\M' and coalesce(t, '') !~* '\m(på|i|ved|fra) volden\M')
-          ))
-$$;
+-- Én indgang for hver nyhed. En voldsnyhed går aldrig videre til nyhed_kobl_auto, for den kan hænge den på et indbrud i samme by.
+create or replace function nyhed_behandl(a_id bigint) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare a nyhedsartikler;
+begin
+  select * into a from nyhedsartikler where id = a_id;
+  if a.id is null or a.haendelse_id is not null or a.koblet is not null or a.koblet_af is not null then return a.haendelse_id; end if;
+  if nyhed_voldsspor(a.titel) then return nyhed_alvor_auto(a_id); end if;
+  return nyhed_kobl_auto(a_id);
+end $$;
 
-revoke execute on function nyhed_by_noegle(text), nyhed_by(text), nyhed_titel_andet_sted(text), er_grov_vold(text), nyhed_voldsspor(text), nyhed_alvor_auto(bigint) from public, anon, authenticated;
+revoke execute on function nyhed_voldsord(text), er_grov_vold(text), nyhed_voldsspor(text), nyhed_by_noegle(text), nyhed_by(text), nyhed_bydel(text, boolean),
+  nyhed_udland(text), nyhed_sted(text, text), nyhed_alvor_auto(bigint), nyhed_behandl(bigint) from public, anon, authenticated;
 
--- Kobl på nyhedshentningen. Voldsalarmen kører først, så nyhed_kobl_auto ikke sluger sagen
--- i en afsluttet hændelse eller i en anden slags sag. Kan køres igen oven på 15.84.
+-- Kobl på nyhedshentningen. Kun kaldene skiftes ud, så kilder, der er lagt til siden (fx Skive Folkeblad), bliver stående.
 do $do$ declare def text; ny text; begin
   def := pg_get_functiondef('public.nyheder_saml()'::regprocedure);
-  ny := def;
-  ny := replace(ny,
-    'if nyt is not null then if nyhed_kobl_auto(nyt) is null then perform nyhed_alvor_auto(nyt); end if;',
-    'if nyt is not null then if nyhed_alvor_auto(nyt) is null then perform nyhed_kobl_auto(nyt); end if;');
-  ny := replace(ny,
-    'if nyt is not null then perform nyhed_kobl_auto(nyt);',
-    'if nyt is not null then if nyhed_alvor_auto(nyt) is null then perform nyhed_kobl_auto(nyt); end if;');
-  ny := replace(ny,
-    'perform nyhed_kobl_auto(id) from nyhedsartikler where haendelse_id is null and hentet > now() - interval ''3 hours'';',
-    'perform case when nyhed_alvor_auto(id) is null then nyhed_kobl_auto(id) end from nyhedsartikler where haendelse_id is null and hentet > now() - interval ''3 hours'';');
-  if position('nyhed_alvor_auto(nyt) is null then perform nyhed_kobl_auto(nyt)' in ny) = 0 then
+  ny := replace(def, 'if nyhed_kobl_auto(nyt) is null then perform nyhed_alvor_auto(nyt); end if;', 'perform nyhed_behandl(nyt);');  -- 15.84
+  ny := replace(ny, 'perform nyhed_kobl_auto(nyt);', 'perform nyhed_behandl(nyt);');                                               -- før 15.84
+  ny := replace(ny, 'perform nyhed_kobl_auto(id) from', 'perform nyhed_behandl(id) from');
+  if ny ~ 'nyhed_(kobl|alvor)_auto' or position('nyhed_behandl(nyt)' in ny) = 0 or position('nyhed_behandl(id)' in ny) = 0 then
     raise exception 'nyheder_saml() ser anderledes ud end ventet – intet er ændret';
   end if;
   if ny is distinct from def then execute ny; end if;
 end $do$;
+
+commit;
 
 -- Slå fra igen (de oprettede hændelser bliver liggende):
 --   create or replace function er_grov_vold(titel text) returns boolean language sql immutable as $$ select false $$;

@@ -5,3 +5,4 @@ supabase/functions/**/*.mjs
 *.md
 *.test.mjs
 kontor-layout.test.mjs
+supabase/test

@@ -1,170 +1,205 @@
--- Fotovagt 15.85: push, når en lægehelikopters signal forsvinder på vej VÆK fra dens hjemmebase.
+-- Fotovagt 15.85, rettet i 15.86: push, når en lægehelikopters signal forsvinder på vej VÆK fra dens hjemmebase.
 -- Baggrund: 28/12-2026 forsvandt DOC03 kl. 21.49 ved Karup i 1.775 ft på vej mod knivstikkeriet i Skive.
 -- Anslåede landinger på mark/vej gav aldrig push, så ingen fik besked.
---  1. Den sidste kurs gemmes i grader (mod_kurs).
---  2. heli_klassificer sender push, når heli_vaek_fra_base() siger ja. Teksten findes allerede i push-funktionen:
---     "📡 DOC03: signal tabt ved … på vej mod nordvest; landingsstedet kendes ikke". Der gættes ikke på en by (jf. 15.64).
---  3. heli_saml kører kun én ad gangen, så en landing ikke gemmes to gange og giver to push.
---  4. Ingen push, når et hospital ligger forude, eller positionen er i Göteborg, Helsingborg eller Flensborg.
---     Højst én "signal tabt" pr. flyvning.
+--
+-- Reglen: højst én "signal tabt" pr. flyvning, men altid en ny for et nyt udkald.
+--  * En ny flyvning begynder ved en "lettet", en målt landing, eller når helikopteren har været ved en base.
+--  * Kommer signalet igen i fart eller højde inden for 30 minutter, er det samme flyvning, og der gemmes ingen "lettet".
+--    Efter mere end 30 minutter regnes det for en ny flyvning.
+--  * Ingen push uden for Danmark, mod et akuthospital forude eller på turen fra et målt skadested.
+-- Teksten findes allerede i push-funktionen: "📡 DOC03: signal tabt ved … på vej mod nordvest; landingsstedet kendes ikke".
+-- Der gættes ikke på en by (jf. 15.64).
 -- Kør efter helikopter11.sql. Kan køres flere gange. Slå alarmen fra: se nederst.
 
-alter table heli_begivenheder add column if not exists mod_kurs numeric;
-alter table heli_begivenheder add column if not exists signal_tabt boolean not null default false;
-alter table helikoptere add column if not exists efter_signaltab text;
+begin;
 
--- Selve vurderingen uden "kun én gang", så en senere melding kan se, om flyvningen allerede har fået push.
-create or replace function heli_signal_tabt_kandidat(b heli_begivenheder) returns boolean
-language sql stable set search_path = public as $$
-  select coalesce((
-    select heli_afstand(b.lat, b.lon, h.lat, h.lon) > 5
-       and abs((((degrees(atan2((h.lon - b.lon) * cos(radians(b.lat)), h.lat - b.lat))::numeric - b.mod_kurs) + 540) % 360) - 180) > 45
-      from heli_hjemmebase(b.kaldesignal, b.reg) h limit 1), false)
-    and b.anslaaet and b.mod_base is null and b.mod_kurs is not null and coalesce(b.sidst_kt, 0) >= 60
-    -- Kun Danmark: ikke Tyskland og ikke Sverige
-    and b.lat between 54.55 and 57.9 and b.lon < 15.3
-    and not (b.lon between 12.75 and 14.5 and b.lat > 55.2)
-    -- Sverige vest for Øresund og nord for Gilleleje. Helsingør og Gilleleje ligger syd for 56,25.
-    and not (b.lat >= 56.25 and b.lon >= 12.05)
-    and not (b.lat between 55.90 and 56.20 and b.lon >= 12.68)
-    -- Tyskland ved Flensborg. Padborg, Ærø, Langeland og Lolland ligger uden for feltet.
-    and not (b.lat < 54.80 and b.lon < 10.60)
-    -- Hospital forude: under 15 km og højst 25 grader fra kursen. Så er det en almindelig indflyvning.
-    and not exists (
-      select 1 from hospitaler hp
-       where hp.navn !~* 'privathospital|psykiatri|hospice|tandlæge|plejehjem'
-         and heli_afstand(b.lat, b.lon, hp.lat, hp.lon) < 15
-         and abs((((degrees(atan2((hp.lon - b.lon) * cos(radians(b.lat)), hp.lat - b.lat))::numeric - b.mod_kurs) + 540) % 360) - 180) <= 25
-    )
+alter table heli_begivenheder add column if not exists mod_kurs numeric;
+alter table heli_begivenheder add column if not exists signal_tabt boolean not null default false;   -- gav push som "signal tabt"
+
+-- heli_begivenhed og heli_gem_fly skrives helt om herunder. Er de ændret af andre siden 29/12-2026, stoppes der, så intet går tabt.
+do $do$ declare r record; begin
+  for r in select p.oid::regprocedure navn, p.prosrc from pg_proc p
+            where p.pronamespace = 'public'::regnamespace and p.proname in ('heli_begivenhed', 'heli_gem_fly') loop
+    if md5(r.prosrc) not in ('7fdcf04c79ccce9353192700580d242e', '1029b584b10d788de56752b2ad7bdaab')   -- i drift 29/12-2026
+       and position('Fotovagt 15.86' in r.prosrc) = 0 then
+      raise exception '% er ændret siden 29/12-2026 – intet er ændret. Flet ændringen ind i helikopter12.sql først', r.navn;
+    end if;
+  end loop;
+  if to_regprocedure('public.heli_begivenhed(text,text,text,text,timestamptz,double precision,double precision,boolean,text)') is null
+     or to_regprocedure('public.heli_gem_fly(jsonb,timestamptz,text)') is null then
+    raise exception 'heli_begivenhed eller heli_gem_fly har ikke de ventede parametre – intet er ændret';
+  end if;
+end $do$;
+
+-- ---------- Hvor er helikopteren? ----------
+
+-- Grov ramme om Danmark med farvande (længde, bredde). Grænsen til Tyskland og Øresund er tegnet på ca. 1-2 km.
+create or replace function heli_i_danmark(p_lat float8, p_lon float8) returns boolean
+language sql immutable set search_path = public as $$
+  select coalesce(polygon '((7.8,55.07),(8.42,55.07),(8.50,55.00),(8.55,54.94),(8.63,54.905),(8.85,54.893),(8.98,54.888),(9.10,54.868),(9.20,54.845),(9.30,54.811),(9.36,54.811),(9.39,54.821),(9.415,54.833),(9.44,54.842),(9.50,54.852),(9.55,54.866),(9.585,54.886),(9.61,54.886),(9.63,54.858),(9.75,54.83),(9.95,54.80),(10.20,54.76),(10.45,54.74),(10.70,54.67),(11.00,54.62),(11.35,54.60),(11.60,54.53),(11.95,54.50),(12.30,54.65),(12.62,54.95),(12.75,55.25),(12.72,55.45),(12.85,55.55),(12.83,55.70),(12.70,55.80),(12.63,55.88),(12.62,55.98),(12.65,56.04),(12.60,56.09),(12.35,56.18),(12.10,56.35),(11.90,56.60),(11.85,56.90),(11.45,57.30),(11.25,57.55),(10.95,57.90),(7.8,57.90))'
+         @> point(p_lon, p_lat)
+      or box '((15.35,55.45),(14.55,54.85))' @> point(p_lon, p_lat), false)   -- Bornholm og Christiansø
 $$;
 
--- Markerer flyvningen, når push faktisk skal sendes. En landing, en start eller en melding,
--- der ikke blev til push, spærrer ikke den næste. Rækkefølgen af klassificering betyder ikke noget.
+-- Forskel i grader (0-180) mellem kursen og retningen til et punkt
+create or replace function heli_kursafvigelse(p_lat float8, p_lon float8, til_lat float8, til_lon float8, p_kurs numeric) returns numeric
+language sql immutable set search_path = public as $$
+  select abs((((degrees(atan2((til_lon - p_lon) * cos(radians(p_lat)), til_lat - p_lat))::numeric - p_kurs) + 540) % 360) - 180)
+$$;
+
+-- ---------- Skal "signal tabt" give push? ----------
+
+-- Ser kun på selve positionen: i Danmark, i fart, væk fra hjemmebasen og ikke på vej mod et hospital
+create or replace function heli_signal_tabt_kandidat(b heli_begivenheder) returns boolean
+language sql stable set search_path = public as $$
+  select b.anslaaet and b.mod_base is null and b.mod_kurs is not null and coalesce(b.sidst_kt, 0) >= 60
+    and heli_i_danmark(b.lat, b.lon)
+    and coalesce((select heli_afstand(b.lat, b.lon, h.lat, h.lon) > 5 and heli_kursafvigelse(b.lat, b.lon, h.lat, h.lon, b.mod_kurs) > 45
+                    from heli_hjemmebase(b.kaldesignal, b.reg) h limit 1), false)
+    -- Hospital forude: under 15 km og højst 25 grader fra kursen, eller helt tæt på (2 km). Så er det en almindelig indflyvning.
+    -- Private klinikker, genoptræning og akuthuse tæller ikke, for dertil flyves ikke med patienter
+    and not exists (
+      select 1 from hospitaler hp
+       where hp.navn !~* 'privathospital|psykiatri|hospice|tandlæge|plejehjem|aleris|capio|veneklinik|brørup|rehabilitering|maritime|akuthus|sundhedshus|sundhedscenter|lægehus'
+         and (heli_afstand(b.lat, b.lon, hp.lat, hp.lon) < 2
+              or heli_afstand(b.lat, b.lon, hp.lat, hp.lon) < 15 and heli_kursafvigelse(b.lat, b.lon, hp.lat, hp.lon, b.mod_kurs) <= 25))
+$$;
+
+-- Kaldes af heli_klassificer. Siger den ja, sendes push, og meldingen mærkes, så resten af flyvningen ikke giver flere.
+-- Kun meldinger, der gav push, spærrer. Rækkefølgen, de klassificeres i, betyder ikke noget.
 create or replace function heli_vaek_fra_base(b heli_begivenheder) returns boolean
 language plpgsql volatile set search_path = public as $$
+declare skadested timestamptz;
 begin
-  if not heli_signal_tabt_kandidat(b) then return false; end if;
+  if b.tid <= now() - interval '20 minutes' or not heli_signal_tabt_kandidat(b) then return false; end if;
+  -- Samme flyvning har allerede givet push
   if exists (
     select 1 from heli_begivenheder x
-     where x.id <> b.id and x.signal_tabt
-       and coalesce(x.kaldesignal, x.reg) = coalesce(b.kaldesignal, b.reg)
+     where x.signal_tabt and x.id <> b.id and coalesce(x.kaldesignal, x.reg) = coalesce(b.kaldesignal, b.reg)
+       and x.tid between b.tid - interval '6 hours' and b.tid + interval '6 hours'
        and not exists (
          select 1 from heli_begivenheder m
-          where coalesce(m.kaldesignal, m.reg) = coalesce(b.kaldesignal, b.reg)
-            and m.tid > least(x.tid, b.tid) and m.tid < greatest(x.tid, b.tid)
-            and (m.type = 'lettet' or (m.type = 'landet' and not m.anslaaet))
-       )
-  ) then
-    return false;
-  end if;
+          where coalesce(m.kaldesignal, m.reg) = coalesce(b.kaldesignal, b.reg) and m.id not in (x.id, b.id)
+            and m.tid > least(x.tid, b.tid) and m.tid <= greatest(x.tid, b.tid)   -- "lettet" kan have samme tid som tabet
+            and (m.type = 'lettet' or not m.anslaaet or m.sted_type = 'base' or m.mod_base is not null))
+  ) then return false; end if;
+  -- Første tur efter en målt landing på et skadested går til hospitalet
+  select f.tid into skadested from (
+    select l.tid, l.sted_type, l.anslaaet from heli_begivenheder l
+     where l.type = 'landet' and coalesce(l.kaldesignal, l.reg) = coalesce(b.kaldesignal, b.reg) and l.id <> b.id
+       and l.tid < b.tid and l.tid > b.tid - interval '2 hours'
+       and (not l.anslaaet or l.sted_type in ('base', 'hospital'))
+     order by l.tid desc limit 1) f
+   where f.sted_type = 'felt' and not f.anslaaet;
+  if skadested is not null and (
+    select count(*) from heli_begivenheder s
+     where s.type = 'lettet' and coalesce(s.kaldesignal, s.reg) = coalesce(b.kaldesignal, b.reg) and s.tid > skadested and s.tid <= b.tid) <= 1
+  then return false; end if;
   update heli_begivenheder set signal_tabt = true where id = b.id;
   return true;
 end $$;
-revoke execute on function heli_signal_tabt_kandidat(heli_begivenheder), heli_vaek_fra_base(heli_begivenheder) from public, anon, authenticated;
 
--- Efter et signaltab: kom signalet igen i fart, er det samme flyvning. Kom det igen langsomt, er næste fart en ny start.
-create or replace function heli_signal_igen(p_hex text, p_lav boolean, p_kt numeric) returns boolean
-language plpgsql volatile set search_path = public as $$
-declare tilstand text;
+-- ---------- Gem starter og landinger ----------
+
+create or replace function heli_begivenhed(p_hex text, p_kald text, p_reg text, p_type text, p_tid timestamptz,
+  p_lat float8, p_lon float8, p_anslaaet boolean, p_kilde text default 'adsb.lol') returns void
+language plpgsql security definer set search_path = public as $$
+declare hid uuid;
 begin
-  select efter_signaltab into tilstand from helikoptere where hex = p_hex;
-  if tilstand is null then return false; end if;
-  if p_lav then
-    update helikoptere set efter_signaltab = null where hex = p_hex;
-    return false;
+  -- Samme landing meldt to gange inden for 15 minutter gemmes én gang.
+  -- Fotovagt 15.86: et nyt signaltab er ikke samme landing, når det forrige også var et signaltab, eller helikopteren er lettet imens.
+  if p_type = 'landet' and exists (select 1 from heli_begivenheder b where b.type = 'landet'
+       and (b.kaldesignal = p_kald or (p_reg is not null and b.reg = p_reg))
+       and b.tid between p_tid - interval '15 minutes' and p_tid + interval '15 minutes'
+       and not (coalesce(p_anslaaet, false) and b.tid < p_tid and (b.anslaaet or exists (
+         select 1 from heli_begivenheder s where s.type = 'lettet' and (s.kaldesignal = p_kald or (p_reg is not null and s.reg = p_reg))
+            and s.tid > b.tid and s.tid <= p_tid)))) then return; end if;
+  if p_type = 'landet' then
+    select h.id into hid from haendelser h
+     where h.lat is not null and h.oprettet between p_tid - interval '2 hours' and p_tid + interval '10 minutes'
+       and h.status <> 'annulleret'
+       and sqrt(power((h.lat - p_lat) * 111, 2) + power((h.lon - p_lon) * 111 * cos(radians(p_lat)), 2)) < 5
+     order by (h.titel ~* 'helikopter'), sqrt(power((h.lat - p_lat) * 111, 2) + power((h.lon - p_lon) * 111 * cos(radians(p_lat)), 2)) limit 1;
   end if;
-  if tilstand = 'ukendt' and coalesce(p_kt, 0) >= 60 then
-    update helikoptere set efter_signaltab = 'fortsat' where hex = p_hex;
-    return false;
-  end if;
-  if tilstand in ('ukendt', 'langsom') and coalesce(p_kt, 0) >= 40 then
-    update helikoptere set efter_signaltab = null where hex = p_hex;
-    return true;
-  end if;
-  if tilstand = 'ukendt' then
-    update helikoptere set efter_signaltab = 'langsom' where hex = p_hex;
-  end if;
-  return false;
+  insert into heli_begivenheder (hex, kaldesignal, reg, type, tid, lat, lon, anslaaet, haendelse_id, kilde, sted_req)
+  values (p_hex, p_kald, p_reg, p_type, p_tid, p_lat, p_lon, p_anslaaet, hid, coalesce(p_kilde, 'adsb.lol'),
+    net.http_get('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&addressdetails=1&accept-language=da&lat='
+      || round(p_lat::numeric, 5) || '&lon=' || round(p_lon::numeric, 5),
+      headers := '{"User-Agent":"Fotovagt/15 (supabase database)"}'::jsonb, timeout_milliseconds := 15000));
 end $$;
-revoke execute on function heli_signal_igen(text, boolean, numeric) from public, anon, authenticated;
 
-do $do$ declare f text; g text; d text; begin
+create or replace function heli_gem_fly(a jsonb, p_nu timestamptz, p_kilde text) returns boolean
+language plpgsql security definer set search_path = public as $$
+declare
+  flight text := trim(a->>'flight');
+  gl helikoptere; t timestamptz; lav boolean; hft int; kt numeric; jord boolean; fortsat boolean; i_luft boolean;
+begin
+  -- Missionskald (SHW…) eller tomt kaldesignal: genkend kendt Doc-maskine på hex
+  if coalesce(flight, '') !~ '^(DOC0[0-9]|CHXE5)$' then
+    flight := heli_kendt_kald(a->>'hex');
+    if flight is null then return false; end if;
+  end if;
+  if (a->>'lat') is null or (a->>'lon') is null then return false; end if;
+  if (a->>'lat')::numeric not between 54.4 and 57.9 or (a->>'lon')::numeric not between 7.8 and 15.4 then return false; end if;
+  t := p_nu - make_interval(secs => coalesce((a->>'seen_pos')::numeric, (a->>'seen')::numeric, 0));
+  hft := case when a->>'alt_baro' ~ '^-?\d+$' then (a->>'alt_baro')::int end;
+  kt := (a->>'gs')::numeric; jord := a->>'alt_baro' = 'ground';
+  lav := jord or (coalesce(hft, 0) < 300 and coalesce(kt, 0) < 30);
+  select * into gl from helikoptere where hex = lower(a->>'hex');
+  -- Kun opdatér hvis denne fix er nyere (eller første)
+  if gl.hex is not null and gl.set >= t then
+    return false;
+  end if;
+  -- Fotovagt 15.86: signalet er væk (heli_saml har gemt et signaltab med tiden gl.set) og kommer igen inden for 30 minutter
+  -- i fart eller højde: samme flyvning. Var den på vej mod en base, er det en ny.
+  fortsat := not lav and gl.hex is not null and not gl.luft and t <= gl.set + interval '30 minutes'
+    and (coalesce(kt, 0) >= 60 or coalesce(hft, 0) >= 700)
+    and exists (select 1 from heli_begivenheder e where e.hex = gl.hex and e.type = 'landet' and e.anslaaet and e.tid = gl.set
+                   and e.mod_base is null and e.sted_type is distinct from 'base');
+  -- En langsom start er først i luften ved 40 knob, så den gemmes som "lettet"
+  i_luft := not lav and (coalesce(gl.luft, false) or fortsat or coalesce(kt, 0) >= 40);
+  insert into helikoptere (hex, kaldesignal, reg, type, lat, lon, hoejde_ft, fart_kt, kurs, paa_jorden, set, opdateret, luft)
+  values (lower(a->>'hex'), flight, a->>'r', a->>'t', (a->>'lat')::float8, (a->>'lon')::float8, hft, kt, (a->>'track')::numeric, jord, t, now(), i_luft)
+  on conflict (hex) do update set kaldesignal = excluded.kaldesignal, reg = coalesce(excluded.reg, helikoptere.reg),
+    type = coalesce(excluded.type, helikoptere.type), lat = excluded.lat, lon = excluded.lon, hoejde_ft = excluded.hoejde_ft,
+    fart_kt = excluded.fart_kt, kurs = excluded.kurs, paa_jorden = excluded.paa_jorden, set = excluded.set, opdateret = now(), luft = excluded.luft;
+  insert into heli_spor (hex, kaldesignal, tid, lat, lon, hoejde_ft, fart_kt, paa_jorden)
+  values (lower(a->>'hex'), flight, t, (a->>'lat')::float8, (a->>'lon')::float8, hft, kt, jord) on conflict do nothing;
+  if lav and gl.hex is not null and gl.luft then
+    perform heli_begivenhed(lower(a->>'hex'), flight, coalesce(a->>'r', gl.reg), 'landet', t, (a->>'lat')::float8, (a->>'lon')::float8, false, p_kilde);
+  elsif not lav and not fortsat and coalesce(kt, 0) >= 40 and (gl.hex is null or not gl.luft or gl.set < t - interval '30 minutes') then
+    perform heli_begivenhed(lower(a->>'hex'), flight, coalesce(a->>'r', gl.reg), 'lettet', t, (a->>'lat')::float8, (a->>'lon')::float8, false, p_kilde);
+  end if;
+  return true;
+end $$;
+
+-- Små rettelser i tre funktioner, som ellers ikke røres. Passer et mønster ikke, stoppes alt.
+do $do$ declare f text; g text; begin
   f := pg_get_functiondef('public.heli_saet_mod(bigint, numeric, numeric, integer)'::regprocedure);
   if position('mod_kurs' in f) = 0 then
     g := replace(f, 'set sidst_kt = p_kt, sidst_ft = p_ft,', 'set sidst_kt = p_kt, sidst_ft = p_ft, mod_kurs = p_kurs,');
-    if g = f then raise exception 'heli_saet_mod: mønster ikke fundet'; end if;
+    if g = f then raise exception 'heli_saet_mod: mønster ikke fundet – intet er ændret'; end if;
     execute g;
   end if;
   f := pg_get_functiondef('public.heli_klassificer()'::regprocedure);
   if position('heli_vaek_fra_base' in f) = 0 then
     g := replace(f, $a$and b.kilde in ('adsb.lol', 'adsb.fi', 'FlyItalyADSB') then$a$,
                     $b$and (b.kilde in ('adsb.lol', 'adsb.fi', 'FlyItalyADSB') or heli_vaek_fra_base(b)) then$b$);
-    if g = f then raise exception 'heli_klassificer: mønster ikke fundet'; end if;
+    if g = f then raise exception 'heli_klassificer: mønster ikke fundet – intet er ændret'; end if;
     execute g;
-  end if;
-  -- Samme anslåede tab må ikke skjule et senere tab, når helikopteren har været lettet igen.
-  for d in
-    select pg_get_functiondef(p.oid) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-     where n.nspname = 'public' and p.proname = 'heli_begivenhed'
-  loop
-    if position('anslaaet landing gemmes' in d) = 0 and position('15 minutes' in d) > 0 then
-      g := replace(d, 'then return; end if;',
-        $r$then
-    -- anslaaet landing gemmes, når helikopteren er lettet igen, eller den forrige landing også var anslået
-    if not (coalesce(p_anslaaet, false) and (
-         exists (select 1 from heli_begivenheder t
-                  where t.type = 'lettet' and (t.kaldesignal = p_kald or t.reg = p_reg)
-                    and t.tid > (select max(p.tid) from heli_begivenheder p
-                                  where p.type = 'landet' and (p.kaldesignal = p_kald or p.reg = p_reg)
-                                    and p.tid between p_tid - interval '15 minutes' and p_tid))
-         or exists (select 1 from heli_begivenheder b
-                     where b.type = 'landet' and b.anslaaet and (b.kaldesignal = p_kald or b.reg = p_reg)
-                       and b.tid >= p_tid - interval '15 minutes' and b.tid < p_tid)
-       )) then return; end if;
-  end if;$r$);
-      if g = d then raise exception 'heli_begivenhed: mønster ikke fundet'; end if;
-      execute g;
-    end if;
-  end loop;
-  if to_regprocedure('public.heli_gem_fly(jsonb,timestamptz,text)') is not null then
-    f := pg_get_functiondef('public.heli_gem_fly(jsonb,timestamptz,text)'::regprocedure);
-    if position('efter_signaltab' in f) = 0 then
-      g := replace(f,
-        $g$  if lav and gl.hex is not null and gl.luft then
-    perform heli_begivenhed(lower(a->>'hex'), flight, coalesce(a->>'r', gl.reg), 'landet', t, (a->>'lat')::float8, (a->>'lon')::float8, false, p_kilde);
-  elsif not lav and coalesce(kt, 0) >= 40 and (gl.hex is null or not gl.luft or gl.set < t - interval '30 minutes') then
-    perform heli_begivenhed(lower(a->>'hex'), flight, coalesce(a->>'r', gl.reg), 'lettet', t, (a->>'lat')::float8, (a->>'lon')::float8, false, p_kilde);
-  end if;$g$,
-        $g$  if lav and gl.hex is not null and gl.luft then
-    perform heli_begivenhed(lower(a->>'hex'), flight, coalesce(a->>'r', gl.reg), 'landet', t, (a->>'lat')::float8, (a->>'lon')::float8, false, p_kilde);
-    update helikoptere set efter_signaltab = null where hex = lower(a->>'hex');
-  elsif heli_signal_igen(lower(a->>'hex'), lav, kt) then
-    perform heli_begivenhed(lower(a->>'hex'), flight, coalesce(a->>'r', gl.reg), 'lettet', t, (a->>'lat')::float8, (a->>'lon')::float8, false, p_kilde);
-  elsif gl.efter_signaltab is not null then
-    null;   -- samme flyvning eller start, der endnu ikke er hurtig nok
-  elsif not lav and coalesce(kt, 0) >= 40 and (gl.hex is null or not gl.luft or gl.set < t - interval '30 minutes') then
-    perform heli_begivenhed(lower(a->>'hex'), flight, coalesce(a->>'r', gl.reg), 'lettet', t, (a->>'lat')::float8, (a->>'lon')::float8, false, p_kilde);
-  end if;
-  if lav then update helikoptere set efter_signaltab = null where hex = lower(a->>'hex'); end if;$g$);
-      if g = f then raise exception 'heli_gem_fly: mønster ikke fundet'; end if;
-      execute g;
-    end if;
   end if;
   f := pg_get_functiondef('public.heli_saml()'::regprocedure);
   if position('pg_advisory_xact_lock' in f) = 0 then
     g := regexp_replace(f, '\nbegin\n', E'\nbegin\n  perform pg_advisory_xact_lock(hashtext(''heli_saml''));   -- én ad gangen, ellers gemmes landinger dobbelt\n');
-    if g = f then raise exception 'heli_saml: mønster ikke fundet'; end if;
+    if g = f then raise exception 'heli_saml: mønster ikke fundet – intet er ændret'; end if;
     execute g;
   end if;
-  -- Låsen skrives først. Ellers overskriver den markeringen af signaltab.
-  f := pg_get_functiondef('public.heli_saml()'::regprocedure);
-  if position('efter_signaltab' in f) = 0 then
-    g := replace(f,
-      'update helikoptere set luft = false, paa_jorden = true where hex = gl.hex;',
-      'update helikoptere set luft = false, paa_jorden = true, efter_signaltab = ''ukendt'' where hex = gl.hex;');
-    if g <> f then execute g; end if;
-  end if;
 end $do$;
+
+revoke execute on function heli_i_danmark(float8, float8), heli_kursafvigelse(float8, float8, float8, float8, numeric),
+  heli_signal_tabt_kandidat(heli_begivenheder), heli_vaek_fra_base(heli_begivenheder) from public, anon, authenticated;
+
+commit;
 
 -- Slå alarmen fra igen:
 --   create or replace function heli_vaek_fra_base(b heli_begivenheder) returns boolean language sql stable set search_path = public as $$ select false $$;
