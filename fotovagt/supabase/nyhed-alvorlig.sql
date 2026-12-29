@@ -40,11 +40,11 @@ language sql immutable set search_path = public as $$
       lower(coalesce(titel, '')) ~ '(knivstik|knivoverfald|knivdrab|\mstukket\M.*(ned|kniv|bryst|hals|mave|ryg|slagsmål)|skyderi|skudepisode|skuddrab|\m(person|mand|kvinde|dreng|pige|[0-9]{1,3}-årig) (er |blev |er blevet )?skudt\M|\mskudt (og|i) |\mdrab(et)? (på|i)\M|\mdrabsforsøg)'
       or (
         lower(coalesce(titel, '')) ~ '\mdræbt\M'
-        and lower(coalesce(titel, '')) ~ '(kniv|skyderi|skudepisode|\mskudt?\M|stukket|\mdrab|vold|overfald)'
+        and lower(coalesce(titel, '')) ~ '(kniv|skyderi|skudepisode|\mskudt?\M|stukket|\mdrab|\mvold\M|overfald)'
       )
     )
-    -- Fyrværkeri, billedsprog og dyr. Hele ord, så "jagten" og "hunden" ikke spærrer en rigtig sag.
-    and lower(coalesce(titel, '')) !~ '(fyrværkeri|bomberør|kanonslag|raket|skudt i (gang|vejret)|\mhund\M|\mulv\M|\mdyr\M|\mjagt\M|jæger)'
+    -- Fyrværkeri, billedsprog og dyr. Hele ord, så "Jægerspris", "jagten" og "hunden" ikke spærrer en rigtig sag.
+    and lower(coalesce(titel, '')) !~ '(fyrværkeri|bomberør|kanonslag|raket|skudt i (gang|vejret)|\mhund\M|\mulv\M|\mdyr\M|\mjagt\M|\mjæger(en|e|ne)?\M)'
     -- Retssager, gamle sager, baggrund, opfølgning og omtale
     and lower(coalesce(titel, '')) !~ '(grundlovsforhør|varetægt|\msigtet|\mtiltal|\mdømt|\midømmes|skyldig|drabssag|genoptag|genåbn|uopklaret|dokumentar|årsdag|\mår (siden|efter)|\mi (19|20)\d\d|fortæller|ruster|færre|flere (drab|skyderier)|bandeopgør|uagtsomt|frigiver billeder|\mløsladt|ny bog|\mbog om|\møver\M|øvelse)'
 $$;
@@ -68,18 +68,19 @@ begin
   -- Kun en åben voldssag i samme by. Afsluttet og andre slags sager tæller ikke.
   select h.id into hid from haendelser h
    where h.status in ('ny', 'taget', 'ankommet') and h.oprettet > now() - interval '36 hours'
-     and coalesce(h.titel, '') || ' ' || coalesce(h.tekst, '') ~* '(knivstik|stukket|skyderi|skudepisode|\mskudt\M|\mdrab)'
+     and nyhed_voldsspor(coalesce(h.titel, '') || ' ' || coalesce(h.tekst, ''))
      and concat_ws(' ', h.adresse, h.omraade, h.titel) ~* ('\m' || by_re || '\M')
    order by h.oprettet desc limit 1;
 
-  -- Samme sag er annulleret: opret den ikke igen.
-  if hid is null and exists (
-    select 1 from haendelser h
+  -- Samme sag er annulleret: opret den ikke igen, og lad ikke nyhed_kobl_auto hænge den på en anden sag.
+  -- Returværdien er kun et signal til nyheder_saml. Nyheden bliver ikke koblet.
+  if hid is null then
+    select h.id into hid from haendelser h
      where h.status = 'annulleret' and h.oprettet > now() - interval '36 hours'
-       and coalesce(h.titel, '') || ' ' || coalesce(h.tekst, '') ~* '(knivstik|stukket|skyderi|skudepisode|\mskudt\M|\mdrab)'
+       and nyhed_voldsspor(coalesce(h.titel, '') || ' ' || coalesce(h.tekst, ''))
        and concat_ws(' ', h.adresse, h.omraade, h.titel) ~* ('\m' || by_re || '\M')
-  ) then
-    return null;
+     order by h.oprettet desc limit 1;
+    if hid is not null then return hid; end if;
   end if;
 
   if hid is null then
@@ -101,7 +102,13 @@ exception when others then   -- en fejl her må aldrig stoppe hentningen af nyhe
   return null;
 end $$;
 
-revoke execute on function nyhed_by_noegle(text), nyhed_by(text), nyhed_titel_andet_sted(text), er_grov_vold(text), nyhed_alvor_auto(bigint) from public, anon, authenticated;
+-- Samme ord, som kan oprette sagen, så en senere nyhed kobles og en annulleret sag ikke oprettes igen.
+create or replace function nyhed_voldsspor(t text) returns boolean
+language sql immutable set search_path = public as $$
+  select coalesce(t, '') ~* '(knivstik|knivoverfald|knivdrab|stukket|skyderi|skudepisode|skuddrab|\mskudt\M|\mdrab|\moverfald|\mvold\M)'
+$$;
+
+revoke execute on function nyhed_by_noegle(text), nyhed_by(text), nyhed_titel_andet_sted(text), er_grov_vold(text), nyhed_voldsspor(text), nyhed_alvor_auto(bigint) from public, anon, authenticated;
 
 -- Kobl på nyhedshentningen. Voldsalarmen kører først, så nyhed_kobl_auto ikke sluger sagen
 -- i en afsluttet hændelse eller i en anden slags sag. Kan køres igen oven på 15.84.

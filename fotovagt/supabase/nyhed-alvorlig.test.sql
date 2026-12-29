@@ -101,7 +101,11 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Dansk mand dræbt i skyderi i Malmø', 'Familien bor i København.', 'København', false),
  ('Mand stukket ned under jagten på en gerningsmand i Skive', null, 'Skive', true),
  ('16-årig skudt i Aarhus', null, 'Aarhus', true),
- ('Knivstikkeri i Århus', null, 'Aarhus', true);
+ ('Knivstikkeri i Århus', null, 'Aarhus', true),
+ ('Knivstikkeri i Jægerspris', null, 'Jægerspris', true),
+ ('Mand dræbt i voldsom brand i Odense', null, 'Odense', false),
+ ('Mand dræbt efter vold i Skive', null, 'Skive', true),
+ ('Jæger skudt under jagt i Skive', null, 'Skive', false);
 do $$ declare s sag; b text; v boolean; begin
   for s in select * from sag loop
     b := nyhed_by(s.titel);
@@ -137,14 +141,33 @@ do $$ begin
   assert (select count(*) from haendelser where adresse = 'Aarhus') = 1, 'Århus og Aarhus skal give én hændelse';
 end $$;
 
--- Annulleret sag oprettes ikke igen
-insert into haendelser (kilde, titel, tekst, adresse, kategori, status)
-values ('nyhed', 'Knivstikkeri i Vejle', 'knivstik', 'Vejle', 'Politi', 'annulleret');
+-- Annulleret sag oprettes ikke igen, og nyheden kobles ikke til et indbrud i samme by
+insert into haendelser (kilde, titel, tekst, adresse, kategori, status) values
+ ('nyhed', 'Knivstikkeri i Vejle', 'knivstik', 'Vejle', 'Politi', 'annulleret'),
+ ('112', 'Indbrud i Vejle', 'indbrud', 'Vejle', 'Politi', 'ny');
 insert into nyhedsartikler (kilde, titel, url, kategori) values ('DR', 'Knivstikkeri i Vejle', 'https://dr.dk/vejle', 'Politi');
 select nyheder_saml() \g /dev/null
 do $$ begin
-  assert (select count(*) from haendelser where adresse = 'Vejle') = 1, 'annulleret sag må ikke oprettes igen';
+  assert (select count(*) from haendelser where adresse = 'Vejle' and titel like 'Knivstikkeri%') = 1, 'annulleret sag må ikke oprettes igen';
   assert (select haendelse_id is null from nyhedsartikler where url = 'https://dr.dk/vejle'), 'annulleret sag kobles ikke';
+end $$;
+
+-- Knivoverfald og drab efter vold skal også samles og ikke genopstå efter annullering
+insert into nyhedsartikler (kilde, titel, url, kategori) values
+ ('DR', 'Knivoverfald i Holstebro', 'https://dr.dk/holstebro1', 'Politi'),
+ ('DR', 'Nyt om knivoverfald i Holstebro', 'https://dr.dk/holstebro2', 'Politi');
+select nyheder_saml() \g /dev/null
+do $$ begin
+  assert (select count(*) from haendelser where adresse = 'Holstebro') = 1, 'knivoverfald skal give én hændelse';
+  assert (select count(*) from nyhedsartikler where url like 'https://dr.dk/holstebro%' and haendelse_id is not null) = 2, 'begge knivoverfald skal kobles';
+end $$;
+insert into haendelser (kilde, titel, tekst, adresse, kategori, status)
+values ('nyhed', 'Mand dræbt efter vold i Haderslev', 'vold', 'Haderslev', 'Politi', 'annulleret');
+insert into nyhedsartikler (kilde, titel, url, kategori) values ('DR', 'Mand dræbt efter vold i Haderslev', 'https://dr.dk/haderslev', 'Politi');
+select nyheder_saml() \g /dev/null
+do $$ begin
+  assert (select count(*) from haendelser where adresse = 'Haderslev') = 1, 'annulleret voldssag må ikke oprettes igen';
+  assert (select haendelse_id is null from nyhedsartikler where url = 'https://dr.dk/haderslev'), 'annulleret voldssag kobles ikke';
 end $$;
 
 -- Afsluttet voldssag og indbrud i samme by sluger ikke en ny voldssag
