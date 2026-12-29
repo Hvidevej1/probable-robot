@@ -105,7 +105,9 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Knivstikkeri i Jægerspris', null, 'Jægerspris', true),
  ('Mand dræbt i voldsom brand i Odense', null, 'Odense', false),
  ('Mand dræbt efter vold i Skive', null, 'Skive', true),
- ('Jæger skudt under jagt i Skive', null, 'Skive', false);
+ ('Jæger skudt under jagt i Skive', null, 'Skive', false),
+ ('Kvinde dræbt af voldsmand i Odense', null, 'Odense', true),
+ ('Mand skudt af jægers våben i Skive', null, 'Skive', false);
 do $$ declare s sag; b text; v boolean; begin
   for s in select * from sag loop
     b := nyhed_by(s.titel);
@@ -181,6 +183,17 @@ do $$ declare koblet uuid; begin
   assert koblet is not null, 'ny voldssag skal have en hændelse';
   assert (select status = 'ny' and titel like 'Knivstikkeri%' from haendelser where id = koblet), 'ny voldssag må ikke forsvinde i afsluttet sag eller indbrud';
   assert (select count(*) from haendelser where adresse = 'Odense' and status = 'ny' and titel like 'Knivstikkeri%') = 1, 'egen hændelse';
+end $$;
+
+-- Røveri med vold er ikke samme sag som et knivstikkeri
+insert into haendelser (kilde, titel, tekst, adresse, kategori, status)
+values ('112', 'Røveri med vold i Randers', 'overfald og vold', 'Randers', 'Politi', 'ny');
+insert into nyhedsartikler (kilde, titel, url, kategori) values ('DR', 'Knivstikkeri i Randers', 'https://dr.dk/randers', 'Politi');
+select nyheder_saml() \g /dev/null
+do $$ declare koblet uuid; begin
+  select haendelse_id into koblet from nyhedsartikler where url = 'https://dr.dk/randers';
+  assert koblet is not null, 'knivstikkeri skal have en hændelse';
+  assert (select titel like 'Knivstikkeri%' from haendelser where id = koblet), 'røveri må ikke sluge knivstikkeri';
 end $$;
 
 -- Malmø i overskriften må ikke blive København fra resuméet

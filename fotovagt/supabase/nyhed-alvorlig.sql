@@ -40,11 +40,11 @@ language sql immutable set search_path = public as $$
       lower(coalesce(titel, '')) ~ '(knivstik|knivoverfald|knivdrab|\mstukket\M.*(ned|kniv|bryst|hals|mave|ryg|slagsmål)|skyderi|skudepisode|skuddrab|\m(person|mand|kvinde|dreng|pige|[0-9]{1,3}-årig) (er |blev |er blevet )?skudt\M|\mskudt (og|i) |\mdrab(et)? (på|i)\M|\mdrabsforsøg)'
       or (
         lower(coalesce(titel, '')) ~ '\mdræbt\M'
-        and lower(coalesce(titel, '')) ~ '(kniv|skyderi|skudepisode|\mskudt?\M|stukket|\mdrab|\mvold\M|overfald)'
+        and lower(coalesce(titel, '')) ~ '(kniv|skyderi|skudepisode|\mskudt?\M|stukket|\mdrab|\mvold(en|smand|elig|eligt|elige)?\M|overfald)'
       )
     )
     -- Fyrværkeri, billedsprog og dyr. Hele ord, så "Jægerspris", "jagten" og "hunden" ikke spærrer en rigtig sag.
-    and lower(coalesce(titel, '')) !~ '(fyrværkeri|bomberør|kanonslag|raket|skudt i (gang|vejret)|\mhund\M|\mulv\M|\mdyr\M|\mjagt\M|\mjæger(en|e|ne)?\M)'
+    and lower(coalesce(titel, '')) !~ '(fyrværkeri|bomberør|kanonslag|raket|skudt i (gang|vejret)|\mhund\M|\mulv\M|\mdyr\M|\mjagt\M|\mjæger(s|en|ens|e|es|ne|nes)?\M)'
     -- Retssager, gamle sager, baggrund, opfølgning og omtale
     and lower(coalesce(titel, '')) !~ '(grundlovsforhør|varetægt|\msigtet|\mtiltal|\mdømt|\midømmes|skyldig|drabssag|genoptag|genåbn|uopklaret|dokumentar|årsdag|\mår (siden|efter)|\mi (19|20)\d\d|fortæller|ruster|færre|flere (drab|skyderier)|bandeopgør|uagtsomt|frigiver billeder|\mløsladt|ny bog|\mbog om|\møver\M|øvelse)'
 $$;
@@ -105,7 +105,9 @@ end $$;
 -- Samme ord, som kan oprette sagen, så en senere nyhed kobles og en annulleret sag ikke oprettes igen.
 create or replace function nyhed_voldsspor(t text) returns boolean
 language sql immutable set search_path = public as $$
-  select coalesce(t, '') ~* '(knivstik|knivoverfald|knivdrab|stukket|skyderi|skudepisode|skuddrab|\mskudt\M|\mdrab|\moverfald|\mvold\M)'
+  select coalesce(t, '') ~* '(knivstik|knivoverfald|knivdrab|stukket|skyderi|skudepisode|skuddrab|\mskudt\M|\mdrab)'
+      or (coalesce(t, '') ~* '\mdræbt\M'
+          and coalesce(t, '') ~* '(\mvold(en|smand|elig|eligt|elige)?\M|\moverfald|kniv|\mskudt\M|stukket)')
 $$;
 
 revoke execute on function nyhed_by_noegle(text), nyhed_by(text), nyhed_titel_andet_sted(text), er_grov_vold(text), nyhed_voldsspor(text), nyhed_alvor_auto(bigint) from public, anon, authenticated;
