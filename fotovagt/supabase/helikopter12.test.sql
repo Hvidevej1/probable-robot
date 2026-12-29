@@ -15,7 +15,7 @@ do $$ declare r record; begin
   end loop;
 end $$;
 insert into heli_kilder (navn, base_url) values ('adsb.lol', '');
-insert into hospitaler values ('way/1', 'Aarhus Universitetshospital', 56.191, 10.170), ('way/2', 'Rigshospitalet', 55.6972, 12.5667), ('way/3', 'Brørup Sygehus', 55.482, 9.018);
+insert into hospitaler values ('way/1', 'Aarhus Universitetshospital', 56.191, 10.170), ('way/2', 'Rigshospitalet', 55.6972, 12.5667), ('way/4', 'Kolding Sygehus', 55.496, 9.470), ('way/3', 'Brørup Sygehus', 55.482, 9.018);
 
 create sequence nr;
 -- Kør uret frem til minut m, minut for minut som i drift
@@ -57,7 +57,7 @@ insert into sag select navn, 'DOC02', lat, lon, case when lon < 11.8 then 270 el
   ('Skagen', 57.72, 10.58, true), ('Læsø', 57.27, 11.00, true), ('Anholt', 56.71, 11.55, true), ('Helsingør', 56.035, 12.60, true), ('Gilleleje', 56.12, 12.31, true),
   ('Dragør', 55.59, 12.67, true), ('Møns Klint', 54.965, 12.55, true), ('Gedser', 54.57, 11.93, true), ('Rødbyhavn', 54.655, 11.35, true), ('Bagenkop', 54.75, 10.67, true),
   ('Langeland syd', 54.73, 10.694, true), ('Vestlolland', 54.75, 10.98, true), ('Marstal', 54.85, 10.51, true), ('Ærø syd', 54.82, 10.428, true), ('Kegnæs', 54.85, 9.95, true), ('Kollund', 54.846, 9.46, true),
-  ('Kruså', 54.850, 9.402, true), ('Padborg', 54.822, 9.358, true), ('Tønder', 54.935, 8.865, true), ('Højer', 54.96, 8.69, true), ('Rømø', 55.10, 8.54, true),
+  ('Kruså', 54.850, 9.402, true), ('Padborg', 54.822, 9.358, true), ('Tønder', 54.935, 8.865, true), ('Højer', 54.96, 8.69, true), ('Rømø', 55.10, 8.54, true), ('Rudbøl', 54.897, 8.755, true), ('Neukirchen', 54.867, 8.73, false),
   ('Rønne', 55.10, 14.71, true), ('Christiansø', 55.32, 15.19, true), ('Thyborøn', 56.70, 8.21, true),
   ('Göteborg', 57.70, 11.95, false), ('Göteborgs skærgård', 57.71, 11.65, false), ('Kungsbacka', 57.49, 12.08, false), ('Varberg', 57.11, 12.25, false), ('Falkenberg', 56.90, 12.49, false),
   ('Kullen', 56.30, 12.45, false), ('Helsingborg', 56.05, 12.70, false), ('Landskrona', 55.87, 12.83, false), ('Ven', 55.91, 12.70, false), ('Malmø', 55.60, 13.00, false), ('Ystad', 55.43, 13.82, false),
@@ -162,6 +162,32 @@ do $$ begin
   assert push(false) = 1, 'langsom indflyvning efter tab';
   perform nulstil(); perform ses('DOC03', 25, 56.30, 9.18, 500, 35, 337); perform ses('DOC03', 26, 56.30, 9.18, null, 0, 337); perform ses('DOC03', 27, 56.30, 9.18, null, 0, 337);
   assert push(false) = 1, 'langsom indflyvning uden forhistorie';
+
+  -- Lige lettet fra basen mod en by med hospital: et udkald. Kommer den samme vej med en patient, er det en indflyvning
+  perform nulstil();
+  perform ses('DOC03', 1, 55.74, 9.16, 600, 70, 143); perform ses('DOC03', 4, 55.58, 9.38, 1200, 130, 143); perform til(20);
+  assert push() = 1, 'udkald mod hospitalsby';
+  perform nulstil();
+  perform ses('DOC03', 1, 55.74, 9.16, 600, 70, 143); perform ses('DOC03', 6, 55.65, 9.25, 100, 5, 143); perform ses('DOC03', 13, 55.65, 9.25, 100, 0, 143);
+  perform ses('DOC03', 20, 55.65, 9.26, 600, 70, 143); perform ses('DOC03', 23, 55.58, 9.38, 1200, 130, 143); perform til(40);
+  assert push() = 0, 'indflyvning med patient';
+
+  -- Forsvundet ved et hospital (anslået landing) og nyt udkald derfra 22 min efter
+  perform nulstil();
+  perform ses('DOC03', 1, 55.80, 9.30, 1500, 100, 30); perform ses('DOC03', 6, 56.00, 9.70, 1500, 110, 40); perform ses('DOC03', 15, 56.10, 9.95, 1500, 110, 50);
+  perform ses('DOC03', 21, 56.191, 10.169, 800, 60, 60); perform til(35);
+  assert (select count(*) from heli_begivenheder where signal_tabt) = 1 and exists (select 1 from heli_begivenheder where anslaaet and sted_type = 'hospital'), 'anslået hospital';
+  perform ses('DOC03', 43, 56.25, 10.12, 1200, 110, 340); perform ses('DOC03', 47, 56.36, 10.05, 1200, 110, 340); perform til(65);
+  assert (select count(*) from heli_begivenheder where signal_tabt) = 2, 'nyt udkald fra hospital';
+
+  -- Tabt på vej ud, og først set igen på jorden ved skadestedet: stedet er kendt, så landingen gemmes én gang med push
+  perform nulstil();
+  perform ses('DOC03', 5, 56.20, 9.23, 1500, 95, 337); perform ses('DOC03', 22, 56.33, 9.16, null, 0, 337); perform ses('DOC03', 23, 56.33, 9.16, null, 0, 337);
+  assert push() = 1 and push(false) = 1, 'set igen på jorden';
+  -- Tabt højt oppe og set på jorden længe efter: tidspunktet er ukendt, så der meldes ikke en landing
+  perform nulstil();
+  perform ses('DOC03', 5, 56.20, 9.23, 2500, 120, 337); perform ses('DOC03', 70, 56.33, 9.16, null, 0, 337);
+  assert push(false) = 0, 'på jorden længe efter';
 
   -- Langsom start efter et signaltab gemmes som ny start
   perform nulstil();
