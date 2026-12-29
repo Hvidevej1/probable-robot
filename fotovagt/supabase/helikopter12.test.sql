@@ -22,8 +22,16 @@ declare n int := 0;
 begin
   return n;
 end $$;
-insert into heli_baser (navn, lat, lon, hjem_doc) values ('Base Billund', 55.7403, 9.1518, 'DOC03'), ('Base Skive', 56.5573, 8.9758, 'DOC04'), ('Base Niebüll', 54.7943, 8.845, 'CHXE5');
-insert into hospitaler values ('way/1', 'Aarhus Universitetshospital', 56.191, 10.17);
+insert into heli_baser (navn, lat, lon, hjem_doc) values
+ ('Base Billund', 55.7403, 9.1518, 'DOC03'),
+ ('Base Skive', 56.5573, 8.9758, 'DOC04'),
+ ('Base Niebüll', 54.7943, 8.845, 'CHXE5'),
+ ('Base Ringsted', 55.442, 11.790, 'DOC02'),
+ ('Base Rønne', 55.063, 14.760, 'DOC05'),
+ ('Base Sønderborg', 54.964, 9.792, 'DOC06');
+insert into hospitaler values
+ ('way/1', 'Aarhus Universitetshospital', 56.191, 10.17),
+ ('way/2', 'Rigshospitalet', 55.6972, 12.5667);
 \ir helikopter9.sql
 \ir helikopter12.sql
 \ir helikopter12.sql
@@ -36,7 +44,14 @@ insert into sag values
  ('Kurs ukendt',                  'DOC03', 56.316, 9.229, null, 95,  false),
  ('CHXE5 i Tyskland',             'CHXE5', 54.48,  9.05,  150, 110,  false),
  ('Ukendt helikopter',            'DOC09', 56.0,   9.0,   10,  100,  false),
- ('Landet på hospital',           'DOC03', 56.191, 10.17, 60,  80,   false);
+ ('Landet på hospital',           'DOC03', 56.191, 10.17, 60,  80,   false),
+ ('DOC03 mod Aarhus Universitetshospital', 'DOC03', 56.191, 10.105, 90, 100, false),
+ ('DOC02 mod Rigshospitalet',     'DOC02', 55.724, 12.567, 180, 100, false),
+ ('Göteborg',                     'DOC03', 57.70,  11.95,  20,  110,  false),
+ ('Helsingborg',                  'DOC02', 56.05,  12.70,  10,  100,  false),
+ ('Flensborg',                    'DOC06', 54.79,  9.43,  180, 100,  false),
+ ('Bornholm',                     'DOC05', 55.120, 14.910, 40,  100,  true),
+ ('Sønderjylland',                'DOC06', 55.050, 9.300,  350, 100,  true);
 insert into heli_begivenheder (hex, kaldesignal, lat, lon) select navn, kald, lat, lon from sag;
 select heli_saet_mod(b.id, s.kurs, s.kt, 1000) from heli_begivenheder b join sag s on s.navn = b.hex \g /dev/null
 select heli_klassificer() \g /dev/null
@@ -45,11 +60,22 @@ do $$ declare r record; begin
     if r.skal is distinct from r.fik then raise exception 'FEJL «%»: push=%', r.navn, r.fik; end if;
   end loop;
   assert (select mod_retning = 'nordvest' and mod_kurs = 337 from heli_begivenheder where hex like '%Skive 28/12'), 'retning';
-  assert (select count(*) from net.kald) = 1, 'antal push';
+  assert (select count(*) from net.kald) = 3, 'antal push';
   assert pg_get_functiondef('heli_saml()'::regprocedure) like '%pg_advisory_xact_lock%', 'lås';
   -- En rigtigt målt landing giver stadig push
   insert into heli_begivenheder (hex, kaldesignal, lat, lon, anslaaet, kilde) values ('x', 'DOC03', 56.0, 9.0, false, 'adsb.lol');
   perform heli_klassificer();
-  assert (select count(*) from net.kald) = 2, 'målt landing';
+  assert (select count(*) from net.kald) = 4, 'målt landing';
+end $$;
+
+-- Samme flyvning: signalet kommer og går. Kun første "signal tabt" giver push.
+insert into heli_begivenheder (hex, kaldesignal, lat, lon, tid) values
+ ('tabt1', 'DOC03', 56.316, 9.229, now() - interval '8 minutes'),
+ ('tabt2', 'DOC03', 56.330, 9.220, now() - interval '3 minutes');
+select heli_saet_mod(id, 337, 95, 1000) from heli_begivenheder where hex in ('tabt1', 'tabt2') \g /dev/null
+select heli_klassificer() \g /dev/null
+do $$ begin
+  assert (select count(*) from net.kald k join heli_begivenheder b on b.id = (k.body->>'heli_landet')::bigint where b.hex in ('tabt1', 'tabt2')) = 1,
+    'højst én signal tabt pr. flyvning';
 end $$;
 \echo 'OK: alle test bestået'
