@@ -1,10 +1,15 @@
 // Integrationstest mod en rigtig Postgres. Databasen skal have "test" i navnet, for skemaerne nulstilles.
 // Kør: TEST_DATABASE_URL=postgres://…/medicin_test node tjeneste/db.test.mjs
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
+import https from "node:https";
 import pg from "pg";
 import webpush from "web-push";
 import { createApp, sekunderTilbage } from "./server.mjs";
+
+const aegteSend = webpush.sendNotification.bind(webpush);
 
 const url = process.env.TEST_DATABASE_URL || "";
 if (!url || !/test/i.test(new URL(url).pathname)) throw new Error("TEST_DATABASE_URL skal pege på en testdatabase");
@@ -77,7 +82,7 @@ await pool.query(`
   create table public.paamindelser (id uuid primary key default gen_random_uuid(), user_id uuid, slags text default 'medicin', tekst text, tid time,
     start_dato date, hver int default 1, aktiv boolean default true, sendt timestamptz, med_ids text[] default '{}', produkt_ids text[] default '{}');
   ${sql.slice(start, sql.indexOf("$$;", start) + 3)}
-  insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', 'p', 'a', email, id from auth.users;
+  insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users;
   -- Tidspunktet er altid mindst et minut gammelt i dag, medmindre testen køres i døgnets første minut.
   insert into public.paamindelser (user_id, tid, start_dato)
     select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10 from auth.users;`);
@@ -96,7 +101,7 @@ async function nyPaamindelse() {
   await pool.query("delete from app.push_levering");
   await pool.query("delete from public.push_subscriptions");
   await pool.query("delete from public.paamindelser");
-  await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', 'p', 'a', email, id from auth.users`);
+  await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
   await pool.query(`insert into public.paamindelser (user_id, tid, start_dato)
     select id, greatest((now() at time zone 'Europe/Copenhagen')::time - interval '1 minute', time '00:00'), (now() at time zone 'Europe/Copenhagen')::date - 10 from auth.users`);
 }
@@ -128,7 +133,7 @@ assert.equal(kald.length, 2, "første forsøg fejler, andet lykkes");
 
 // To telefoner: kun den, der fejlede, prøves igen.
 await nyPaamindelse();
-await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', 'p', 'a', email, id from auth.users`);
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
 kald = [];
 const fejlet = new Set();
 webpush.sendNotification = async (sub) => {
@@ -180,6 +185,7 @@ try {
   console.error = origError;
 }
 assert.equal(kald.length, 5, "højst 5 forsøg");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "stop", "femte forsøg gemmes som stop");
 assert.equal(fejlLog.filter((line) => line === "push 500").length, 1, "kun opgivelsen logges, og kun koden");
 assert.ok(fejlLog.every((line) => !line.includes("fcm.googleapis.com")), "loggen indeholder ikke endpoint");
 
@@ -479,18 +485,19 @@ webpush.sendNotification = async (_sub, payload) => {
 await app.jobs();
 await klarTilIgen();
 await app.jobs();
-const paamindelseId = (await pool.query("select id from public.paamindelser")).rows[0].id;
-const dag = (await pool.query("select to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0].dag;
+const foersteSend = (await pool.query("select id, sendt, to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0];
+const paamindelseId = foersteSend.id;
+const dag = foersteSend.dag;
 assert.equal(tags.length, 2);
-assert.equal(tags[0], `paamindelse-${paamindelseId}-${dag}`, "tag indeholder afsendelsesdatoen");
+assert.equal(tags[0], `paamindelse-${paamindelseId}-${dag}-${new Date(foersteSend.sendt).getTime()}`, "tag indeholder afsendelsesdatoen");
 assert.equal(tags[1], tags[0], "gentagelse samme dag bruger samme tag");
 await pool.query("update public.paamindelser set sendt = date_trunc('milliseconds', sendt) - interval '1 day' + interval '123 microseconds'");
 webpush.sendNotification = async (_sub, payload) => { tags.push(JSON.parse(payload).tag); };
 await app.jobs();
 assert.equal(tags.length, 3, "næste dag sendes stadig");
-const dag2 = (await pool.query("select to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0].dag;
-assert.equal(tags[2], `paamindelse-${paamindelseId}-${dag2}`, "ny afsendelse får dagens dato i tagget");
-assert.match(tags[0], /-\d{4}-\d{2}-\d{2}$/, "tagget slutter med afsendelsesdatoen");
+const naeste = (await pool.query("select sendt, to_char((sendt at time zone 'Europe/Copenhagen'), 'YYYY-MM-DD') as dag from public.paamindelser")).rows[0];
+assert.equal(tags[2], `paamindelse-${paamindelseId}-${naeste.dag}-${new Date(naeste.sendt).getTime()}`, "ny afsendelse får dagens dato i tagget");
+assert.match(tags[0], /-\d{4}-\d{2}-\d{2}-\d+$/, "tagget har afsendelsesdato og tidspunkt");
 const sw = fs.readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 assert.match(sw, /startsWith\('paamindelse-'\)/, "sw.js genkender påmindelser");
 assert.match(sw, /renotify:\s*!paamindelse/, "påmindelser bruger renotify false");
@@ -562,6 +569,255 @@ assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0]
 assert.equal((await pool.query("select 1 as ok")).rows[0].ok, 1, "puljen virker efter den tabte forbindelse");
 await app.jobs();
 assert.equal(kald.length, 1, "næste kørsel sender påmindelsen");
+
+// Sendt, men status kan ikke gemmes: beskeden kommer ikke igen efter 6 minutter.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+{
+  const origQuery = pool.query.bind(pool);
+  pool.query = (sql, params, done) => {
+    const fail = /set forsoeg/.test(String(sql)) && params && params[4] === "ok";
+    if (typeof done === "function") {
+      if (fail) { done(Object.assign(new Error("db"), { code: "XX000" })); return; }
+      return origQuery(sql, params, done);
+    }
+    if (fail) return Promise.reject(Object.assign(new Error("db"), { code: "XX000" }));
+    return origQuery(sql, params);
+  };
+  try { await app.jobs(); } finally { pool.query = origQuery; }
+}
+assert.equal(kald.length, 1, "beskeden blev sendt");
+await klarTilIgen();
+await app.jobs();
+assert.equal(kald.length, 1, "gemt fejl sender ikke igen");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", "status gemmes ved næste forsøg");
+
+// Ugyldige nøgler er en fast fejl og prøves ikke igen.
+await nyPaamindelse();
+await pool.query("update public.push_subscriptions set p256dh = 'p', auth = 'a'");
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+await klarTilIgen();
+await app.jobs();
+assert.equal(kald.length, 0, "ugyldige nøgler sendes ikke");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "stop", "ugyldige nøgler stoppes");
+
+// Et hængende kald stopper inden for den samlede grænse.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = (sub) => { kald.push(sub.endpoint); return new Promise(() => {}); };
+{
+  const start = Date.now();
+  await app.jobs();
+  assert.ok(Date.now() - start < 15000, "afsendelsen stopper");
+}
+assert.equal(kald.length, 1, "ét forsøg");
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", "timeout prøves igen");
+await klarTilIgen();
+{
+  const start = Date.now();
+  await app.jobs();
+  assert.ok(Date.now() - start < 15000, "gentagelsen venter ikke for evigt");
+}
+assert.equal(kald.length, 2, "hængende kald prøves igen");
+
+// Lang liste holdes under 4.000 bytes og sluttes med "og N mere".
+await nyPaamindelse();
+await pool.query(`create table if not exists public.products (id text primary key, name text, strength text)`);
+await pool.query("delete from public.products");
+const produktIds = [];
+for (let i = 0; i < 40; i++) {
+  const id = "p" + i;
+  produktIds.push(id);
+  await pool.query("insert into public.products (id, name, strength) values ($1, $2, $3)", [id, "Medicin " + i + " " + "x".repeat(140), "10 mg"]);
+}
+await pool.query("update public.paamindelser set produkt_ids = $1", [produktIds]);
+let nyttelast = "";
+webpush.sendNotification = async (_sub, payload) => { nyttelast = payload; };
+await app.jobs();
+assert.ok(Buffer.byteLength(nyttelast) < 4000, "beskeden er under 4.000 bytes");
+assert.ok(Buffer.byteLength(nyttelast) + 103 < 4000, "den krypterede besked er under 4.000 bytes");
+assert.match(JSON.parse(nyttelast).body, /samt \d+ mere – se appen/, "listen er forkortet");
+
+// Flyttes tiden samme dag efter afsendelse, kommer en besked på det nye tidspunkt.
+await nyPaamindelse();
+kald = [];
+const flytTags = [];
+webpush.sendNotification = async (sub, payload) => { kald.push(sub.endpoint); flytTags.push(JSON.parse(payload).tag); };
+await app.jobs();
+assert.equal(kald.length, 1, "første tidspunkt sender");
+{
+  const row = (await pool.query("select id, tid::text as tid, start_dato::text as start_dato from public.paamindelser")).rows[0];
+  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), 'HH24:MI') as tid`)).rows[0].tid;
+  const gemt = await call("/api/reminders", {
+    id: row.id, tid: nyTid, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  assert.equal(gemt.status, 200, "nyt tidspunkt gemmes");
+  assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, null, "sendt nulstilles når tiden flyttes");
+}
+await app.jobs();
+assert.equal(kald.length, 2, "nyt tidspunkt sender igen");
+assert.notEqual(flytTags[1], flytTags[0], "nyt tidspunkt får et nyt mærke");
+
+// Flyttes tiden mens afsendelsen kører, får de næste telefoner ikke den gamle besked.
+await nyPaamindelse();
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) {
+    await pool.query(`update public.paamindelser set tid = greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), sendt = null`);
+  }
+};
+await app.jobs();
+assert.equal(kald.length, 1, "kun den første telefon får den gamle besked");
+await app.jobs();
+assert.equal(kald.length, 3, "det nye tidspunkt sender til begge telefoner");
+
+// Flyttes tiden mellem opslag og markering, bliver påmindelsen ikke markeret som sendt.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+{
+  const origQuery = pool.query.bind(pool);
+  let flyttet = false;
+  pool.query = async (sql, params) => {
+    const res = await origQuery(sql, params);
+    if (!flyttet && /paamindelser_nu/.test(String(sql))) {
+      flyttet = true;
+      await origQuery(`update public.paamindelser set tid = greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00')`);
+    }
+    return res;
+  };
+  try { await app.jobs(); } finally { pool.query = origQuery; }
+}
+assert.equal(kald.length, 0, "flyttet tid sender ikke den gamle påmindelse");
+assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, null, "flyttet tid markerer ikke sendt");
+await app.jobs();
+assert.equal(kald.length, 1, "det nye tidspunkt sender");
+
+// Gem af nyt tidspunkt og stop af gammel afsendelse sker samlet.
+await nyPaamindelse();
+webpush.sendNotification = async () => {};
+await app.jobs();
+{
+  const foer = (await pool.query("select tid::text as tid, sendt from public.paamindelser")).rows[0];
+  const row = (await pool.query("select id, start_dato::text as start_dato from public.paamindelser")).rows[0];
+  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), 'HH24:MI') as tid`)).rows[0].tid;
+  await medFejl(/update app\.push_levering set status = 'stop'/, () => call("/api/reminders", {
+    id: row.id, tid: nyTid, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid }));
+  const efter = (await pool.query("select tid::text as tid, sendt from public.paamindelser")).rows[0];
+  assert.equal(efter.tid, foer.tid, "fejlet stop ruller tidspunktet tilbage");
+  assert.ok(efter.sendt, "fejlet stop ruller sendt tilbage");
+}
+
+// Tabt forbindelse mens påmindelsen gemmes: processen lever, og puljen virker bagefter.
+{
+  const foer = (await pool.query("select id, tid::text as tid, start_dato::text as start_dato, sendt from public.paamindelser")).rows[0];
+  const killer = new pg.Client({ connectionString: url });
+  await killer.connect();
+  const origConnectGem = pool.connect.bind(pool);
+  let draebtGem = false;
+  pool.connect = (cb) => {
+    const run = async () => {
+      const client = await origConnectGem();
+      const query = client.query.bind(client);
+      client.query = (sql, params, done) => {
+        const efter = async (err, res) => {
+          if (!err && !draebtGem && String(sql).trim().toLowerCase() === "begin") {
+            draebtGem = true;
+            const pid = (await query("select pg_backend_pid() as pid")).rows[0].pid;
+            await killer.query("select pg_terminate_backend($1)", [pid]);
+          }
+          if (typeof done === "function") done(err, res);
+          return res;
+        };
+        if (typeof done === "function") {
+          query(sql, params, (err, res) => { efter(err, res).catch((error) => done(error)); });
+          return;
+        }
+        return query(sql, params).then((res) => efter(null, res), (err) => efter(err));
+      };
+      return client;
+    };
+    if (typeof cb === "function") {
+      run().then((client) => cb(null, client, (err) => client.release(err)), (error) => cb(error));
+      return;
+    }
+    return run();
+  };
+  let gemt;
+  try {
+    gemt = await call("/api/reminders", {
+      id: foer.id, tid: "23:59", start_dato: foer.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+    }, { ip: "2.2.2.2", sid: changed.sid });
+  } finally {
+    pool.connect = origConnectGem;
+    await killer.end();
+  }
+  assert.equal(draebtGem, true, "forbindelsen blev afbrudt mens påmindelsen blev gemt");
+  assert.equal(gemt.status, 500, "gem fejler når forbindelsen er væk");
+  assert.equal((await pool.query("select 1 as ok")).rows[0].ok, 1, "puljen virker efter gem med tabt forbindelse");
+  const efter = (await pool.query("select tid::text as tid, sendt from public.paamindelser")).rows[0];
+  assert.equal(efter.tid, foer.tid, "tabt forbindelse ændrer ikke tidspunktet");
+}
+
+// Afbrudt svar fra push-serveren, både 503 og 201, går gennem den ægte web-push.
+{
+  webpush.sendNotification = aegteSend;
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-keyout", "/tmp/push-key.pem", "-out", "/tmp/push-cert.pem", "-days", "1", "-nodes", "-subj", "/CN=fcm.googleapis.com"], { stdio: "ignore" });
+  const ecdh = crypto.createECDH("prime256v1");
+  ecdh.generateKeys();
+  const p256dh = ecdh.getPublicKey().toString("base64url");
+  const auth = crypto.randomBytes(16).toString("base64url");
+  let svar = "afbryd-503";
+  const set = [];
+  const lokal = https.createServer({
+    key: fs.readFileSync("/tmp/push-key.pem"),
+    cert: fs.readFileSync("/tmp/push-cert.pem"),
+  }, (req, res) => {
+    set.push(svar);
+    if (svar === "ok") {
+      res.writeHead(201);
+      res.end();
+      return;
+    }
+    res.writeHead(svar === "afbryd-201" ? 201 : 503);
+    res.write("halv");
+    req.socket.destroy();
+  });
+  await new Promise((resolve) => lokal.listen(0, "127.0.0.1", resolve));
+  const port = lokal.address().port;
+  const origRequest = https.request.bind(https);
+  https.request = (opts, cb) => {
+    if (opts && opts.hostname === "fcm.googleapis.com") {
+      opts = { ...opts, host: "127.0.0.1", hostname: "127.0.0.1", port, servername: "fcm.googleapis.com", rejectUnauthorized: false };
+    }
+    return origRequest(opts, cb);
+  };
+  try {
+    for (const foerste of ["afbryd-503", "afbryd-201"]) {
+      await nyPaamindelse();
+      await pool.query("update public.push_subscriptions set p256dh = $1, auth = $2", [p256dh, auth]);
+      svar = foerste;
+      const start = Date.now();
+      await app.jobs();
+      assert.ok(Date.now() - start < 15000, `${foerste}: afsendelsen stopper`);
+      assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", `${foerste}: afbrudt svar prøves igen`);
+      await klarTilIgen();
+      svar = "ok";
+      await app.jobs();
+      assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", `${foerste}: næste forsøg kommer frem`);
+    }
+    assert.ok(set.includes("afbryd-503") && set.includes("afbryd-201") && set.includes("ok"), "den lokale server fik kaldene");
+  } finally {
+    https.request = origRequest;
+    await new Promise((resolve) => lokal.close(resolve));
+  }
+}
 
 await pool.end();
 console.log("db ok");

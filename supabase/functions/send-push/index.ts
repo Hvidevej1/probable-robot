@@ -110,9 +110,11 @@ Deno.serve(async (req) => {
       // Markér som sendt først (kun hvis ingen andre har gjort det), så den aldrig sendes to gange
       let q = db.from("paamindelser").update({ sendt: new Date().toISOString() }).eq("id", p.id);
       q = p.sendt ? q.eq("sendt", p.sendt) : q.is("sendt", null);
-      const { data: claimed } = await q.select("id");
+      const { data: claimed } = await q.select("id, sendt");
       if (!claimed?.length) continue;
-      sent += await sendTo(db, [p.user_id], await paamindelseText(db, p), "paamindelse-" + p.id);
+      const sendt = claimed[0].sendt || new Date().toISOString();
+      const dag = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Copenhagen" }).format(new Date(sendt));
+      sent += await sendTo(db, [p.user_id], await paamindelseText(db, p), "paamindelse-" + p.id + "-" + dag + "-" + new Date(sendt).getTime());
     }
     return json({ sent });
   }
