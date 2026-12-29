@@ -6,7 +6,7 @@
 --  1. Har kontoret selv koblet, fjernet eller afvist nyheden, røres den ikke igen.
 --  2. Handler overskriften ikke om grov vold, kobles den som før (nyhed_kobl_auto).
 --  3. Handler den om grov vold, må den kun kobles til en voldssag i samme by:
---     en åben sag (36 timer), en afsluttet sag (12 timer, opfølgninger 36 timer) eller en frisk 112-melding, der ligner. Det giver ingen ny push.
+--     en sag fra de seneste 36 timer, også en afsluttet, eller en frisk 112-melding, der ligner. Det giver ingen ny push.
 --  4. Findes der ingen, oprettes en hændelse, når nyheden er højst 6 timer gammel, stedet er dansk, og overskriften ikke
 --     er en opfølgning. En annulleret voldssag i samme by spærrer i 6 timer (3 i storbyer).
 -- Kør efter nyhedsfeed.sql og nyhed-handlinger.sql. Kan køres flere gange, men er alarmen slået fra, slås den til igen. Køres nyhedsfeed.sql igen, skal denne køres bagefter. Slå fra igen: se nederst i filen.
@@ -35,7 +35,7 @@ $$;
 -- Ulykke, brand eller andet, hvor nogen er dræbt uden at det er vold. Bruges på overskrifter
 create or replace function nyhed_ulykke(titel text) returns boolean
 language sql immutable set search_path = public as $$
-  select lower(coalesce(titel, '')) ~ '(ulykke|uheld|påkør|kollision|sammenstød|stød(te)? sammen|brand(en)?\M|brænd|\mild(en)?\M|eksplo|drukn|styrt|klemt|væltet|\mramt af\M(?! (et |flere )?skud)|\mkørt (ned|over|ihjel)\M|trafik|motorvej|\me\d{2}\M|\mrute \d|lastbil|varevogn|\maf (en )?(bil|taxa|bus)\M|bilist|cyklist|cykel|motorcykel|knallert|fodgænger|gående|traktor|\mtog(et)?\M|letbane|\mfly(et)?\M|kulilte|forgift|lavine|jordskred|\mlyn(et)?\M|\mtræ(et)?\M|arbejds|maskine|jordskælv|\mkrig|soldat|luftangreb|bombe)'
+  select lower(coalesce(titel, '')) ~ '(ulykke|uheld|påkør|kollision|sammenstød|stød(te)? sammen|brand(en)?\M|brænd|\mild(en)?\M|eksplo|drukn|styrt|klemt|væltet|\mramt af\M(?! (et |flere )?skud)|\mkørt (ned|over|ihjel)\M|trafik|motorvej|\me\d{2}\M|\mrute \d|lastbil|varevogn|\maf (en )?(bil|taxa|bus)\M|bilist|cyklist|cykel|motorcykel|knallert|fodgænger|gående|traktor|\mtog(et)?\M|letbane|\mfly(et)?\M|kulilte|forgift|lavine|jordskred|\mlyn(et)?\M|\mtræ(et)?\M|arbejds|byggeplads|maskine|jordskælv|\mkrig|soldat|luftangreb|bombe)'
 $$;
 
 -- Fælles for alle regler herunder, så de ikke kan glide fra hinanden. "dræbt" er vold, når der hverken står ulykke, brand eller lignende.
@@ -82,8 +82,9 @@ language sql immutable set search_path = public as $$
   select not nyhed_ikke_vold(titel)
      and (nyhed_voldsord(titel) or lower(coalesce(titel, '')) ~ '(\mstukket\M(?! af\M)|\mskudt\M|\mdrab(et|ene|s\w*)?\M)')
      and not (lower(titel) ~ '\mdræbt\M' and not nyhed_staerkt_ord(titel)
-              and lower(coalesce(resume, '')) ~ '(ulykke|uheld|påkør|kollision|sammenstød|stødte sammen|\w*brand(en)?\M|kulilte|drukn|eksplo|styrt|gående|cyklist)'
-              and lower(resume) !~ '(\mdrab|anholdt|sigtet|gerningsm|mistænk|eftersøg|efterforsk|leder efter|overfald|\mvold(en|elig|eligt)?\M|\mkniv|\mskud|stukket)')
+              -- står der en ulykke i resuméet, vinder den, også når politiet efterforsker eller har sigtet nogen
+              and lower(coalesce(resume, '')) ~ '(ulykke|uheld|påkør|kollision|sammenstød|stødte sammen|(kørt|kørte) (sammen|galt|ned|over)|herredømmet|grøft|\mramt af (en |et )?(bil|lastbil|tog|bus|varevogn|træ)|\w*brand(en)?\M|\mild(en)?\M|flammer|kulilte|drukn|eksplo|styrt|gående|cyklist|arbejdstilsyn|(fik|fået) en .{0,30} over sig)'
+              and lower(resume) !~ '(\mdrab|gerningsm|overfald|\mvold(en|elig|eligt)?\M|\mkniv|\mskud|stukket)')
 $$;
 
 -- Er hændelsen en voldssag? Overskriften, teksten eller en nyhed, der allerede er koblet på, skal handle om vold.
@@ -104,12 +105,6 @@ language sql stable set search_path = public as $$
      and not nyhed_ikke_vold(h.titel)
      and h.oprettet > now() - case when h.status in ('taget', 'ankommet') then interval '12 hours' else interval '2 hours' end
     from (select lower(concat_ws(' ', h.titel, h.tekst)) t) x
-$$;
-
--- Fortæller overskriften nyt om en sag, der allerede er kendt?
-create or replace function nyhed_opfoelgning(titel text) returns boolean
-language sql immutable set search_path = public as $$
-  select lower(coalesce(titel, '')) ~ '(anholdt|pågreb|søger vidner|efterlys|eftersøg|leder efter|på jagt efter|signalement|livsfare|tilstand|nyt om|\mnu\M|sigtet|frigiver|efter (knivstik|skyderi|skudepisode|drab|overfald))'
 $$;
 
 -- ---------- Hvor er det sket? ----------
@@ -238,17 +233,16 @@ begin   -- Fotovagt 15.86
   perform pg_advisory_xact_lock(hashtext('nyhed_alvor'));
 
   -- Samme sag, i den rækkefølge:
-  --  1. en åben voldssag (36 timer)
-  --  2. en afsluttet voldssag (luk_gamle() lukker selv efter en time): 12 timer, og 36 timer når overskriften er en opfølgning
-  --  3. en frisk, åben 112-melding, der måske er den samme (nyhed_maaske_vold). I storbyer kun i samme gade
+  --  1. en voldssag fra de seneste 36 timer. Også en afsluttet, for luk_gamle() lukker selv efter en time, og sagen omtales igen dagen efter
+  --  2. en frisk 112-melding (åben eller lukket automatisk), der måske er den samme (nyhed_maaske_vold). I storbyer kun i samme gade
   -- Står der en by i nyheden, skal den passe. En gade alene tæller kun uden by og inden for samme storby.
   select h.id into hid from haendelser h,
     lateral (select lower(concat_ws(' ', h.adresse, h.omraade, h.titel)) sted) x,
     lateral (select coalesce(x.sted ~ gade_re and (by_re is null or x.sted ~ by_re or x.sted ~ storby), false) gade) g
    where h.oprettet > now() - interval '36 hours' and h.status <> 'annulleret'
      and (x.sted ~ by_re or g.gade)
-     and case when nyhed_voldssag(h) then h.status <> 'afsluttet' or h.oprettet > now() - interval '12 hours' or nyhed_opfoelgning(a.titel)
-              else h.status <> 'afsluttet' and (storby is null or g.gade) and nyhed_maaske_vold(h) end
+     and case when nyhed_voldssag(h) then true
+              else (h.status <> 'afsluttet' or h.auto_lukket) and (storby is null or g.gade) and nyhed_maaske_vold(h) end
    order by g.gade desc, nyhed_voldssag(h) desc, (h.status = 'afsluttet'), h.oprettet desc limit 1;
 
   if hid is null then
@@ -287,7 +281,7 @@ begin
 end $$;
 
 revoke execute on function nyhed_staerkt_ord(text), nyhed_ulykke(text), nyhed_voldsord(text), nyhed_ikke_vold(text), er_grov_vold(text), nyhed_om_vold(text, text),
-  nyhed_voldssag(haendelser), nyhed_maaske_vold(haendelser), nyhed_opfoelgning(text), nyhed_by_re(text), nyhed_by(text), nyhed_bydel(text, boolean), nyhed_udland(text),
+  nyhed_voldssag(haendelser), nyhed_maaske_vold(haendelser), nyhed_by_re(text), nyhed_by(text), nyhed_bydel(text, boolean), nyhed_udland(text),
   nyhed_gerningsdel(text, boolean), nyhed_foerste_sted(text), nyhed_sted(text, text), nyhed_alvor_auto(bigint), nyhed_behandl(bigint) from public, anon, authenticated;
 
 -- Kobl på nyhedshentningen. Kun kaldene skiftes ud, så kilder, der er lagt til siden (fx Skive Folkeblad), bliver stående.
@@ -296,10 +290,10 @@ do $do$ declare def text; ny text; begin
   ny := replace(def, 'if nyhed_kobl_auto(nyt) is null then perform nyhed_alvor_auto(nyt); end if;', 'perform nyhed_behandl(nyt);');  -- 15.84
   ny := replace(ny, 'perform nyhed_kobl_auto(nyt);', 'perform nyhed_behandl(nyt);');                                               -- før 15.84
   ny := replace(ny, 'perform nyhed_kobl_auto(id) from', 'perform nyhed_behandl(id) from');
-  -- er_112_nyhed kender ikke "skudepisode", "knivdrab" og "knivangreb"
+  -- er_112_nyhed kender ikke fx "skudepisode", "dobbeltdrab" og "stukket ihjel"
   ny := replace(ny, 'continue when not er_112_nyhed(titel || '' '' || coalesce(resume, ''''));',
-                    'continue when not er_112_nyhed(titel || '' '' || coalesce(resume, '''')) and not (titel ~* ''(skudepisode|knivdrab|knivangreb|skudoffer)'' and er_grov_vold(titel));');
-  if position('skudepisode' in ny) = 0 then raise exception 'nyheder_saml(): filteret ser anderledes ud end ventet – intet er ændret'; end if;
+                    'continue when not er_112_nyhed(titel || '' '' || coalesce(resume, '''')) and not (nyhed_staerkt_ord(titel) and er_grov_vold(titel));');
+  if position('nyhed_staerkt_ord' in ny) = 0 then raise exception 'nyheder_saml(): filteret ser anderledes ud end ventet – intet er ændret'; end if;
   if ny ~ 'nyhed_(kobl|alvor)_auto' or position('nyhed_behandl(nyt)' in ny) = 0 or position('nyhed_behandl(id)' in ny) = 0 then
     raise exception 'nyheder_saml() ser anderledes ud end ventet – intet er ændret';
   end if;

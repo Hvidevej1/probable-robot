@@ -140,6 +140,13 @@ insert into sag (titel, resume, by_navn, skal) values
  ('75-årig dræbt i Herning', 'Han var gående.', 'Herning', false),
  ('Dansker dræbt på Cypern', 'Manden boede i Vejle.', null, false),
  ('Dansker dræbt på Gran Canaria', 'Manden boede i Vejle.', null, false),
+ ('Person dræbt ved Vejle', 'Politiet efterforsker trafikulykken.', 'Vejle', false),
+ ('Mand dræbt i Vejle', 'Ulykken skete mandag. Politiet leder efter vidner.', 'Vejle', false),
+ ('19-årig dræbt ved Vejle', 'Han mistede herredømmet over bilen.', 'Vejle', false),
+ ('To mænd dræbt ved Vejle', 'En bil og en lastbil er kørt sammen.', 'Vejle', false),
+ ('Barn dræbt i Vejle', 'Barnet blev ramt af en bil.', 'Vejle', false),
+ ('Person dræbt i Vejle', 'Der var ild i en villa, oplyser politiet.', 'Vejle', false),
+ ('Mand dræbt på byggeplads i Vejle', 'Han fik en jernplade over sig.', 'Vejle', false),
  -- opfølgning, retssager og omtale
  ('17-årig tilstår farligt angreb med kniv midt i København', null, 'København', false),
  ('Eddies drab rystede Nordjylland, men det var ikke første gang, han blev forsøgt dræbt', 'Manden blev fundet i Frederikshavn.', 'Frederikshavn', false),
@@ -210,9 +217,9 @@ do $$ declare a bigint; b bigint; c bigint; t text; begin
   truncate push_ny;
   c := hent('Nyt om knivstikkeriet i Skive: Knivstikkeri i Skive');
   assert sag_af(c) = sag_af(a) and i_by('Skive') = 1 and push_i('Skive') = 0 and (select status from haendelser) = 'afsluttet', 'afsluttet sag oprettes ikke igen';
-  -- Afsluttet og ældre end 12 timer: ny sag
-  update haendelser set oprettet = now() - interval '13 hours';
-  assert sag_af(hent('Mand stukket ned med kniv i Skive')) <> sag_af(a) and i_by('Skive') = 2, 'ny sag efter 12 timer';
+  -- Ældre end 36 timer: ny sag
+  update haendelser set oprettet = now() - interval '37 hours';
+  assert sag_af(hent('Mand stukket ned med kniv i Skive')) <> sag_af(a) and i_by('Skive') = 2, 'ny sag efter 36 timer';
   perform nulstil();
 
   -- Samme ord i begge led: ingen dubletter, heller ikke når resuméet siger "i volden"
@@ -275,7 +282,7 @@ do $$ declare a bigint; b bigint; c bigint; t text; begin
   perform nulstil();
 
   -- Næste dags opfølgning kobles på den lukkede sag uden ny push
-  foreach t in array array['Politiet søger vidner til knivstikkeri i Skive', 'Mand anholdt efter knivstikkeri i Skive', 'Offer for knivstikkeri i Skive er uden for livsfare'] loop
+  foreach t in array array['35-årig mand stukket ned i Skive Anlæg', 'Knivstikkeri i Skive: 35-årig er død', 'Efterforskning af knivstikkeri i Skive fortsætter', 'Politiet søger vidner til knivstikkeri i Skive', 'Mand anholdt efter knivstikkeri i Skive', 'Offer for knivstikkeri i Skive er uden for livsfare'] loop
     a := hent('Mand stukket ned i Skive');
     update haendelser set sidst_aktiv = now() - interval '30 hours', oprettet = now() - interval '30 hours'; perform luk_gamle(); truncate push_ny;
     assert sag_af(hent(t)) = sag_af(a) and i_by('Skive') = 1 and push_i('Skive') = 0, 'næste dag: ' || t;
@@ -290,6 +297,13 @@ do $$ declare a bigint; b bigint; c bigint; t text; begin
   insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Person tilskadekommen', 'Nørrebrogade 5, 2200 København N', 'Politi');
   a := hent('Skyderi på Amager i København'); b := hent('Knivstikkeri på Nørrebrogade i København');
   assert (select titel like 'Skyderi%' from haendelser where id = sag_af(a)) and (select titel = 'Person tilskadekommen' from haendelser where id = sag_af(b)), 'storby';
+  perform nulstil();
+  -- 112-meldingen er lukket automatisk efter en time: stadig samme sag
+  insert into haendelser (kilde, titel, adresse, kategori, oprettet, sidst_aktiv) values ('112', 'Person tilskadekommen', '7800 Skive', 'Politi', now() - interval '70 minutes', now() - interval '70 minutes');
+  perform luk_gamle(); truncate push_ny;
+  assert sag_af(hent('Knivstikkeri i Skive')) is not null and (select count(*) from haendelser) = 1 and push_i('7800 Skive') = 0, 'lukket 112-melding';
+  perform nulstil();
+  assert sag_af(hent('Dobbeltdrab på Østerbro')) is not null and sag_af(hent('Kvinde stukket ihjel i Haslev')) is not null, 'når frem gennem filteret';
   perform nulstil();
   -- Samme gadenavn i to byer
   insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Knivstik', 'Nørregade, 7500 Holstebro', 'Politi');
