@@ -31,7 +31,11 @@ insert into heli_baser (navn, lat, lon, hjem_doc) values
  ('Base Sønderborg', 54.964, 9.792, 'DOC06'),
  ('Base Karup', 56.300, 9.120, 'DOC07'),
  ('Base Billund 8', 55.740, 9.152, 'DOC08'),
- ('Base Karup 9', 56.300, 9.120, 'DOC09');
+ ('Base Karup 9', 56.300, 9.120, 'DOC09'),
+ ('Base Padborg', 55.200, 9.200, 'DOC12'),
+ ('Base Langeland', 55.200, 10.800, 'DOC13'),
+ ('Base Ærø', 55.200, 10.200, 'DOC14'),
+ ('Base Lolland', 55.200, 11.100, 'DOC15');
 insert into hospitaler values
  ('way/1', 'Aarhus Universitetshospital', 56.191, 10.17),
  ('way/2', 'Rigshospitalet', 55.6972, 12.5667);
@@ -67,7 +71,11 @@ insert into sag values
  ('CHXE5 i Sønderjylland',        'CHXE5', 55.000, 9.200,  10,  100,  true),
  ('Varberg',                      'DOC03', 57.110, 12.250, 10,  110,  false),
  ('Kungsbacka',                   'DOC03', 57.490, 12.080, 10,  110,  false),
- ('Tyskland syd for Padborg',     'DOC06', 54.700, 9.100,  180, 100,  false);
+ ('Tyskland syd for Padborg',     'DOC06', 54.700, 9.100,  180, 100,  false),
+ ('Padborg',                      'DOC12', 54.822, 9.358,  180, 100,  true),
+ ('Langeland syd',                'DOC13', 54.730, 10.694, 180, 100,  true),
+ ('Ærø syd',                      'DOC14', 54.820, 10.428, 180, 100,  true),
+ ('Vestlolland',                  'DOC15', 54.750, 10.980, 180, 100,  true);
 insert into heli_begivenheder (hex, kaldesignal, lat, lon) select navn, kald, lat, lon from sag;
 select heli_saet_mod(b.id, s.kurs, s.kt, 1000) from heli_begivenheder b join sag s on s.navn = b.hex \g /dev/null
 select heli_klassificer() \g /dev/null
@@ -76,12 +84,12 @@ do $$ declare r record; begin
     if r.skal is distinct from r.fik then raise exception 'FEJL «%»: push=%', r.navn, r.fik; end if;
   end loop;
   assert (select mod_retning = 'nordvest' and mod_kurs = 337 from heli_begivenheder where hex like '%Skive 28/12'), 'retning';
-  assert (select count(*) from net.kald) = 5, 'antal push';
+  assert (select count(*) from net.kald) = 9, 'antal push';
   assert pg_get_functiondef('heli_saml()'::regprocedure) like '%pg_advisory_xact_lock%', 'lås';
   -- En rigtigt målt landing giver stadig push
   insert into heli_begivenheder (hex, kaldesignal, lat, lon, anslaaet, kilde) values ('x', 'DOC03', 56.0, 9.0, false, 'adsb.lol');
   perform heli_klassificer();
-  assert (select count(*) from net.kald) = 6, 'målt landing';
+  assert (select count(*) from net.kald) = 10, 'målt landing';
 end $$;
 
 -- Samme flyvning: signalet kommer og går. Kun første "signal tabt" giver push.
@@ -141,5 +149,16 @@ select heli_begivenhed('maalt', 'DOC11', null, 'landet', now() - interval '2 min
 do $$ begin
   assert (select count(*) from heli_begivenheder where hex = 'dedup' and type = 'landet') = 2, 'tab efter start skal gemmes';
   assert (select count(*) from heli_begivenheder where hex = 'maalt' and type = 'landet') = 1, 'målt landing spærrer dublet';
+end $$;
+-- Signalet kommer igen i fart: samme flyvning. Kommer det igen langsomt og bliver hurtigt: ny start.
+insert into helikoptere (hex, kaldesignal, luft, set, efter_signaltab) values
+ ('fortsat', 'DOC07', false, now(), 'ukendt'),
+ ('langsom', 'DOC08', false, now(), 'ukendt');
+do $$ begin
+  assert not heli_signal_igen('fortsat', false, 90), 'fart igen er ikke en ny start';
+  assert (select efter_signaltab = 'fortsat' from helikoptere where hex = 'fortsat'), 'samme flyvning';
+  assert not heli_signal_igen('fortsat', false, 95), 'fortsat flyvning starter ikke igen';
+  assert not heli_signal_igen('langsom', false, 35), 'langsom start er ikke gemt endnu';
+  assert heli_signal_igen('langsom', false, 45), 'langsom start skal gemmes, når farten når 40';
 end $$;
 \echo 'OK: alle test bestået'
