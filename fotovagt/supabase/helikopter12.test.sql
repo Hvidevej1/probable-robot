@@ -172,6 +172,17 @@ do $$ begin
   perform ses('DOC03', 20, 55.65, 9.26, 600, 70, 143); perform ses('DOC03', 23, 55.58, 9.38, 1200, 130, 143); perform til(40);
   assert push() = 0, 'indflyvning med patient';
 
+  -- Samme udkald, men først set 13 km fra basen: stadig et udkald
+  perform nulstil();
+  perform ses('DOC03', 1, 55.66, 9.29, 1200, 130, 143); perform ses('DOC03', 3, 55.58, 9.38, 1200, 130, 143); perform til(20);
+  assert push() = 1, 'udkald først set langt fra basen';
+
+  -- Tabt på vej hjem 22 km fra basen og set igen på et nyt udkald 27 min efter
+  perform nulstil();
+  perform ses('DOC03', 1, 56.00, 9.20, 1500, 95, 10); perform til(12); perform ses('DOC03', 13, 55.94, 9.18, 1500, 110, 184); perform til(30);
+  perform ses('DOC03', 40, 55.90, 9.30, 1500, 110, 30); perform til(55);
+  assert push() = 2, 'nyt udkald 27 min efter hjemtur';
+
   -- Forsvundet ved et hospital (anslået landing) og nyt udkald derfra 22 min efter
   perform nulstil();
   perform ses('DOC03', 1, 55.80, 9.30, 1500, 100, 30); perform ses('DOC03', 6, 56.00, 9.70, 1500, 110, 40); perform ses('DOC03', 15, 56.10, 9.95, 1500, 110, 50);
@@ -215,4 +226,7 @@ do $$ begin
   assert not has_function_privilege('anon', 'heli_begivenhed(text,text,text,text,timestamptz,float8,float8,boolean,text)', 'execute'), 'anon må ikke melde landinger';
   assert not has_function_privilege('authenticated', 'heli_vaek_fra_base(heli_begivenheder)', 'execute'), 'adgang';
 end $$;
+create or replace function heli_vaek_fra_base(b heli_begivenheder) returns boolean language sql stable set search_path = public as $$ select false $$;
+\ir helikopter12.sql
+do $$ begin assert (select prosrc like '%15.86%' from pg_proc where proname = 'heli_vaek_fra_base'), 'slået til igen'; end $$;
 \echo 'OK: alle test bestået'

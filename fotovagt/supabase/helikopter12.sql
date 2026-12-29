@@ -21,7 +21,7 @@ do $do$ declare r record; begin
   for r in select p.oid::regprocedure navn, p.prosrc from pg_proc p
             where p.pronamespace = 'public'::regnamespace and p.proname in ('heli_begivenhed', 'heli_gem_fly', 'heli_vaek_fra_base') loop
     if md5(r.prosrc) not in ('7fdcf04c79ccce9353192700580d242e', '1029b584b10d788de56752b2ad7bdaab', '3a62e282440b79f72ea6d8ef50a2b5e5')   -- i drift 29/12-2026
-       and position('Fotovagt 15.86' in r.prosrc) = 0 then
+       and position('Fotovagt 15.86' in r.prosrc) = 0 and r.prosrc !~ '^\s*select false\s*$' then   -- "select false": alarmen er slået fra
       raise exception '% er ændret siden 29/12-2026 – intet er ændret. Flet ændringen ind i helikopter12.sql først', r.navn;
     end if;
   end loop;
@@ -49,14 +49,15 @@ $$;
 
 -- ---------- Skal "signal tabt" give push? ----------
 
--- Er helikopteren lige lettet fra en base (højst 30 minutter) uden at have været nede siden? Så er der ingen patient med.
-create or replace function heli_lige_lettet(b heli_begivenheder) returns boolean
+-- Kan der være en patient med? Ja, når helikopteren har været nede (målt eller anslået) uden for base og hospital
+-- de seneste 2 timer og ikke har været ved en base eller et hospital siden. Ellers er den på vej ud til et udkald.
+create or replace function heli_maaske_patient(b heli_begivenheder) returns boolean
 language sql stable set search_path = public as $$
   select coalesce((
-    select e.type = 'lettet' and exists (select 1 from heli_baser s where s.aktiv and heli_afstand(s.lat, s.lon, e.lat, e.lon) <= 8)
-      from heli_begivenheder e
-     where coalesce(e.kaldesignal, e.reg) = coalesce(b.kaldesignal, b.reg) and e.id <> b.id and e.tid <= b.tid and e.tid > b.tid - interval '30 minutes'
-     order by e.tid desc, e.id desc limit 1), false)
+    select e.sted_type = 'felt' from heli_begivenheder e
+     where e.type = 'landet' and e.sted_type is not null and coalesce(e.kaldesignal, e.reg) = coalesce(b.kaldesignal, b.reg) and e.id <> b.id
+       and e.tid < b.tid and e.tid > b.tid - interval '2 hours'
+     order by e.tid desc limit 1), false)
 $$;
 
 -- Ser kun på selve positionen: i Danmark, i fart, væk fra hjemmebasen og ikke på vej mod et hospital
@@ -67,13 +68,13 @@ language sql stable set search_path = public as $$
     and coalesce((select heli_afstand(b.lat, b.lon, h.lat, h.lon) > 5 and heli_kursafvigelse(b.lat, b.lon, h.lat, h.lon, b.mod_kurs) > 45
                     from heli_hjemmebase(b.kaldesignal, b.reg) h limit 1), false)
     -- Hospital forude: under 15 km og højst 25 grader fra kursen, eller helt tæt på (2 km). Så er det en almindelig indflyvning.
-    -- Er den lige lettet fra basen, er den på vej ud, og så tæller kun et hospital under 5 km forude.
+    -- Kan der ikke være en patient med, er den på vej ud, og så tæller kun et hospital under 5 km forude.
     -- Private klinikker, genoptræning og akuthuse tæller ikke, for dertil flyves ikke med patienter
     and not exists (
       select 1 from hospitaler hp
        where hp.navn !~* 'privathospital|psykiatri|hospice|tandlæge|plejehjem|aleris|capio|veneklinik|brørup|rehabilitering|maritime|akuthus|sundhedshus|sundhedscenter|lægehus'
          and (heli_afstand(b.lat, b.lon, hp.lat, hp.lon) < 2
-              or heli_afstand(b.lat, b.lon, hp.lat, hp.lon) < case when heli_lige_lettet(b) then 5 else 15 end and heli_kursafvigelse(b.lat, b.lon, hp.lat, hp.lon, b.mod_kurs) <= 25))
+              or heli_afstand(b.lat, b.lon, hp.lat, hp.lon) < case when heli_maaske_patient(b) then 15 else 5 end and heli_kursafvigelse(b.lat, b.lon, hp.lat, hp.lon, b.mod_kurs) <= 25))
 $$;
 
 -- Kaldes af heli_klassificer. Siger den ja, sendes push, og meldingen mærkes, så resten af flyvningen ikke giver flere.
@@ -179,10 +180,13 @@ begin
   end if;
   -- Fotovagt 15.86: signalet er væk (heli_saml har gemt et signaltab med tiden gl.set) og kommer igen inden for 30 minutter
   -- i fart eller højde: samme flyvning. Forsvandt den ved en base eller et hospital, er det en ny.
+  -- Var den på vej hjem mod sin base, er grænsen 15 minutter, for så er den sikkert landet dér.
   fortsat := not lav and gl.hex is not null and not gl.luft and t <= gl.set + interval '30 minutes'
     and (coalesce(kt, 0) >= 60 or coalesce(hft, 0) >= 700)
     and exists (select 1 from heli_begivenheder e where e.hex = gl.hex and e.type = 'landet' and e.anslaaet and e.tid = gl.set
-                   and e.mod_base is null and coalesce(e.sted_type, '') not in ('base', 'hospital'));
+                   and e.mod_base is null and coalesce(e.sted_type, '') not in ('base', 'hospital')
+                   and (t <= gl.set + interval '15 minutes' or not exists (
+                     select 1 from heli_hjemmebase(gl.kaldesignal, gl.reg) hb where heli_kursafvigelse(e.lat, e.lon, hb.lat, hb.lon, e.mod_kurs) <= 30)));
   -- En langsom start er først i luften ved 40 knob, så den gemmes som "lettet"
   i_luft := not lav and (coalesce(gl.luft, false) or fortsat or coalesce(kt, 0) >= 40);
   insert into helikoptere (hex, kaldesignal, reg, type, lat, lon, hoejde_ft, fart_kt, kurs, paa_jorden, set, opdateret, luft)
@@ -237,7 +241,7 @@ do $do$ declare f text; g text; begin
 end $do$;
 
 revoke execute on function heli_i_danmark(float8, float8), heli_kursafvigelse(float8, float8, float8, float8, numeric),
-  heli_signal_tabt_kandidat(heli_begivenheder), heli_vaek_fra_base(heli_begivenheder), heli_tab_efter_skadested(heli_begivenheder), heli_lige_lettet(heli_begivenheder),
+  heli_signal_tabt_kandidat(heli_begivenheder), heli_vaek_fra_base(heli_begivenheder), heli_tab_efter_skadested(heli_begivenheder), heli_maaske_patient(heli_begivenheder),
   heli_begivenhed(text, text, text, text, timestamptz, float8, float8, boolean, text), heli_gem_fly(jsonb, timestamptz, text) from public, anon, authenticated;
 
 commit;

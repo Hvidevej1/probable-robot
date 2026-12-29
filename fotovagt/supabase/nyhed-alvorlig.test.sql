@@ -62,6 +62,17 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Mand myrdet i Skive', null, 'Skive', true),
  ('Mand overfaldet med kniv i Skive', null, 'Skive', true),
  ('Skud mod bil i Ishøj', null, 'Ishøj', true),
+ ('Kvinde dræbt i Køge', 'Politiet eftersøger en hvid varevogn.', 'Køge', true),
+ ('Kvinde dræbt i Odense', 'En 45-årig mand er sigtet. Han kørte selv til politiet.', 'Odense', true),
+ ('Mand dræbt i Sønderborg', 'En bil er set køre fra stedet.', 'Sønderborg', true),
+ ('Mand dræbt i Odense natten til søndag', 'Han døde efter et voldsomt overfald. Trafikken er omlagt.', 'Odense', true),
+ ('Mand dræbt i bil i Køge', null, 'Køge', true),
+ ('Mand dræbt i Kolding, brandvæsnet fandt ham', null, 'Kolding', true),
+ ('Brandmand stukket ned i Odense', null, 'Odense', true),
+ ('Skyderi i Odense: Politiet på jagt', null, 'Odense', true),
+ ('Skyderi nytårsaften i Odense: Naboer troede det var fyrværkeri', null, 'Odense', true),
+ ('Mand knivdræbt i Odense', null, 'Odense', true),
+ ('Mand stukket med kniv i hals i Herning', null, 'Herning', true),
  -- dansk sag, der også nævner udlandet
  ('Skyderi i København: Mand anholdt i Malmø', null, 'København', true),
  ('Knivstikkeri i Aarhus - gerningsmand anholdt i Tyskland', null, 'Aarhus', true),
@@ -123,6 +134,12 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Mand stukket af hveps i halsen i Odense', null, 'Odense', false),
  ('Mand dræbt af tog på vej hjem i Odense', null, 'Odense', false),
  ('Tre skudt i test af våben i Odense', null, 'Odense', false),
+ ('Person dræbt i Vejle', 'To køretøjer stødte sammen på Horsensvej.', 'Vejle', false),
+ ('En dræbt på E45 ved Vejle', null, 'Vejle', false),
+ ('Gående dræbt i Herning', null, 'Herning', false),
+ ('75-årig dræbt i Herning', 'Han var gående.', 'Herning', false),
+ ('Dansker dræbt på Cypern', 'Manden boede i Vejle.', null, false),
+ ('Dansker dræbt på Gran Canaria', 'Manden boede i Vejle.', null, false),
  -- opfølgning, retssager og omtale
  ('17-årig tilstår farligt angreb med kniv midt i København', null, 'København', false),
  ('Eddies drab rystede Nordjylland, men det var ikke første gang, han blev forsøgt dræbt', 'Manden blev fundet i Frederikshavn.', 'Frederikshavn', false),
@@ -255,6 +272,32 @@ do $$ declare a bigint; b bigint; c bigint; t text; begin
   -- "dræbt" hænges ikke på et indbrud
   insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Indbrud', 'Odense', 'Politi');
   a := hent('Kvinde dræbt i Odense', 'Politiet er til stede.'); assert (select titel like 'Kvinde%' from haendelser where id = sag_af(a)), 'dræbt ikke på indbrud';
+  perform nulstil();
+
+  -- Næste dags opfølgning kobles på den lukkede sag uden ny push
+  foreach t in array array['Politiet søger vidner til knivstikkeri i Skive', 'Mand anholdt efter knivstikkeri i Skive', 'Offer for knivstikkeri i Skive er uden for livsfare'] loop
+    a := hent('Mand stukket ned i Skive');
+    update haendelser set sidst_aktiv = now() - interval '30 hours', oprettet = now() - interval '30 hours'; perform luk_gamle(); truncate push_ny;
+    assert sag_af(hent(t)) = sag_af(a) and i_by('Skive') = 1 and push_i('Skive') = 0, 'næste dag: ' || t;
+    perform nulstil();
+  end loop;
+  -- Frisk 112-melding uden voldsord i en mindre by: samme sag. I en storby kun i samme gade
+  foreach t in array array['Skud', 'Skud hørt', 'Slagsmål', 'Grov vold', 'Politiaktion', 'Stort politiopbud', 'Person tilskadekommen', 'Livløs person', 'Mistænkeligt dødsfald'] loop
+    insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', t, 'Skive', 'Politi', now() - interval '20 minutes');
+    assert sag_af(hent('Skyderi i Skive')) is not null and i_by('Skive') = 1, '112-melding: ' || t;
+    perform nulstil();
+  end loop;
+  insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Person tilskadekommen', 'Nørrebrogade 5, 2200 København N', 'Politi');
+  a := hent('Skyderi på Amager i København'); b := hent('Knivstikkeri på Nørrebrogade i København');
+  assert (select titel like 'Skyderi%' from haendelser where id = sag_af(a)) and (select titel = 'Person tilskadekommen' from haendelser where id = sag_af(b)), 'storby';
+  perform nulstil();
+  -- Samme gadenavn i to byer
+  insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Knivstik', 'Nørregade, 7500 Holstebro', 'Politi');
+  a := hent('Mand skudt på Nørregade i Odense'); assert (select adresse = 'Odense' from haendelser where id = sag_af(a)), 'gade i anden by';
+  perform nulstil();
+  -- Trafikulykke: "dræbt" kobles til ulykken og giver ikke en voldssag
+  insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Trafikulykke', 'Vejle', 'Trafik');
+  a := hent('Person dræbt i Vejle', 'To køretøjer stødte sammen på Horsensvej i Vejle.'); assert (select count(*) from haendelser) = 1, 'dræbt i trafikulykke';
   perform nulstil();
 
   -- To byer med samme navn, og en overskrift som er_112_nyhed ikke kender
