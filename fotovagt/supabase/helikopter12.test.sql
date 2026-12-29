@@ -143,6 +143,14 @@ do $$ begin
   assert push(false) = 2 and push() = 0 and (select tekst like '%fløj patienten%' from haendelser), 'push og linje om patienten';
   truncate haendelser;
 
+  -- Landet på mark tidligere, men på basen siden: nu er tabet på næste tur det bedste skadested, og hospitalet giver push
+  perform nulstil();
+  insert into heli_begivenheder (hex, kaldesignal, type, tid, lat, lon, anslaaet, sted_type, behandlet, sidst_kt) values
+   ('h', 'DOC03', 'landet', test_nu() - interval '150 minutes', 56.0, 9.5, false, 'felt', true, null), ('h', 'DOC03', 'landet', test_nu() - interval '120 minutes', 55.74, 9.15, false, 'base', true, null),
+   ('h', 'DOC03', 'landet', test_nu() - interval '45 minutes', 56.1, 9.9, true, 'felt', true, 120), ('h', 'DOC03', 'landet', test_nu(), 56.191, 10.170, false, null, false, null);
+  perform heli_klassificer();
+  assert push(false) = 1 and (select f.anslaaet from heli_begivenheder b join heli_begivenheder f on f.id = b.fra_begivenhed), 'base imellem';
+
   -- Tabt på vej ud, set igen og målt landet på mark 12 min efter: stedet er nu kendt, så landingen gemmes med push
   perform nulstil();
   perform ses('DOC03', 5, 56.20, 9.23, 1500, 95, 337); perform ses('DOC03', 14, 56.30, 9.18, 900, 80, 337); perform ses('DOC03', 17, 56.33, 9.16, null, 0, 337);

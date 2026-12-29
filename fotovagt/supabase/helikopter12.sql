@@ -105,7 +105,11 @@ language sql stable set search_path = public as $$
   select x.anslaaet and coalesce(x.sidst_kt, 0) >= 60 and exists (
     select 1 from heli_begivenheder f
      where f.type = 'landet' and not f.anslaaet and f.sted_type = 'felt' and coalesce(f.kaldesignal, f.reg) = coalesce(x.kaldesignal, x.reg)
-       and f.tid < x.tid and f.tid > x.tid - interval '3 hours')
+       and f.tid < x.tid and f.tid > x.tid - interval '3 hours'
+       -- og ikke har været ved en base eller et hospital siden
+       and not exists (select 1 from heli_begivenheder m
+                        where m.type = 'landet' and m.sted_type in ('base', 'hospital') and coalesce(m.kaldesignal, m.reg) = coalesce(x.kaldesignal, x.reg)
+                          and m.tid > f.tid and m.tid < x.tid))
 $$;
 
 -- ---------- Gem starter og landinger ----------
