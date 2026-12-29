@@ -40,7 +40,10 @@ language sql immutable set search_path = public as $$
       lower(coalesce(titel, '')) ~ '(knivstik|knivoverfald|knivdrab|\mstukket\M.*(ned|kniv|bryst|hals|mave|ryg|slagsmål)|skyderi|skudepisode|skuddrab|\m(person|mand|kvinde|dreng|pige|[0-9]{1,3}-årig) (er |blev |er blevet )?skudt\M|\mskudt (og|i) |\mdrab(et)? (på|i)\M|\mdrabsforsøg)'
       or (
         lower(coalesce(titel, '')) ~ '\mdræbt\M'
-        and lower(coalesce(titel, '')) ~ '(kniv|skyderi|skudepisode|\mskudt?\M|stukket|\mdrab|\mvold(en|smand|elig|eligt|elige)?\M|overfald)'
+        and (
+          lower(coalesce(titel, '')) ~ '(kniv|skyderi|skudepisode|\mskudt?\M|stukket|\mdrab|\mvold\M|\mvold(elig|eligt|elige)\M|\mvoldsmand(en|ens)?\M|\mvoldsmænd(ene|enes)?\M|overfald)'
+          or (lower(coalesce(titel, '')) ~ '\m(efter|af|grov) volden\M' and lower(coalesce(titel, '')) !~ '\m(på|i|ved|fra) volden\M')
+        )
       )
     )
     -- Fyrværkeri, billedsprog og dyr. Hele ord, så "Jægerspris", "jagten" og "hunden" ikke spærrer en rigtig sag.
@@ -107,7 +110,10 @@ create or replace function nyhed_voldsspor(t text) returns boolean
 language sql immutable set search_path = public as $$
   select coalesce(t, '') ~* '(knivstik|knivoverfald|knivdrab|stukket|skyderi|skudepisode|skuddrab|\mskudt\M|\mdrab)'
       or (coalesce(t, '') ~* '\mdræbt\M'
-          and coalesce(t, '') ~* '(\mvold(en|smand|elig|eligt|elige)?\M|\moverfald|kniv|\mskudt\M|stukket)')
+          and (
+            coalesce(t, '') ~* '(\mvold\M|\mvold(elig|eligt|elige)\M|\mvoldsmand(en|ens)?\M|\mvoldsmænd(ene|enes)?\M|\moverfald|kniv|\mskudt\M|stukket)'
+            or (coalesce(t, '') ~* '\m(efter|af|grov) volden\M' and coalesce(t, '') !~* '\m(på|i|ved|fra) volden\M')
+          ))
 $$;
 
 revoke execute on function nyhed_by_noegle(text), nyhed_by(text), nyhed_titel_andet_sted(text), er_grov_vold(text), nyhed_voldsspor(text), nyhed_alvor_auto(bigint) from public, anon, authenticated;

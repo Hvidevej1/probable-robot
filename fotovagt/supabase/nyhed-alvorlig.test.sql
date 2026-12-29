@@ -107,7 +107,10 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Mand dræbt efter vold i Skive', null, 'Skive', true),
  ('Jæger skudt under jagt i Skive', null, 'Skive', false),
  ('Kvinde dræbt af voldsmand i Odense', null, 'Odense', true),
- ('Mand skudt af jægers våben i Skive', null, 'Skive', false);
+ ('Mand skudt af jægers våben i Skive', null, 'Skive', false),
+ ('Kvinde dræbt af voldsmanden i Odense', null, 'Odense', true),
+ ('Mand dræbt på Volden i Aarhus', null, 'Aarhus', false),
+ ('Mand dræbt efter volden i Skive', null, 'Skive', true);
 do $$ declare s sag; b text; v boolean; begin
   for s in select * from sag loop
     b := nyhed_by(s.titel);
