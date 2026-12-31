@@ -174,9 +174,8 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Der blev skudt mod en bil i Odense', null, 'Odense', true),
  ('Politiet afviser bandekonflikt efter skyderi i Odense', null, 'Odense', true),
  ('Skudt mod mål i Odense', null, 'Odense', false),
- ('Politiet afviser skyderi i Odense', null, 'Odense', false),
- ('Falsk alarm: Intet skyderi i Odense', null, 'Odense', false),
- ('Formodet skyderi i Odense var fyrværkeri', null, 'Odense', false);
+ ('Knivstikkeri i Odense - ingen skud affyret', null, 'Odense', true),
+ ('Skyderi i Odense: Nummerplade var falsk', null, 'Odense', true);
 do $$ declare s sag; b text; v boolean; begin
   for s in select * from sag order by nr loop
     b := nullif(nyhed_sted(s.titel, s.resume), '');

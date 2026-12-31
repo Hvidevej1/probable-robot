@@ -73,8 +73,6 @@ language sql immutable set search_path = public as $$
     and lower(coalesce(titel, '')) !~ '(grundlovsforhør|varetægt|\msigtet|\mtiltal|\mdømt|\midømt|\midømmes|\mdømmes|domfæld|\mskyldig|frikend|frifund|frifind|livstid|\manklag|forvaring|tilstå|erkend|retsmøde|forsøgt dræbt|rystede|drabssag|genoptag|genåbn|uopklaret|årsdag|\mår (siden|efter)|\mi (19|20)\d\d)'
     -- Baggrund, opfølgning, tal og omtale
     and lower(coalesce(titel, '')) !~ '(dokumentar|fortæller|ruster|færre|flere (drab|skyderier|knivstikkerier)|antallet af|statistik|stigning|bandeopgør|uagtsomt|frigiver billeder|\mløsladt|ny bog|\mbog om|\møver\M|øvelse|fakkeltog|mindehøjtidelighed|\mmindes\M|begravet|begraves|demonstration(er)? (mod|efter)|visitationszone)'
-    -- Afkræftet: "Politiet afviser skyderi", "Falsk alarm", "skyderi var fyrværkeri"
-    and lower(coalesce(titel, '')) !~ '(falsk alarm|\mafvis(er|te) (skyderi|skud|knivstik|drab)|\m(intet|ikke|ingen) (skyderi|skud|knivstik|drab)|(skyderi|skud|knivstik)\w* .{0,30}\mvar (bare |blot |kun )?(fyrværkeri|en øvelse|falsk))'
 $$;
 
 -- Nyheden handler om vold (også retssager og opfølgning) og må derfor kun kobles til en voldssag.
