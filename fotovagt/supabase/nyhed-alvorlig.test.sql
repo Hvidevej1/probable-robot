@@ -168,7 +168,15 @@ insert into sag (titel, resume, by_navn, skal) values
  ('Politiet frigiver billeder efter knivstikkeri i Skive', null, 'Skive', false),
  ('Mand løsladt efter skyderi i Fredericia', null, 'Fredericia', false),
  ('Ny bog om drabet i København', null, 'København', false),
- ('Politiet øver efter knivstikkeri i Skive', null, 'Skive', false);
+ ('Politiet øver efter knivstikkeri i Skive', null, 'Skive', false),
+ ('Mand knivstukket i Odense', null, 'Odense', true),
+ ('Skudveksling i Odense', null, 'Odense', true),
+ ('Der blev skudt mod en bil i Odense', null, 'Odense', true),
+ ('Politiet afviser bandekonflikt efter skyderi i Odense', null, 'Odense', true),
+ ('Skudt mod mål i Odense', null, 'Odense', false),
+ ('Politiet afviser skyderi i Odense', null, 'Odense', false),
+ ('Falsk alarm: Intet skyderi i Odense', null, 'Odense', false),
+ ('Formodet skyderi i Odense var fyrværkeri', null, 'Odense', false);
 do $$ declare s sag; b text; v boolean; begin
   for s in select * from sag order by nr loop
     b := nullif(nyhed_sted(s.titel, s.resume), '');
@@ -309,6 +317,12 @@ do $$ declare a bigint; b bigint; c bigint; t text; begin
     assert sag_af(hent('Knivstikkeri i ' || t, null, '30 minutes')) is not null and i_by(t) = 1 and push_i(t) = 0, 'regnet fra nyhedens tid: ' || t;
     perform nulstil();
   end loop;
+  -- En 112-melding, der er meget nyere end nyheden, er ikke samme sag
+  insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', 'Overfald', 'Odense', 'Politi', now() - interval '10 minutes'); truncate push_ny;
+  a := hent('Skyderi i Odense', null, '5 hours'); assert (select titel like 'Skyderi%' from haendelser where id = sag_af(a)) and push_i('Odense') = 1, '112-melding nyere end nyheden';
+  perform nulstil();
+  assert sag_af(hent('Mand knivstukket i Odense')) is not null and push_i('Odense') = 1, 'knivstukket når frem';
+  perform nulstil();
   insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', 'Person tilskadekommen', 'Nørrebrogade 5, 2200 København N', 'Politi', now() - interval '100 minutes');
   a := hent('Skyderi på Amager i København'); b := hent('Knivstikkeri på Nørrebrogade i København');
   assert (select titel like 'Skyderi%' from haendelser where id = sag_af(a)) and (select titel = 'Person tilskadekommen' from haendelser where id = sag_af(b)), 'storby, samme gade';

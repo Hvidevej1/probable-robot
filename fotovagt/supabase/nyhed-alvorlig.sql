@@ -29,7 +29,7 @@ end $do$;
 -- Ord, der i sig selv betyder grov vold
 create or replace function nyhed_staerkt_ord(t text) returns boolean
 language sql immutable set search_path = public as $$
-  select lower(coalesce(t, '')) ~ '(knivstik|knivoverfald|knivdrab|knivangreb|skyderi|skudepisode|skuddrab|skudoffer|dobbeltdrab|ramt af (et |flere )?skud\M|\mskud affyret|affyret skud|\mskud mod (en |et |to )?(bil|hus|villa|lejlighed|bolig|mand|person|politi|dør|vindue|butik|café)|\mdrab(et)? (på|i|ved|nær)\M|\mdrabsforsøg|\mstukket (ned|ihjel|med kniv)\M|\mmyrdet\M|\m(kniv|skud)dræbt\M|(overfald|angreb)\w* .{0,20}\mkniv)'
+  select lower(coalesce(t, '')) ~ '(knivstik|knivstukket|skudveksling|knivoverfald|knivdrab|knivangreb|skyderi|skudepisode|skuddrab|skudoffer|dobbeltdrab|ramt af (et |flere )?skud\M|\mskud affyret|affyret skud|\mskudt? mod (en |et |to )?(bil|hus|villa|lejlighed|bolig|mand|person|politi|dør|vindue|butik|café)|\mdrab(et)? (på|i|ved|nær)\M|\mdrabsforsøg|\mstukket (ned|ihjel|med kniv)\M|\mmyrdet\M|\m(kniv|skud)dræbt\M|(overfald|angreb)\w* .{0,20}\mkniv)'
 $$;
 
 -- Ulykke, brand eller andet, hvor nogen er dræbt uden at det er vold. Bruges på overskrifter
@@ -73,6 +73,8 @@ language sql immutable set search_path = public as $$
     and lower(coalesce(titel, '')) !~ '(grundlovsforhør|varetægt|\msigtet|\mtiltal|\mdømt|\midømt|\midømmes|\mdømmes|domfæld|\mskyldig|frikend|frifund|frifind|livstid|\manklag|forvaring|tilstå|erkend|retsmøde|forsøgt dræbt|rystede|drabssag|genoptag|genåbn|uopklaret|årsdag|\mår (siden|efter)|\mi (19|20)\d\d)'
     -- Baggrund, opfølgning, tal og omtale
     and lower(coalesce(titel, '')) !~ '(dokumentar|fortæller|ruster|færre|flere (drab|skyderier|knivstikkerier)|antallet af|statistik|stigning|bandeopgør|uagtsomt|frigiver billeder|\mløsladt|ny bog|\mbog om|\møver\M|øvelse|fakkeltog|mindehøjtidelighed|\mmindes\M|begravet|begraves|demonstration(er)? (mod|efter)|visitationszone)'
+    -- Afkræftet: "Politiet afviser skyderi", "Falsk alarm", "skyderi var fyrværkeri"
+    and lower(coalesce(titel, '')) !~ '(falsk alarm|\mafvis(er|te) (skyderi|skud|knivstik|drab)|\m(intet|ikke|ingen) (skyderi|skud|knivstik|drab)|(skyderi|skud|knivstik)\w* .{0,30}\mvar (bare |blot |kun )?(fyrværkeri|en øvelse|falsk))'
 $$;
 
 -- Nyheden handler om vold (også retssager og opfølgning) og må derfor kun kobles til en voldssag.
@@ -235,7 +237,8 @@ begin   -- Fotovagt 15.86
   -- Samme sag, i den rækkefølge:
   --  1. en voldssag fra de seneste 36 timer. Også en afsluttet, for luk_gamle() lukker selv efter en time, og sagen omtales igen dagen efter
   --  2. en frisk 112-melding (åben eller lukket automatisk), der måske er den samme (nyhed_maaske_vold).
-  --     I storbyer kun i samme gade, eller når 112-meldingen højst er 90 minutter ældre end nyheden (Hans' valg 31/12-2026:
+  --     I storbyer kun i samme gade, eller når 112-meldingen er højst 90 minutter ældre
+  --     og højst 45 minutter nyere end nyheden (Hans' valg 31/12-2026:
   --     hellere en overset push end to om samme sag)
   -- Står der en by i nyheden, skal den passe. En gade alene tæller kun uden by og inden for samme storby.
   select h.id into hid from haendelser h,
@@ -244,7 +247,7 @@ begin   -- Fotovagt 15.86
    where h.oprettet > now() - interval '36 hours' and h.status <> 'annulleret'
      and (x.sted ~ by_re or g.gade)
      and case when nyhed_voldssag(h) then true
-              else (h.status <> 'afsluttet' or h.auto_lukket) and (storby is null or g.gade or h.oprettet > least(tid, now()) - interval '90 minutes') and nyhed_maaske_vold(h) end
+              else (h.status <> 'afsluttet' or h.auto_lukket) and (storby is null or g.gade or h.oprettet between least(tid, now()) - interval '90 minutes' and tid + interval '45 minutes') and nyhed_maaske_vold(h) end
    order by g.gade desc, nyhed_voldssag(h) desc, (h.status = 'afsluttet'), h.oprettet desc limit 1;
 
   if hid is null then
