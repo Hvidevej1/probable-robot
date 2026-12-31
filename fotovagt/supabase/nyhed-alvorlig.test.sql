@@ -288,15 +288,35 @@ do $$ declare a bigint; b bigint; c bigint; t text; begin
     assert sag_af(hent(t)) = sag_af(a) and i_by('Skive') = 1 and push_i('Skive') = 0, 'næste dag: ' || t;
     perform nulstil();
   end loop;
-  -- Frisk 112-melding uden voldsord i en mindre by: samme sag. I en storby kun i samme gade
+  -- Frisk 112-melding uden voldsord i en mindre by: samme sag. I en storby se nedenfor
   foreach t in array array['Skud', 'Skud hørt', 'Slagsmål', 'Grov vold', 'Politiaktion', 'Stort politiopbud', 'Person tilskadekommen', 'Livløs person', 'Mistænkeligt dødsfald'] loop
     insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', t, 'Skive', 'Politi', now() - interval '20 minutes');
     assert sag_af(hent('Skyderi i Skive')) is not null and i_by('Skive') = 1, '112-melding: ' || t;
     perform nulstil();
   end loop;
-  insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Person tilskadekommen', 'Nørrebrogade 5, 2200 København N', 'Politi');
+  -- (storby) højst 90 minutter gammel: samme sag uden ny push, også uden gade. Ældre: kun i samme gade
+  foreach t in array array['København', 'Aarhus', 'Odense', 'Aalborg'] loop
+    insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', 'Overfald', t, 'Politi', now() - interval '80 minutes'); truncate push_ny;
+    a := hent('Knivstikkeri i ' || t);
+    assert (select titel = 'Overfald' from haendelser where id = sag_af(a)) and i_by(t) = 1 and push_i(t) = 0, 'storby inden for 90 minutter: ' || t;
+    perform nulstil();
+    insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', 'Overfald', t, 'Politi', now() - interval '100 minutes'); truncate push_ny;
+    a := hent('Knivstikkeri i ' || t);
+    assert (select titel like 'Knivstikkeri%' from haendelser where id = sag_af(a)) and i_by(t) = 2 and push_i(t) = 1, 'storby efter 90 minutter: ' || t;
+    perform nulstil();
+    -- Tiden regnes fra nyheden, ikke fra hvornår den blev hentet
+    insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', 'Overfald', t, 'Politi', now() - interval '110 minutes'); truncate push_ny;
+    assert sag_af(hent('Knivstikkeri i ' || t, null, '30 minutes')) is not null and i_by(t) = 1 and push_i(t) = 0, 'regnet fra nyhedens tid: ' || t;
+    perform nulstil();
+  end loop;
+  insert into haendelser (kilde, titel, adresse, kategori, oprettet) values ('112', 'Person tilskadekommen', 'Nørrebrogade 5, 2200 København N', 'Politi', now() - interval '100 minutes');
   a := hent('Skyderi på Amager i København'); b := hent('Knivstikkeri på Nørrebrogade i København');
-  assert (select titel like 'Skyderi%' from haendelser where id = sag_af(a)) and (select titel = 'Person tilskadekommen' from haendelser where id = sag_af(b)), 'storby';
+  assert (select titel like 'Skyderi%' from haendelser where id = sag_af(a)) and (select titel = 'Person tilskadekommen' from haendelser where id = sag_af(b)), 'storby, samme gade';
+  -- Et indbrud eller røveri sluger stadig ikke nyheden
+  perform nulstil();
+  insert into haendelser (kilde, titel, adresse, kategori) values ('112', 'Røveri med kniv', 'Odense', 'Politi'), ('112', 'Indbrud', 'Odense', 'Politi');
+  a := hent('Knivstikkeri i Odense');
+  assert (select titel like 'Knivstikkeri%' from haendelser where id = sag_af(a)) and push_i('Odense') = 3, 'røveri i storby';
   perform nulstil();
   -- 112-meldingen er lukket automatisk efter en time: stadig samme sag
   insert into haendelser (kilde, titel, adresse, kategori, oprettet, sidst_aktiv) values ('112', 'Person tilskadekommen', '7800 Skive', 'Politi', now() - interval '70 minutes', now() - interval '70 minutes');

@@ -6,7 +6,7 @@
 --  1. Har kontoret selv koblet, fjernet eller afvist nyheden, røres den ikke igen.
 --  2. Handler overskriften ikke om grov vold, kobles den som før (nyhed_kobl_auto).
 --  3. Handler den om grov vold, må den kun kobles til en voldssag i samme by:
---     en sag fra de seneste 36 timer, også en afsluttet, eller en frisk 112-melding, der ligner. Det giver ingen ny push.
+--     en sag fra de seneste 36 timer, også en afsluttet, eller en frisk 112-melding, der ligner (i storbyer højst 90 minutter før nyheden, eller i samme gade). Det giver ingen ny push.
 --  4. Findes der ingen, oprettes en hændelse, når nyheden er højst 6 timer gammel, stedet er dansk, og overskriften ikke
 --     er en opfølgning. En annulleret voldssag i samme by spærrer i 6 timer (3 i storbyer).
 -- Kør efter nyhedsfeed.sql og nyhed-handlinger.sql. Kan køres flere gange, men er alarmen slået fra, slås den til igen. Køres nyhedsfeed.sql igen, skal denne køres bagefter. Slå fra igen: se nederst i filen.
@@ -234,7 +234,9 @@ begin   -- Fotovagt 15.86
 
   -- Samme sag, i den rækkefølge:
   --  1. en voldssag fra de seneste 36 timer. Også en afsluttet, for luk_gamle() lukker selv efter en time, og sagen omtales igen dagen efter
-  --  2. en frisk 112-melding (åben eller lukket automatisk), der måske er den samme (nyhed_maaske_vold). I storbyer kun i samme gade
+  --  2. en frisk 112-melding (åben eller lukket automatisk), der måske er den samme (nyhed_maaske_vold).
+  --     I storbyer kun i samme gade, eller når 112-meldingen højst er 90 minutter ældre end nyheden (Hans' valg 31/12-2026:
+  --     hellere en overset push end to om samme sag)
   -- Står der en by i nyheden, skal den passe. En gade alene tæller kun uden by og inden for samme storby.
   select h.id into hid from haendelser h,
     lateral (select lower(concat_ws(' ', h.adresse, h.omraade, h.titel)) sted) x,
@@ -242,7 +244,7 @@ begin   -- Fotovagt 15.86
    where h.oprettet > now() - interval '36 hours' and h.status <> 'annulleret'
      and (x.sted ~ by_re or g.gade)
      and case when nyhed_voldssag(h) then true
-              else (h.status <> 'afsluttet' or h.auto_lukket) and (storby is null or g.gade) and nyhed_maaske_vold(h) end
+              else (h.status <> 'afsluttet' or h.auto_lukket) and (storby is null or g.gade or h.oprettet > least(tid, now()) - interval '90 minutes') and nyhed_maaske_vold(h) end
    order by g.gade desc, nyhed_voldssag(h) desc, (h.status = 'afsluttet'), h.oprettet desc limit 1;
 
   if hid is null then
