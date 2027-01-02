@@ -680,6 +680,30 @@ assert.equal(kald.length, 1, "første tidspunkt sender");
 await app.jobs();
 assert.equal(kald.length, 1, "tidligere tid sender ikke igen samme dag");
 
+// Flyttes tiden først senere og derefter tidligere, sender den tidligere tid ikke samme dag.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+assert.equal(kald.length, 1, "første tidspunkt sender");
+{
+  const row = (await pool.query("select id, start_dato::text as start_dato from public.paamindelser")).rows[0];
+  const senere = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '20 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  const tidligere = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '40 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  const gemtSenere = await call("/api/reminders", {
+    id: row.id, tid: senere, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  assert.equal(gemtSenere.status, 200, "senere tidspunkt gemmes");
+  assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, null, "senere tid nulstiller sendt");
+  const gemtTidligere = await call("/api/reminders", {
+    id: row.id, tid: tidligere, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  assert.equal(gemtTidligere.status, 200, "tidligere tidspunkt efter senere flytning gemmes");
+  assert.ok((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, "tidligere tid efter senere flytning sætter sendt igen");
+}
+await app.jobs();
+assert.equal(kald.length, 1, "tidligere tid efter senere flytning sender ikke igen samme dag");
+
 // Flyttes tiden mens afsendelsen kører, får de næste telefoner ikke den gamle besked.
 await nyPaamindelse();
 await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);

@@ -574,8 +574,15 @@ export function createApp(pool, secret) {
           await client.query("begin");
           const foer = await client.query(
             `select tid is distinct from $2::time as flyttet,
-                    sendt is not null
-                      and (sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date as sendt_i_dag,
+                    (
+                      (sendt is not null
+                        and (sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date)
+                      or exists (
+                        select 1 from app.push_levering l
+                        where l.paamindelse_id = public.paamindelser.id
+                          and (l.sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date
+                      )
+                    ) as sendt_i_dag,
                     $2::time > tid as senere
              from public.paamindelser where id = $1 and user_id = $3 for update`,
             [body.id, tid, me.id],
@@ -585,13 +592,19 @@ export function createApp(pool, secret) {
             result = { rowCount: 0, rows: [] };
           } else {
             // Hans' valg A: efter dagens besked sendes der kun igen, hvis den nye tid ligger senere samme dag.
+            // En senere flytning nulstiller sendt. En ny flytning må derfor også se dagens levering.
             const igenIDag = foer.rows[0].flyttet && foer.rows[0].sendt_i_dag && foer.rows[0].senere;
+            const beholdIDag = foer.rows[0].flyttet && foer.rows[0].sendt_i_dag && !foer.rows[0].senere;
             result = await client.query(
               `update public.paamindelser set slags = $2, tekst = $3, tid = $4, start_dato = $5, hver = $6, aktiv = $7, med_ids = $8, produkt_ids = $9,
-                 sendt = case when $11::boolean then null else sendt end
+                 sendt = case
+                   when $11::boolean then null
+                   when $12::boolean then coalesce(sendt, now())
+                   else sendt
+                 end
                where id = $1 and user_id = $10
                returning sendt`,
-              [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id, igenIDag],
+              [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id, igenIDag, beholdIDag],
             );
             if (result.rowCount && foer.rows[0].flyttet) {
               await client.query(
