@@ -243,10 +243,13 @@ async function medFejl(match, fn) {
 }
 
 async function udenforVindue() {
+  // Luk vinduet for den tid, beskeden blev taget for. En tidligere tid alene må ikke stoppe et nyt forsøg.
   await pool.query(`update public.paamindelser set tid = case
-    when (now() at time zone 'Europe/Copenhagen')::time < time '21:00'
-      then ((now() at time zone 'Europe/Copenhagen')::time + interval '2 hours')
-    else time '00:00' end`);
+    when (now() at time zone 'Europe/Copenhagen')::time >= time '00:40'
+      then ((now() at time zone 'Europe/Copenhagen')::time - interval '40 minutes')
+    else ((now() at time zone 'Europe/Copenhagen')::time + interval '2 hours') end`);
+  await pool.query(`update app.paamindelse_sendt s set tid = p.tid
+    from public.paamindelser p where p.id = s.paamindelse_id`);
 }
 
 // Slået fra mellem forsøg: ingen ny besked, før den slås til igen.
