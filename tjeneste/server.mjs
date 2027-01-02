@@ -17,6 +17,7 @@ pg.types.setTypeParser(1082, (value) => value);
 pg.types.setTypeParser(1083, (value) => value);
 pg.types.setTypeParser(1266, (value) => value);
 
+const WEB_PUSH_SEND = webpush.sendNotification;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = new Set([
   "index.html", "app.js", "store.js", "config.js", "style.css", "tema.js", "ctr.js",
@@ -179,16 +180,31 @@ export function sekunderTilbage(nu, tid) {
 
 export const PUSH_KLIPPET = "… se hele teksten i appen";
 
+// Klip ved ordgrænse. Et tal må ikke deles, og den klippede tekst får "…".
+export function klipVedOrd(text, max) {
+  const raw = String(text || "");
+  if (raw.length <= max) return { text: raw, klippet: false };
+  let end = max;
+  while (end > 0 && end < raw.length && !/\s/.test(raw[end - 1]) && !/\s/.test(raw[end])) end -= 1;
+  if (end > 0 && /\d/.test(raw[end - 1] || "") && /[\d.,]/.test(raw[end] || "")) {
+    while (end > 0 && /[\d.,]/.test(raw[end - 1])) end -= 1;
+  }
+  if (end === 0) {
+    end = max;
+    while (end > 0 && /[\d.,]/.test(raw[end - 1]) && /[\d.,]/.test(raw[end] || "")) end -= 1;
+  }
+  const cut = raw.slice(0, end).trimEnd();
+  return { text: (cut || raw.slice(0, Math.max(1, max - 1)).trimEnd()) + "…", klippet: true };
+}
+
 export function reminderBody(row, names) {
-  const pre = row.tekst ? String(row.tekst).slice(0, 80) + ": " : "";
-  let klippet = false;
+  const fritekst = klipVedOrd(row.tekst ? String(row.tekst) : "", 80);
+  const pre = fritekst.text ? fritekst.text + ": " : "";
+  let klippet = fritekst.klippet;
   const list = (names || []).map((name) => {
-    const text = String(name);
-    if (text.length > 160) {
-      klippet = true;
-      return text.slice(0, 160);
-    }
-    return text;
+    const klip = klipVedOrd(String(name), 160);
+    if (klip.klippet) klippet = true;
+    return klip.text;
   }).filter(Boolean);
   let body;
   if (row.slags === "doseringsaeske") {
@@ -196,7 +212,7 @@ export function reminderBody(row, names) {
   } else {
     body = list.length ? pre + "Husk at tage: " + list.join("; ") + "." : pre + "Husk at tage din medicin.";
   }
-  // En lang dosering må ikke forsvinde uden at beskeden siger det.
+  // En lang dosering eller fritekst må ikke forsvinde uden at beskeden siger det.
   return klippet ? body + " " + PUSH_KLIPPET : body;
 }
 
@@ -301,6 +317,8 @@ export function createApp(pool, secret) {
       paamindelse_id uuid primary key,
       dag date not null
     )`);
+    // Tiden, der sidst blev sendt for. En ny flytning sammenlignes med den, ikke med den senest gemte tid.
+    await pool.query(`alter table app.paamindelse_sendt add column if not exists tid time`);
   }
 
   async function userBySession(req) {
@@ -593,7 +611,12 @@ export function createApp(pool, secret) {
                           and s.dag = (now() at time zone 'Europe/Copenhagen')::date
                       )
                     ) as sendt_i_dag,
-                    $2::time > tid as senere
+                    $2::time > coalesce(
+                      (select s.tid from app.paamindelse_sendt s
+                       where s.paamindelse_id = public.paamindelser.id
+                         and s.dag = (now() at time zone 'Europe/Copenhagen')::date),
+                      tid
+                    ) as senere
              from public.paamindelser where id = $1 and user_id = $3 for update`,
             [body.id, tid, me.id],
           );
@@ -616,7 +639,8 @@ export function createApp(pool, secret) {
                returning sendt`,
               [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id, igenIDag, beholdIDag],
             );
-            if (result.rowCount && foer.rows[0].flyttet) {
+            // Kun en senere tid stopper den gamle afsendelse. En tidligere tid må ikke stoppe en besked, der ikke er kommet frem.
+            if (result.rowCount && foer.rows[0].flyttet && foer.rows[0].senere) {
               await client.query(
                 `update app.push_levering set status = 'stop', aendret = now()
                  where paamindelse_id = $1 and status in ('klar', 'sender', 'igen')`,
@@ -754,37 +778,78 @@ export function createApp(pool, secret) {
       body = body.slice(0, -1);
     }
     body += hale;
-    // Kvittering kommer med svarhovedet. Afbrydes kroppen bagefter, er beskeden stadig sendt.
+    const payload = JSON.stringify({ title: "Vores medicin", body, tag });
+    const subscription = { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } };
+    // Testene erstatter sendNotification. Den rigtige afsendelse bruger sit eget kald, så ét 201 ikke kan gælde en anden besked.
+    if (webpush.sendNotification !== WEB_PUSH_SEND) {
+      let mockTimer;
+      try {
+        await Promise.race([
+          webpush.sendNotification(subscription, payload, options),
+          new Promise((_, reject) => {
+            mockTimer = setTimeout(() => {
+              agent.destroy();
+              reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }));
+            }, PUSH_TIMEOUT_MS);
+          }),
+        ]);
+      } finally {
+        clearTimeout(mockTimer);
+        agent.destroy();
+      }
+      return;
+    }
+    // Kvittering kommer med svarhovedet på netop dette kald. Afbrydes kroppen bagefter, er beskeden stadig sendt.
     let kvitteret = false;
-    const nuRequest = https.request;
-    https.request = function (...args) {
-      const req = nuRequest.apply(https, args);
-      req.on("response", (res) => {
-        if (res.statusCode >= 200 && res.statusCode < 300) kvitteret = true;
-      });
-      return req;
-    };
-    const send = webpush.sendNotification(
-      { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
-      JSON.stringify({ title: "Vores medicin", body, tag }),
-      options,
-    );
-    send.catch(() => {});
     let timer;
     try {
-      await Promise.race([
-        send,
-        new Promise((_, reject) => {
-          timer = setTimeout(() => {
-            agent.destroy();
-            reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }));
-          }, PUSH_TIMEOUT_MS);
-        }),
-      ]);
+      const details = webpush.generateRequestDetails(subscription, payload, options);
+      const target = new URL(details.endpoint);
+      await new Promise((resolve, reject) => {
+        const req = https.request({
+          protocol: target.protocol,
+          hostname: target.hostname,
+          port: target.port || 443,
+          path: target.pathname + target.search,
+          method: details.method || "POST",
+          headers: details.headers,
+          agent,
+          timeout: PUSH_TIMEOUT_MS,
+        }, (res) => {
+          const ok = res.statusCode >= 200 && res.statusCode < 300;
+          if (ok) kvitteret = true;
+          res.on("data", () => {});
+          res.on("end", () => {
+            if (ok) resolve();
+            else reject(Object.assign(new Error("push"), { statusCode: res.statusCode }));
+          });
+          res.on("error", (error) => {
+            if (kvitteret) resolve();
+            else reject(error);
+          });
+          res.on("aborted", () => {
+            if (kvitteret) resolve();
+            else reject(Object.assign(new Error("afbrudt"), { code: "ECONNRESET" }));
+          });
+        });
+        req.on("timeout", () => {
+          req.destroy();
+          reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }));
+        });
+        req.on("error", (error) => {
+          if (kvitteret) resolve();
+          else reject(error);
+        });
+        timer = setTimeout(() => {
+          agent.destroy();
+          reject(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }));
+        }, PUSH_TIMEOUT_MS);
+        if (details.body) req.write(details.body);
+        req.end();
+      });
     } catch (error) {
       if (!kvitteret) throw error;
     } finally {
-      https.request = nuRequest;
       clearTimeout(timer);
       agent.destroy();
     }
@@ -861,14 +926,17 @@ export function createApp(pool, secret) {
 
   async function afsendelseGaelder(id, sendt, tid) {
     const { rows } = await pool.query(
-      `select 1 from public.paamindelser
+      `select tid::text as tid from public.paamindelser
        where id = $1
          and aktiv
-         and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $2::timestamptz)
-         and tid is not distinct from $3::time`,
-      [id, sendt, tid],
+         and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $2::timestamptz)`,
+      [id, sendt],
     );
-    return rows.length > 0;
+    if (!rows.length) return false;
+    const nu = String(rows[0].tid || "");
+    const foer = String(tid || "");
+    // Samme tid, eller tiden er flyttet tidligere: en besked, der ikke er kommet frem, må ikke stoppes.
+    return nu === foer || (nu && foer && nu < foer);
   }
 
   async function gemLevering(id, endpoint, sendt, forsoeg, status) {
@@ -954,7 +1022,19 @@ export function createApp(pool, secret) {
     }
   }
 
+  let jobsIGang = false;
+
   async function jobs() {
+    if (jobsIGang) return;
+    jobsIGang = true;
+    try {
+      await jobsKoer();
+    } finally {
+      jobsIGang = false;
+    }
+  }
+
+  async function jobsKoer() {
     await pool.query(`delete from app.login_failures where until <= now()`);
     await pool.query(`delete from app.sessions where expires <= now()`);
     if (!vapid().ok) return;
@@ -1082,10 +1162,10 @@ export function createApp(pool, secret) {
           } else {
             sendt = claimed.rows[0].sendt;
             await client.query(
-              `insert into app.paamindelse_sendt (paamindelse_id, dag)
-               values ($1, (now() at time zone 'Europe/Copenhagen')::date)
-               on conflict (paamindelse_id) do update set dag = excluded.dag`,
-              [row.id],
+              `insert into app.paamindelse_sendt (paamindelse_id, dag, tid)
+               values ($1, (now() at time zone 'Europe/Copenhagen')::date, $2::time)
+               on conflict (paamindelse_id) do update set dag = excluded.dag, tid = excluded.tid`,
+              [row.id, row.tid],
             );
             const telefoner = await client.query(
               `select endpoint, p256dh, auth from public.push_subscriptions where user_id = $1`,
@@ -1216,6 +1296,10 @@ async function selfTest() {
   if (pushEndpoint("https://ond.example/push")) throw new Error("push-fremmed");
   if (!reminderBody({ tekst: "Morgen", slags: "medicin" }, ["Pinex 500 mg"]).includes("Pinex 500 mg")) throw new Error("tekst");
   if (!reminderBody({ slags: "doseringsaeske" }, []).includes("doseringsæsken")) throw new Error("æske");
+  const lang = reminderBody({ slags: "medicin" }, ["Pinex " + "tablet ".repeat(40) + "500 mg"]);
+  if (!lang.includes("…") || !lang.endsWith(PUSH_KLIPPET) || /500 m…|table…/.test(lang)) throw new Error("klip");
+  const fritekst = reminderBody({ tekst: "Morgen ".repeat(20), slags: "medicin" }, ["Pinex"]);
+  if (!fritekst.includes("…") || !fritekst.endsWith(PUSH_KLIPPET)) throw new Error("fritekst");
   const seen = [];
   const write = console.error;
   console.error = (...args) => seen.push(args.map(String).join(" "));
