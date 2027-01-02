@@ -641,7 +641,7 @@ assert.ok(Buffer.byteLength(nyttelast) < 4000, "beskeden er under 4.000 bytes");
 assert.ok(Buffer.byteLength(nyttelast) + 103 < 4000, "den krypterede besked er under 4.000 bytes");
 assert.match(JSON.parse(nyttelast).body, /samt \d+ mere – se appen/, "listen er forkortet");
 
-// Flyttes tiden samme dag efter afsendelse, kommer en besked på det nye tidspunkt.
+// Flyttes tiden senere samme dag efter afsendelse, kommer en besked på det nye tidspunkt.
 await nyPaamindelse();
 kald = [];
 const flytTags = [];
@@ -650,16 +650,35 @@ await app.jobs();
 assert.equal(kald.length, 1, "første tidspunkt sender");
 {
   const row = (await pool.query("select id, tid::text as tid, start_dato::text as start_dato from public.paamindelser")).rows[0];
-  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), 'HH24:MI') as tid`)).rows[0].tid;
+  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '20 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
   const gemt = await call("/api/reminders", {
     id: row.id, tid: nyTid, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
   }, { ip: "2.2.2.2", sid: changed.sid });
   assert.equal(gemt.status, 200, "nyt tidspunkt gemmes");
-  assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, null, "sendt nulstilles når tiden flyttes");
+  assert.equal((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, null, "sendt nulstilles når den nye tid ligger senere");
 }
 await app.jobs();
-assert.equal(kald.length, 2, "nyt tidspunkt sender igen");
+assert.equal(kald.length, 2, "senere tidspunkt sender igen");
 assert.notEqual(flytTags[1], flytTags[0], "nyt tidspunkt får et nyt mærke");
+
+// Flyttes tiden tidligere samme dag efter afsendelse, sendes der ikke igen i dag.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+assert.equal(kald.length, 1, "første tidspunkt sender");
+{
+  const row = (await pool.query("select id, start_dato::text as start_dato, sendt from public.paamindelser")).rows[0];
+  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  const gemt = await call("/api/reminders", {
+    id: row.id, tid: nyTid, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  assert.equal(gemt.status, 200, "tidligere tidspunkt gemmes");
+  assert.ok((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, "sendt bliver stående når tiden flyttes tidligere");
+  assert.equal((await pool.query("select tid::text as tid from public.paamindelser")).rows[0].tid.slice(0, 8), nyTid, "den nye tid er gemt");
+}
+await app.jobs();
+assert.equal(kald.length, 1, "tidligere tid sender ikke igen samme dag");
 
 // Flyttes tiden mens afsendelsen kører, får de næste telefoner ikke den gamle besked.
 await nyPaamindelse();
@@ -705,7 +724,7 @@ await app.jobs();
 {
   const foer = (await pool.query("select tid::text as tid, sendt from public.paamindelser")).rows[0];
   const row = (await pool.query("select id, start_dato::text as start_dato from public.paamindelser")).rows[0];
-  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '2 minutes', time '00:00'), 'HH24:MI') as tid`)).rows[0].tid;
+  const nyTid = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '20 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
   await medFejl(/update app\.push_levering set status = 'stop'/, () => call("/api/reminders", {
     id: row.id, tid: nyTid, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
   }, { ip: "2.2.2.2", sid: changed.sid }));
@@ -787,7 +806,8 @@ await app.jobs();
     }
     res.writeHead(svar === "afbryd-201" ? 201 : 503);
     res.write("halv");
-    req.socket.destroy();
+    // Status skal nå frem, før forbindelsen lukkes. Ellers kan klienten ikke se kvitteringen.
+    setImmediate(() => req.socket.destroy());
   });
   await new Promise((resolve) => lokal.listen(0, "127.0.0.1", resolve));
   const port = lokal.address().port;
@@ -806,17 +826,86 @@ await app.jobs();
       const start = Date.now();
       await app.jobs();
       assert.ok(Date.now() - start < 15000, `${foerste}: afsendelsen stopper`);
-      assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", `${foerste}: afbrudt svar prøves igen`);
-      await klarTilIgen();
-      svar = "ok";
-      await app.jobs();
-      assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", `${foerste}: næste forsøg kommer frem`);
+      if (foerste === "afbryd-201") {
+        assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", "afbryd-201: kvitteret besked sendes ikke igen");
+        await klarTilIgen();
+        svar = "ok";
+        const foer = set.length;
+        await app.jobs();
+        assert.equal(set.length, foer, "afbryd-201: intet nyt kald efter kvittering");
+        assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", "afbryd-201: status bliver ok");
+      } else {
+        assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", `${foerste}: afbrudt svar prøves igen`);
+        await klarTilIgen();
+        svar = "ok";
+        await app.jobs();
+        assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", `${foerste}: næste forsøg kommer frem`);
+      }
     }
     assert.ok(set.includes("afbryd-503") && set.includes("afbryd-201") && set.includes("ok"), "den lokale server fik kaldene");
   } finally {
     https.request = origRequest;
     await new Promise((resolve) => lokal.close(resolve));
   }
+}
+
+// Lang dosering klippes ikke uden markering.
+await nyPaamindelse();
+await pool.query(`create table if not exists public.meds (id text primary key, owner uuid, name text, strength text, dosering text)`);
+await pool.query("delete from public.meds");
+{
+  const ejer = (await pool.query("select id from auth.users where email = 'a@b.dk'")).rows[0].id;
+  await pool.query("insert into public.meds (id, owner, name, strength, dosering) values ('m1', $1, 'Pinex', '500 mg', $2)", [ejer, "1 tablet ".repeat(30)]);
+  await pool.query("update public.paamindelser set med_ids = array['m1']");
+}
+let dosisTekst = "";
+webpush.sendNotification = async (_sub, payload) => { dosisTekst = JSON.parse(payload).body; };
+await app.jobs();
+assert.ok(dosisTekst.endsWith("… se hele teksten i appen"), "klippet dosering markeres");
+assert.ok(dosisTekst.length < 220, "doseringen er klippet");
+
+// Ugyldig kurvenøgle stoppes med det samme.
+await nyPaamindelse();
+{
+  const daarlig = Buffer.alloc(65, 1);
+  daarlig[0] = 4;
+  await pool.query("update public.push_subscriptions set p256dh = $1, auth = $2", [daarlig.toString("base64url"), crypto.randomBytes(16).toString("base64url")]);
+}
+kald = [];
+webpush.sendNotification = aegteSend;
+await app.jobs();
+assert.equal((await pool.query("select status, forsoeg from app.push_levering")).rows[0].status, "stop", "ugyldig nøgle stoppes");
+assert.equal((await pool.query("select forsoeg from app.push_levering")).rows[0].forsoeg, 1, "ugyldig nøgle prøves kun én gang");
+await klarTilIgen();
+await app.jobs();
+assert.equal((await pool.query("select forsoeg from app.push_levering")).rows[0].forsoeg, 1, "ugyldig nøgle prøves ikke igen");
+
+// Slås påmindelsen fra under afsendelsen, får de næste telefoner den ikke.
+await nyPaamindelse();
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
+kald = [];
+webpush.sendNotification = async (sub) => {
+  kald.push(sub.endpoint);
+  if (kald.length === 1) await pool.query("update public.paamindelser set aktiv = false");
+};
+await app.jobs();
+assert.equal(kald.length, 1, "slået fra under afsendelse stopper de næste telefoner");
+
+// En anden bruger kan ikke gemme en påmindelse, vedkommende ikke ejer.
+await nyPaamindelse();
+await pool.query(`insert into auth.users (email, encrypted_password) values ('c@d.dk', extensions.crypt('anden-kode-1', extensions.gen_salt('bf', 6)))`);
+await pool.query(`insert into public.members values ('c@d.dk')`);
+{
+  const anden = await call("/api/login", { email: "c@d.dk", password: "anden-kode-1" }, { ip: "5.5.5.5" });
+  assert.equal(anden.status, 200, "den anden bruger kan logge ind");
+  const row = (await pool.query("select id, tid::text as tid, start_dato::text as start_dato, tekst from public.paamindelser")).rows[0];
+  const gemt = await call("/api/reminders", {
+    id: row.id, tid: "23:58", start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "stjaalet", med_ids: [], produkt_ids: [],
+  }, { ip: "5.5.5.5", sid: anden.sid });
+  assert.equal(gemt.status, 404, "fremmed gem afvises");
+  const efter = (await pool.query("select tid::text as tid, tekst from public.paamindelser where id = $1", [row.id])).rows[0];
+  assert.equal(efter.tid, row.tid, "ejertjekket lader tiden stå");
+  assert.equal(efter.tekst, row.tekst, "ejertjekket lader teksten stå");
 }
 
 await pool.end();

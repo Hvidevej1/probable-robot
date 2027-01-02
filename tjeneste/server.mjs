@@ -177,13 +177,27 @@ export function sekunderTilbage(nu, tid) {
   return 30 * 60 - gaaet;
 }
 
+export const PUSH_KLIPPET = "… se hele teksten i appen";
+
 export function reminderBody(row, names) {
   const pre = row.tekst ? String(row.tekst).slice(0, 80) + ": " : "";
-  const list = (names || []).map((name) => String(name).slice(0, 160)).filter(Boolean);
+  let klippet = false;
+  const list = (names || []).map((name) => {
+    const text = String(name);
+    if (text.length > 160) {
+      klippet = true;
+      return text.slice(0, 160);
+    }
+    return text;
+  }).filter(Boolean);
+  let body;
   if (row.slags === "doseringsaeske") {
-    return pre + "I dag skal doseringsæsken fyldes." + (list.length ? " Med: " + list.join("; ") + "." : "");
+    body = pre + "I dag skal doseringsæsken fyldes." + (list.length ? " Med: " + list.join("; ") + "." : "");
+  } else {
+    body = list.length ? pre + "Husk at tage: " + list.join("; ") + "." : pre + "Husk at tage din medicin.";
   }
-  return list.length ? pre + "Husk at tage: " + list.join("; ") + "." : pre + "Husk at tage din medicin.";
+  // En lang dosering må ikke forsvinde uden at beskeden siger det.
+  return klippet ? body + " " + PUSH_KLIPPET : body;
 }
 
 export function canSee(me, owner, grants) {
@@ -558,22 +572,36 @@ export function createApp(pool, secret) {
         let result;
         try {
           await client.query("begin");
-          result = await client.query(
-            // Nyt tidspunkt samme dag skal kunne sende igen. Ellers bliver den gamle "sendt" stående.
-            `update public.paamindelser set slags = $2, tekst = $3, tid = $4, start_dato = $5, hver = $6, aktiv = $7, med_ids = $8, produkt_ids = $9,
-               sendt = case when tid is distinct from $4::time then null else sendt end
-             where id = $1 and user_id = $10
-             returning sendt`,
-            [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id],
+          const foer = await client.query(
+            `select tid is distinct from $2::time as flyttet,
+                    sendt is not null
+                      and (sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date as sendt_i_dag,
+                    $2::time > tid as senere
+             from public.paamindelser where id = $1 and user_id = $3 for update`,
+            [body.id, tid, me.id],
           );
-          if (result.rowCount && result.rows[0].sendt == null) {
-            await client.query(
-              `update app.push_levering set status = 'stop', aendret = now()
-               where paamindelse_id = $1 and status in ('klar', 'sender', 'igen')`,
-              [body.id],
+          if (!foer.rowCount) {
+            await client.query("rollback");
+            result = { rowCount: 0, rows: [] };
+          } else {
+            // Hans' valg A: efter dagens besked sendes der kun igen, hvis den nye tid ligger senere samme dag.
+            const igenIDag = foer.rows[0].flyttet && foer.rows[0].sendt_i_dag && foer.rows[0].senere;
+            result = await client.query(
+              `update public.paamindelser set slags = $2, tekst = $3, tid = $4, start_dato = $5, hver = $6, aktiv = $7, med_ids = $8, produkt_ids = $9,
+                 sendt = case when $11::boolean then null else sendt end
+               where id = $1 and user_id = $10
+               returning sendt`,
+              [body.id, body.slags === "doseringsaeske" ? "doseringsaeske" : "medicin", body.tekst || null, tid, body.start_dato, hver, body.aktiv !== false, medIds, produktIds, me.id, igenIDag],
             );
+            if (result.rowCount && foer.rows[0].flyttet) {
+              await client.query(
+                `update app.push_levering set status = 'stop', aendret = now()
+                 where paamindelse_id = $1 and status in ('klar', 'sender', 'igen')`,
+                [body.id],
+              );
+            }
           }
-          await client.query("commit");
+          if (foer.rowCount) await client.query("commit");
         } catch {
           broken = true;
           try { await client.query("rollback"); } catch { broken = true; }
@@ -650,7 +678,9 @@ export function createApp(pool, secret) {
   }
 
   function pushUgyldigNoegle(error) {
-    return /p256dh|auth key|subscription must have/i.test(String(error && error.message || ""));
+    const kode = String(error && error.code || "");
+    if (kode === "ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY") return true;
+    return /p256dh|auth key|subscription must have|public key is not valid/i.test(String(error && error.message || ""));
   }
 
   // Krypten lægger 103 bytes til. Hele beskeden skal blive under 4.000 bytes.
@@ -667,7 +697,12 @@ export function createApp(pool, secret) {
     for (let n = liste.length; n >= 0; n--) {
       let body = reminderBody(row, liste.slice(0, n));
       const rest = liste.length - n;
-      if (rest) body += " samt " + rest + " mere – se appen";
+      if (rest) {
+        const klippet = body.endsWith(PUSH_KLIPPET);
+        if (klippet) body = body.slice(0, -PUSH_KLIPPET.length).trimEnd();
+        body += " samt " + rest + " mere – se appen";
+        if (klippet) body += " " + PUSH_KLIPPET;
+      }
       if (pushBytes(body, tag) < PUSH_KLAR_BYTES) return body;
     }
     let body = reminderBody(row, []);
@@ -688,7 +723,24 @@ export function createApp(pool, secret) {
     const options = { timeout: PUSH_TIMEOUT_MS, agent };
     if (ttl != null) options.TTL = ttl;
     let body = String(text || "");
-    while (body && pushBytes(body, tag) >= PUSH_KLAR_BYTES) body = body.slice(0, -1);
+    const klippet = body.endsWith(PUSH_KLIPPET);
+    const hale = klippet ? " " + PUSH_KLIPPET : "";
+    if (klippet) body = body.slice(0, -PUSH_KLIPPET.length).trimEnd();
+    while ((body || hale) && pushBytes(body + hale, tag) >= PUSH_KLAR_BYTES) {
+      if (!body) break;
+      body = body.slice(0, -1);
+    }
+    body += hale;
+    // Kvittering kommer med svarhovedet. Afbrydes kroppen bagefter, er beskeden stadig sendt.
+    let kvitteret = false;
+    const nuRequest = https.request;
+    https.request = function (...args) {
+      const req = nuRequest.apply(https, args);
+      req.on("response", (res) => {
+        if (res.statusCode >= 200 && res.statusCode < 300) kvitteret = true;
+      });
+      return req;
+    };
     const send = webpush.sendNotification(
       { endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } },
       JSON.stringify({ title: "Vores medicin", body, tag }),
@@ -706,7 +758,10 @@ export function createApp(pool, secret) {
           }, PUSH_TIMEOUT_MS);
         }),
       ]);
+    } catch (error) {
+      if (!kvitteret) throw error;
     } finally {
+      https.request = nuRequest;
       clearTimeout(timer);
       agent.destroy();
     }
@@ -785,6 +840,7 @@ export function createApp(pool, secret) {
     const { rows } = await pool.query(
       `select 1 from public.paamindelser
        where id = $1
+         and aktiv
          and date_trunc('milliseconds', sendt) is not distinct from date_trunc('milliseconds', $2::timestamptz)
          and tid is not distinct from $3::time`,
       [id, sendt, tid],
