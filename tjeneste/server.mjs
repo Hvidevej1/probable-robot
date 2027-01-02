@@ -1056,11 +1056,16 @@ export function createApp(pool, secret) {
         [PUSH_MAX_FORSOEG, PUSH_MELLEM],
       );
       const igen = await pool.query(
-        `select l.paamindelse_id, l.endpoint, l.sendt, l.forsoeg, l.status, p.user_id, p.tid, p.slags, p.tekst, p.med_ids, p.produkt_ids,
+        // Flyttes tiden tidligere, gælder vinduet for den tid, beskeden blev taget for. Ellers kan et åbent vindue stoppe en besked, der ikke er kommet frem.
+        `select l.paamindelse_id, l.endpoint, l.sendt, l.forsoeg, l.status, p.user_id,
+                case when d.tid is not null and p.tid < d.tid then d.tid else p.tid end as tid,
+                p.slags, p.tekst, p.med_ids, p.produkt_ids,
                 s.p256dh, s.auth
          from app.push_levering l
          join public.paamindelser p on p.id = l.paamindelse_id
            and date_trunc('milliseconds', p.sendt) is not distinct from date_trunc('milliseconds', l.sendt)
+         left join app.paamindelse_sendt d on d.paamindelse_id = p.id
+           and d.dag = (now() at time zone 'Europe/Copenhagen')::date
          join public.push_subscriptions s on s.endpoint = l.endpoint and s.user_id = p.user_id
          where l.forsoeg < $1
            and (l.sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date

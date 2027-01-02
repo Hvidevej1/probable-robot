@@ -1014,6 +1014,26 @@ await klarTilIgen();
 await app.jobs();
 assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", "beskeden kommer frem efter tidligere flytning");
 
+// Flyttes tiden så langt tilbage, at det nye vindue er lukket, må det oprindelige vindue stadig sende.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); throw fejl(503); };
+await app.jobs();
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", "fejlet forsøg venter før den lange flytning");
+{
+  const row = (await pool.query("select id, start_dato::text as start_dato from public.paamindelser")).rows[0];
+  const udenfor = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '40 minutes', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  const gemt = await call("/api/reminders", {
+    id: row.id, tid: udenfor, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  assert.equal(gemt.status, 200, "tid uden for det nye vindue gemmes");
+  assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "igen", "lukket nyt vindue stopper ikke den ventende besked");
+}
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await klarTilIgen();
+await app.jobs();
+assert.equal((await pool.query("select status from app.push_levering")).rows[0].status, "ok", "det oprindelige vindue sender stadig efter den lange flytning");
+
 // jobs() starter ikke, mens den forrige kører.
 await nyPaamindelse();
 kald = [];
