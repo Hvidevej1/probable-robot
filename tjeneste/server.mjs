@@ -296,6 +296,11 @@ export function createApp(pool, secret) {
       primary key (paamindelse_id, endpoint, sendt)
     )`);
     await pool.query(`alter table app.push_levering add column if not exists aendret timestamptz not null default now()`);
+    // Husker at dagens påmindelse er taget, også når der ikke var en telefon, eller leveringsrækken er slettet.
+    await pool.query(`create table if not exists app.paamindelse_sendt (
+      paamindelse_id uuid primary key,
+      dag date not null
+    )`);
   }
 
   async function userBySession(req) {
@@ -581,6 +586,11 @@ export function createApp(pool, secret) {
                         select 1 from app.push_levering l
                         where l.paamindelse_id = public.paamindelser.id
                           and (l.sendt at time zone 'Europe/Copenhagen')::date = (now() at time zone 'Europe/Copenhagen')::date
+                      )
+                      or exists (
+                        select 1 from app.paamindelse_sendt s
+                        where s.paamindelse_id = public.paamindelser.id
+                          and s.dag = (now() at time zone 'Europe/Copenhagen')::date
                       )
                     ) as sendt_i_dag,
                     $2::time > tid as senere
@@ -957,6 +967,9 @@ export function createApp(pool, secret) {
         where l.sendt < now() - interval '7 days'
            or not exists (select 1 from public.push_subscriptions s where s.endpoint = l.endpoint)
            or not exists (select 1 from public.paamindelser p where p.id = l.paamindelse_id)`);
+      await pool.query(`delete from app.paamindelse_sendt s
+        where s.dag < (now() at time zone 'Europe/Copenhagen')::date
+           or not exists (select 1 from public.paamindelser p where p.id = s.paamindelse_id)`);
       await pool.query(
         `update app.push_levering set status = 'stop', aendret = now()
          where status = 'sender' and forsoeg >= $1 and aendret <= now() - $2::interval`,
@@ -1068,6 +1081,12 @@ export function createApp(pool, secret) {
             await client.query("rollback");
           } else {
             sendt = claimed.rows[0].sendt;
+            await client.query(
+              `insert into app.paamindelse_sendt (paamindelse_id, dag)
+               values ($1, (now() at time zone 'Europe/Copenhagen')::date)
+               on conflict (paamindelse_id) do update set dag = excluded.dag`,
+              [row.id],
+            );
             const telefoner = await client.query(
               `select endpoint, p256dh, auth from public.push_subscriptions where user_id = $1`,
               [row.user_id],

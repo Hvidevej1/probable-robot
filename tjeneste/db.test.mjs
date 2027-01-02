@@ -704,6 +704,52 @@ assert.equal(kald.length, 1, "første tidspunkt sender");
 await app.jobs();
 assert.equal(kald.length, 1, "tidligere tid efter senere flytning sender ikke igen samme dag");
 
+// Uden telefon skrives ingen leveringsrække. En tidligere tid må alligevel ikke sende igen samme dag.
+await nyPaamindelse();
+await pool.query("delete from public.push_subscriptions");
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+assert.ok((await pool.query("select sendt from public.paamindelser")).rows[0].sendt, "påmindelsen tages også uden telefon");
+{
+  const row = (await pool.query("select id, start_dato::text as start_dato from public.paamindelser")).rows[0];
+  const senere = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '20 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  const tidligere = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '40 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  await call("/api/reminders", {
+    id: row.id, tid: senere, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  await call("/api/reminders", {
+    id: row.id, tid: tidligere, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+}
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
+await app.jobs();
+assert.equal(kald.length, 0, "tidligere tid uden leveringsrække sender ikke igen samme dag");
+
+// Slettes telefonen, ryddes leveringsrækken. En tidligere tid må alligevel ikke sende igen samme dag.
+await nyPaamindelse();
+kald = [];
+webpush.sendNotification = async (sub) => { kald.push(sub.endpoint); };
+await app.jobs();
+assert.equal(kald.length, 1, "første tidspunkt sender");
+{
+  const row = (await pool.query("select id, start_dato::text as start_dato from public.paamindelser")).rows[0];
+  const senere = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '20 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  const tidligere = (await pool.query(`select to_char(greatest((now() at time zone 'Europe/Copenhagen')::time - interval '40 seconds', time '00:00'), 'HH24:MI:SS') as tid`)).rows[0].tid;
+  await call("/api/reminders", {
+    id: row.id, tid: senere, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+  await pool.query("delete from public.push_subscriptions");
+  await app.jobs();
+  assert.equal((await pool.query("select count(*)::int as n from app.push_levering")).rows[0].n, 0, "leveringsrækken er ryddet");
+  await call("/api/reminders", {
+    id: row.id, tid: tidligere, start_dato: row.start_dato, hver: 1, aktiv: true, slags: "medicin", tekst: "", med_ids: [], produkt_ids: [],
+  }, { ip: "2.2.2.2", sid: changed.sid });
+}
+await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/test', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
+await app.jobs();
+assert.equal(kald.length, 1, "tidligere tid efter ryddet levering sender ikke igen samme dag");
+
 // Flyttes tiden mens afsendelsen kører, får de næste telefoner ikke den gamle besked.
 await nyPaamindelse();
 await pool.query(`insert into public.push_subscriptions select 'https://fcm.googleapis.com/anden', '${"A".repeat(87)}', '${"A".repeat(22)}', email, id from auth.users`);
